@@ -8,9 +8,11 @@ framework, starting from its verified Windows build at `c91177a0`.
 This is a recompilation-first port. `frontend.cpp` and the native modules
 implement the host, while C++ blocks generated at build time still run
 the not-yet-lifted original menu and race logic. The app does not run a
-CPU interpreter or Amiga chipset. The roadmap is to replace those blocks
-with readable C, preserving the direct chunky SDL output and original
-game behaviour.
+CPU interpreter or Amiga chipset. The SDL window, direct chunky
+presentation and keyboard mapping live in C. The first lifted game
+routine is the per-car launch-boost input rule, in `src/launch_input.c`.
+Further routines will move into readable C while preserving the original
+behaviour.
 
 ## Build and play
 
@@ -28,6 +30,7 @@ On Linux with SDL2 installed in the standard location, run
 `python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
 The output keeps the game data beside the executable. Arrow keys steer
 and accelerate, Space or Enter confirms, and Escape pauses during a race.
+Pass `--test` to build and run the launch-input unit test as well.
 
 The build uses the parent framework when checked out as its submodule.
 A standalone clone fetches only the pinned `baseline-toolchain` branch

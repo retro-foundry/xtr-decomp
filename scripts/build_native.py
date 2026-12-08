@@ -66,11 +66,15 @@ def build_native(args):
     run(arecomp, 'fragment', manifest, '--output', fragment)
     native = build / 'native'
     options = [f'-DXTR_FRAMEWORK_DIR={framework}', f'-DXTR_FRONTEND_ROUTE_FRAGMENT_DIR={fragment}',
-               f'-DXTR_FRONTEND_ROUTE_CONTRACT_DIR={ROOT / "recomp"}']
+               f'-DXTR_FRONTEND_ROUTE_CONTRACT_DIR={ROOT / "recomp"}',
+               f'-DXTR_BUILD_TESTS={"ON" if args.test else "OFF"}']
     if args.sdl2_dir:
         options.append(f'-DSDL2_DIR={args.sdl2_dir.resolve()}')
     run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
-    run('cmake', '--build', native, '--target', 'xtr_frontend', '--parallel', jobs)
+    targets = ['xtr_frontend', 'xtr_launch_input_test'] if args.test else ['xtr_frontend']
+    run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
+    if args.test:
+        run('ctest', '--test-dir', native, '--output-on-failure')
     shutil.copytree(ROOT / 'data', native / 'data', dirs_exist_ok=True)
     executable = native / ('xtr_frontend' + suffix)
     if not executable.is_file():
@@ -86,6 +90,7 @@ def main():
     parser.add_argument('--sdl2-dir', type=Path, help='Directory containing SDL2Config.cmake or sdl2-config.cmake')
     parser.add_argument('--cc', help='C compiler passed to CMake')
     parser.add_argument('--cxx', help='C++ compiler passed to CMake')
+    parser.add_argument('--test', action='store_true', help='Also run the lifted C unit test')
     parser.add_argument('--jobs', type=int, default=min(os.cpu_count() or 1, 12))
     args = parser.parse_args()
     if args.jobs < 1:

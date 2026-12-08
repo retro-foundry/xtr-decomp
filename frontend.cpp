@@ -2,11 +2,13 @@
 #include "frontend_art.hpp"
 #include "frontend_init_contract.hpp"
 #include "frontend_services.hpp"
+#include "launch_input.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
 #include "race_ports.hpp"
 #include "race_view.hpp"
+#include "sdl_view.h"
 
 #include <SDL.h>
 
@@ -35,7 +37,7 @@ class Frontend {
     static constexpr xtr::ProgramImage::Pool race_fast{0x8dce38, 0x47000};
 
 public:
-    static constexpr u8 escape_key = 32;
+    static constexpr u8 escape_key = XTR_SDL_ESCAPE;
 
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
              bool deterministic_replay, fs::path save_dir = {})
@@ -363,6 +365,41 @@ private:
         }
     }
 
+    void launch_input() {
+        // The translated caller still owns the car loop, A4 and D6. This
+        // adapter keeps its flag contract while the per-car rule runs in C.
+        const auto car = cpu_.a[4];
+        const auto countdown = runtime_.read16(0x90ecc4);
+        const auto ticks = runtime_.read16(0x90ecc6);
+        XtrLaunchInput input{runtime_.read16(car + 4), runtime_.read16(car + 6), runtime_.read16(car + 8)};
+        switch (xtr_launch_input(&input, cpu_.d[6] & 1u,
+                                 static_cast<std::int16_t>(countdown), static_cast<std::int16_t>(ticks))) {
+        case XTR_LAUNCH_RELEASED:
+            runtime_.write16(car + 4, input.mode);
+            runtime_.write16(car + 6, input.latch);
+            sem::logic_flags16(cpu_, 0);
+            break;
+        case XTR_LAUNCH_HELD:
+            sem::logic_flags16(cpu_, input.latch);
+            break;
+        case XTR_LAUNCH_OUTSIDE_COUNTDOWN:
+            runtime_.write16(car + 6, input.latch);
+            sem::cmp16(cpu_, countdown, 1);
+            break;
+        case XTR_LAUNCH_TOO_EARLY:
+            runtime_.write16(car + 6, input.latch);
+            sem::cmp16(cpu_, ticks, 6);
+            break;
+        case XTR_LAUNCH_BOOST:
+            runtime_.write16(car + 6, input.latch);
+            runtime_.write16(car + 4, input.mode);
+            runtime_.write16(car + 8, input.timer);
+            sem::logic_flags16(cpu_, input.timer);
+            break;
+        }
+        cpu_.pc = 0x91c97e;
+    }
+
     bool native() {
         if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
         switch (cpu_.pc) {
@@ -416,6 +453,9 @@ private:
         case 0x91ab6c: cpu_.pc = 0x91ab74; return true;
         case 0x91ab7e: cpu_.pc = 0x91ab84; return true;
         case 0x91dd32: cpu_.pc = 0x91dda6; return true; // Identical ready/countdown write tail, without plane pointer writes.
+        case 0x91c942:
+            launch_input();
+            return true;
         case 0x8ddd46: // Original pause menu reads the same joystick through a separate decoder.
             cpu_.d[1] = race_input_.joystick;
             sem::logic_flags16(cpu_, race_input_.joystick);
@@ -674,43 +714,17 @@ fs::path persistent_save_dir() {
 
 class SdlView {
 public:
-    SdlView() {
-        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
-        window_.reset(SDL_CreateWindow("Ultimate XTreme Racing | Arrows and Space",
-            SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, xtr::width * 3,
-            xtr::screen_height * 3, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI));
-        if (!window_) throw sdl_error("Create XTR window");
-        SDL_SetWindowMinimumSize(window_.get(), xtr::width, xtr::screen_height);
-        renderer_.reset(SDL_CreateRenderer(window_.get(), -1, SDL_RENDERER_ACCELERATED));
-        if (!renderer_) renderer_.reset(SDL_CreateRenderer(window_.get(), -1, SDL_RENDERER_SOFTWARE));
-        if (!renderer_ || SDL_RenderSetLogicalSize(renderer_.get(), xtr::width, xtr::screen_height) != 0 ||
-            SDL_RenderSetIntegerScale(renderer_.get(), SDL_TRUE) != 0)
-            throw sdl_error("Create pixel-perfect XTR renderer");
-        texture_.reset(SDL_CreateTexture(renderer_.get(), SDL_PIXELFORMAT_ARGB8888,
-                             SDL_TEXTUREACCESS_STREAMING, xtr::width, xtr::screen_height));
-        if (!texture_) throw sdl_error("Create chunky XTR texture");
-        SDL_SetRenderDrawColor(renderer_.get(), 0, 0, 0, 255);
+    SdlView() : view_(xtr_sdl_view_create(xtr::width, xtr::screen_height), xtr_sdl_view_destroy) {
+        if (!view_) throw sdl_error("Create XTR display");
     }
 
     void show(const xtr::Screen& screen) {
-        if (SDL_UpdateTexture(texture_.get(), nullptr, screen.data(), xtr::width * sizeof(u32)) != 0 ||
-            SDL_RenderClear(renderer_.get()) != 0 ||
-            SDL_RenderCopy(renderer_.get(), texture_.get(), nullptr, nullptr) != 0)
+        if (!xtr_sdl_view_present(view_.get(), screen.data()))
             throw sdl_error("Present chunky XTR frame");
-        SDL_RenderPresent(renderer_.get());
     }
 
 private:
-    struct Session {
-        Session() {
-            SDL_SetMainReady();
-            if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) throw sdl_error("SDL init");
-        }
-        ~Session() { SDL_Quit(); }
-    } session_;
-    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window_{nullptr, SDL_DestroyWindow};
-    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer_{nullptr, SDL_DestroyRenderer};
-    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture_{nullptr, SDL_DestroyTexture};
+    std::unique_ptr<XtrSdlView, decltype(&xtr_sdl_view_destroy)> view_;
 };
 
 class SdlAudio {
@@ -872,13 +886,8 @@ void play(Frontend& frontend, unsigned limit) {
             SDL_Delay(static_cast<Uint32>(std::min<Uint64>(deadline - now, 2)));
             continue;
         }
-        const auto* keys = SDL_GetKeyboardState(nullptr);
-        const auto keys_mask = (keys[SDL_SCANCODE_UP] ? 1 : 0) | (keys[SDL_SCANCODE_DOWN] ? 2 : 0) |
-                               (keys[SDL_SCANCODE_LEFT] ? 4 : 0) | (keys[SDL_SCANCODE_RIGHT] ? 8 : 0) |
-                               ((keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_RETURN]) ? 16 : 0) |
-                               (keys[SDL_SCANCODE_ESCAPE] ? Frontend::escape_key : 0);
         const auto previous_race_frame = frontend.race_frames();
-        frontend.tick(static_cast<u8>(keys_mask));
+        frontend.tick(xtr_sdl_game_keys());
         audio.tick(frontend);
         deadline = std::max(deadline + 20, now);
         ++frames;
