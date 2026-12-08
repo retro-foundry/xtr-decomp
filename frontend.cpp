@@ -24,6 +24,7 @@
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
+#include "race_sprite_art.h"
 #include "race_sprite_view.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
@@ -470,8 +471,8 @@ private:
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
-    void collect_race_scene() {
-        constexpr u32 vectors = 0x8e2d7c, draw_queue = 0x8e4970, marker_owner = 0x911a86;
+    void render_race_scene() {
+        constexpr u32 vectors = 0x8e2d7c, marker_owner = 0x911a86;
         const auto view = runtime_.read32(0x8e14d6);
         const XtrScenePoint camera{runtime_.read16(view + 0x96), runtime_.read16(view + 0x98)};
         const XtrScenePoint car_origin{runtime_.read16(view + 0x74), runtime_.read16(view + 0x76)};
@@ -572,61 +573,56 @@ private:
             scene_objects_ += static_cast<unsigned>(race_scene_.size() - cars_and_effects);
         }
         xtr_scene_sort(race_scene_.data(), race_scene_.size());
-        auto cursor = draw_queue;
-        for (const auto& entry : race_scene_) {
-            runtime_.write32(cursor, entry.object);
-            runtime_.write16(cursor + 4, entry.projection.depth);
-            runtime_.write16(cursor + 6, entry.projection.side);
-            cursor += 8;
-        }
-        runtime_.write32(cursor, 0xffffffffu);
-        if (race_scene_.empty()) {
-            cpu_.pc = 0x911a78;
-            return;
-        }
-        cpu_.a[4] = view;
-        cpu_.d[4] = 14;
-        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | basis.x;
-        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | basis.z;
-        push_ram32_68020(runtime_, cpu_, draw_queue);
-        cpu_.pc = 0x911318;
+        draw_race_scene(view);
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
-    void project_race_sprite(bool car) {
+    void draw_race_scene(u32 camera) {
         const auto viewport = runtime_.read32(0x8e1510);
-        const XtrSpriteView view{
+        XtrSpriteView view{
             runtime_.read16(0x8e1428), runtime_.read16(0x8e142a), runtime_.read16(0x8e1436),
             runtime_.read16(0x8e1438), runtime_.read16(0x8e14e2),
             runtime_.read16(0x8e1432) != 0, runtime_.read16(0x8e1430) != 0,
         };
-        const XtrSpritePose sprite{
-            static_cast<u16>(cpu_.d[0]), static_cast<u16>(cpu_.d[5]),
-            static_cast<u16>(cpu_.d[2]), static_cast<u16>(cpu_.d[1]),
-            car ? runtime_.read16(cpu_.a[0] + 0x7a) : static_cast<u16>(cpu_.a[2]),
-            car ? runtime_.read16(cpu_.a[0] + 0x1e) : u16(0), car,
-            (runtime_.read8(0x8e1504) & 0x80u) != 0,
+        const XtrSpriteArtReader art_ram{
+            &runtime_,
+            [](void* rt, u32 at) { return static_cast<Runtime*>(rt)->read8(at); },
+            [](void* rt, u32 at) { return read_ram16_68020(*static_cast<Runtime*>(rt), at); },
+            [](void* rt, u32 at) { return read_ram32_68020(*static_cast<Runtime*>(rt), at); },
         };
-        auto sprite_pos = xtr_project_sprite(view, sprite);
-        if (sprite_pos.visibility == XTR_SPRITE_INVALID_PROJECTION)
-            throw FatalError{"XTR projected sprite divisor is zero", cpu_.pc};
-        if (sprite_pos.dirty_bottom != view.dirty_bottom)
-            runtime_.write16(0x8e14e2, sprite_pos.dirty_bottom);
-        if (sprite_pos.visibility == XTR_SPRITE_VISIBLE) {
-            const auto table = runtime_.read32(0x911a7a);
+        const XtrSpriteArtBanks banks{
+            0x8e5e7c, 0x8e157a, runtime_.read32(0x8e1546), 0x90ceda,
+            runtime_.read32(0x8e154a), camera, camera == 0x8e1dea,
+            (runtime_.read8(0x8e14c1) & 1u) != 0,
+        };
+        const auto table = runtime_.read32(0x911a7a);
+        const auto previous_bottom = view.dirty_bottom;
+        for (const auto& entry : race_scene_) {
+            const auto sprite = xtr_race_sprite_art(art_ram, banks, entry);
+            if (sprite.status == XTR_ART_INVALID_FRAME)
+                throw FatalError{"XTR race object frame is outside the original frame range", cpu_.pc};
+            if (sprite.status == XTR_ART_SKIP)
+                continue;
+            auto sprite_pos = xtr_project_sprite(view, sprite.pose);
+            if (sprite_pos.visibility == XTR_SPRITE_INVALID_PROJECTION)
+                throw FatalError{"XTR projected sprite divisor is zero", cpu_.pc};
+            view.dirty_bottom = sprite_pos.dirty_bottom;
+            if (sprite_pos.visibility != XTR_SPRITE_VISIBLE)
+                continue;
             const auto x = sprite_pos.x;
             auto& draw = sprite_pos.blit;
             draw.before_first_pixel = u32(view.height - sprite_pos.y) * view.width +
                                       sign_extend_16(x & 0xffe0u) +
                                       runtime_.read32(table - 128u + (x & 31u) * 4u);
-            draw_sprite_pixels(draw, view, viewport, table + u32(x) * 4u);
+            draw_sprite_pixels(draw, view, viewport, sprite.pixels, table + u32(x) * 4u);
         }
-        cpu_.a[4] = runtime_.read32(0x8e14d6);
-        cpu_.pc = 0x911318;
+        if (previous_bottom != view.dirty_bottom)
+            runtime_.write16(0x8e14e2, view.dirty_bottom);
     }
 
-    void draw_sprite_pixels(XtrSpriteBlit draw, XtrSpriteView view, u32 viewport, u32 layout) {
+    void draw_sprite_pixels(XtrSpriteBlit draw, XtrSpriteView view, u32 viewport, u32 pixels, u32 layout) {
         const auto output = render_bytes(viewport, u32(view.width) * view.height, PERM_W);
-        const auto texture = render_bytes(cpu_.a[6], u32(draw.source_width) * draw.source_height, PERM_R);
+        const auto texture = render_bytes(pixels, u32(draw.source_width) * draw.source_height, PERM_R);
         const auto columns = render_bytes(layout, draw.columns * 4u, PERM_R);
         if (const auto result = xtr_draw_sprite(draw, output.data(), output.size(), texture.data(), columns.data());
             result != XTR_SPRITE_OK) {
@@ -1652,9 +1648,7 @@ private:
         case 0x91cfae: snapshot_race_view(); return true;
         case 0x90fe80: render_backdrop(); return true;
         case 0x910042: render_ground(); return true;
-        case 0x911008: collect_race_scene(); return true;
-        case 0x91140a: project_race_sprite(true); return true;
-        case 0x91180e: project_race_sprite(false); return true;
+        case 0x911008: render_race_scene(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;

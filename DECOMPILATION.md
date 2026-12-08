@@ -272,10 +272,15 @@ scale bias and the original crop for partly submerged cars. Both
 650-field replays and the complete four-race Tortoise Cup matched
 the earlier renderer.
 
+`src/race_sprite_art.c` selects the car and object graphics, including
+orientation, car-camera overrides, finish animations and blink flags.
+The scene pass at `$911008` now draws the sorted C queue without returning
+to the old sprite dispatcher or writing a second queue for it.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
-obstacle and special crash effects, object and car drawing, lap and cup progression,
+obstacle and special crash effects, lap and cup progression,
 and music logic still use original recompiled blocks. Each can move independently
 as its data and call boundaries are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run
