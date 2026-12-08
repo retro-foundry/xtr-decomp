@@ -249,3 +249,8 @@ name = "XTRK track chunk dispatch and data decode"
 source = "src/track_chunks.c"
 spans = [{start = 0x9fbe10, end = 0x9fc7d6}, {start = 0x9fc8b0, end = 0x9fcb60}]
 entries = [0x9fbe10]
+
+[[lift]]
+name = "course descriptor and buffer release"
+source = "src/track_chunks.c"
+spans = [{start = 0x9fbb36, end = 0x9fbdca}]

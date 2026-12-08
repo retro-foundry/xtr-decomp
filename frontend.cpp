@@ -975,6 +975,27 @@ private:
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
+    void release_track_chunks() {
+        const auto library = cpu_.a[6];
+        const auto descriptor = runtime_.read32(library + 0x518);
+        cpu_.d[0] = descriptor;
+        sem::logic_flags32(cpu_, descriptor);
+        if (descriptor) {
+            sem::cmp32(cpu_, cpu_.a[0], descriptor);
+            if (cpu_.z) {
+                xtr_release_track_chunks(track_memory(descriptor, XTR_TRACK_DESCRIPTOR_BYTES),
+                    runtime_.read32(library + 0x51c), [](void* context, u32 address, u32 bytes) {
+                        auto& front = *static_cast<Frontend*>(context);
+                        front.services_->release_chunk(front.cpu_, address, bytes);
+                    }, this);
+                services_->release_chunk(cpu_, descriptor, XTR_TRACK_DESCRIPTOR_BYTES);
+                runtime_.write32(library + 0x518, 0);
+                sem::logic_flags32(cpu_, 0);
+            }
+        }
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
     void step() {
         try {
             if (!native() && !services_->handle(cpu_))
@@ -2790,6 +2811,7 @@ private:
             cpu_.d[0] = 4;
             cpu_.pc = runtime_.pop32(cpu_) + 4;
             return true;
+        case 0x9fbb36: release_track_chunks(); return true;
         case 0x9fbe10: decode_track_chunks(); return true;
         case xtr::FrontendServices::racing_library - 0x42: // Track preferences and resource callback registration.
             library_service(0x9fd268);

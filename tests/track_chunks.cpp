@@ -94,6 +94,17 @@ struct Track {
                 if (raw.at(y * 720 + x) != columns.at(x * 30 + y))
                     throw std::runtime_error("incorrect background orientation");
     }
+
+    void release() {
+        xtr_release_track_chunks(descriptor.data(), 0x400, [](void* context, std::uint32_t address, std::uint32_t size) {
+            auto& live = static_cast<Track*>(context)->allocations;
+            const auto item = live.find(address);
+            if (item == live.end() || item->second.size() != size)
+                throw std::runtime_error("course released the wrong allocation");
+            live.erase(item);
+        }, this);
+        if (!allocations.empty()) throw std::runtime_error("course left a decoded buffer allocated");
+    }
 };
 }
 
@@ -114,6 +125,7 @@ int main(int argc, char** argv) try {
             if (const auto result = track.decode(data); result != XTR_TRACK_DECODED)
                 throw std::runtime_error("decode returned " + std::to_string(result));
             track.check(data);
+            track.release();
             data.resize(12 + 8 + XTR_TRACK_HEADER_BYTES - 1);
             if (Track{paths}.decode(data) != XTR_TRACK_SHORT_READ)
                 throw std::runtime_error("truncated XHDR was accepted");

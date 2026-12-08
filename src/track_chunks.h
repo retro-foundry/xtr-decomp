@@ -50,6 +50,11 @@ typedef enum {
  * keeps reading to physical EOF, even past the FORM's stated length. */
 XtrTrackDecodeResult xtr_decode_track_chunks(XtrTrackDecode *decode, XtrTrackStream *stream);
 
+/* Release the descriptor's contents in original order. The caller owns the
+ * descriptor itself and its registration with the course service. */
+void xtr_release_track_chunks(uint8_t *descriptor, uint32_t tile_margin_bytes,
+                              void (*release)(void *, uint32_t, uint32_t), void *context);
+
 #ifdef __cplusplus
 }
 #endif

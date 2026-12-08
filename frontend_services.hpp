@@ -74,8 +74,7 @@ public:
         case exec_base - 0xd2: {
             if (cpu.a[6] != exec_base)
                 throw Fatal{"invalid FrontEnd allocator handle", cpu.pc};
-            Arena& arena = cpu.a[1] < 0x1f0000 ? low_ : fast_;
-            arena.release(cpu);
+            release_chunk(cpu, cpu.a[1], cpu.d[0]);
             break;
         }
         case exec_base - 0xd8: // Race queries the largest available Fast RAM block.
@@ -143,6 +142,13 @@ public:
         request.d[0] = bytes;
         fast_.allocate(runtime_, request);
         return request.d[0];
+    }
+
+    void release_chunk(Cpu& cpu, Word address, Word size) {
+        cpu.a[1] = address;
+        cpu.d[0] = size;
+        Arena& arena = address < 0x1f0000 ? low_ : fast_;
+        arena.release(cpu);
     }
 
     std::vector<Byte> read_track_asset(std::string_view name) const {

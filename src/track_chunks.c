@@ -11,8 +11,11 @@ enum {
     OBJECT_COUNT = 0xbe, PROTOTYPE_COUNT = 0xc0, OBJECTS = 0xc2, PROTOTYPES = 0xc6,
     SHAPES = 0xca, VARIANTS = 0xe2, BACKGROUND = 0x70, BACKGROUND_COLUMNS = 0x74,
     DEFAULT_TILE = 0x112, TITLE = 0x116, HEADER_OPTIONS = 0x13e, CAMERA_COUNT = 0x144,
-    CAMERAS = 0x146, WALL_COUNT = 0x16e, BACKGROUND_BYTES = 0x172, ANIMATION_BYTES = 0x176,
-    PALETTE_RANGE_SIZES = 0x17a, SHAPE_SIZES = 0x19a, VARIANT_SIZES = 0x1b2
+    CAMERAS = 0x146, SFX_BODY = 0x14a, SFX_RECORDS = 0x14e, TILE_BANKS = 0x152,
+    WALL_COUNT = 0x16e, BACKGROUND_BYTES = 0x172, ANIMATION_BYTES = 0x176,
+    PALETTE_RANGE_SIZES = 0x17a, SHAPE_SIZES = 0x19a, VARIANT_SIZES = 0x1b2,
+    SFX_BODY_BYTES = 0x1ca, SFX_RECORD_BYTES = 0x1ce, TILE_LOOKUP = 0x6c, WALL_LOOKUP = 0x60,
+    PROTOTYPE_BYTES = 36, PROTOTYPE_SLOTS = 6
 };
 
 static uint16_t be16(const uint8_t *p)
@@ -132,7 +135,6 @@ static XtrTrackDecodeResult read_counted(XtrTrackDecode *decode, XtrTrackStream 
 
 static XtrTrackDecodeResult read_prototypes(XtrTrackDecode *decode, XtrTrackStream *stream)
 {
-    enum { PROTOTYPE_BYTES = 36, PROTOTYPE_SLOTS = 6 };
     uint8_t *out = new_buffer(decode, PROTOTYPES, PROTOTYPE_BYTES * PROTOTYPE_SLOTS);
     if (!out) return XTR_TRACK_ALLOCATION_FAILED;
     if (read_bytes(stream, out, PROTOTYPE_BYTES * PROTOTYPE_SLOTS) != XTR_TRACK_DECODED)
@@ -275,4 +277,49 @@ XtrTrackDecodeResult xtr_decode_track_chunks(XtrTrackDecode *decode, XtrTrackStr
         if (result != XTR_TRACK_DECODED) return result;
     }
     return XTR_TRACK_DECODED;
+}
+
+void xtr_release_track_chunks(uint8_t *d, uint32_t tile_margin_bytes,
+                              void (*release)(void *, uint32_t, uint32_t), void *context)
+{
+#define DROP(field, bytes, inset) do {                         \
+        uint8_t *p = d + (field);                             \
+        const uint32_t address = be32(p);                     \
+        if (address) {                                        \
+            release(context, address - (inset), (bytes));      \
+            set32(p, 0);                                      \
+        }                                                     \
+    } while (0)
+    /* $9fbb36 releases sound data first, then the display tables, course
+     * objects and terrain. BODY records include two bytes of extra storage. */
+    DROP(SFX_RECORDS, be32(d + SFX_RECORD_BYTES), 0);
+    DROP(SFX_BODY, be32(d + SFX_BODY_BYTES) - 2u, 0);
+    DROP(CAMERAS, (uint32_t)be16(d + CAMERA_COUNT) * 4u, 0);
+    DROP(TILE_LOOKUP, 0x400u, 0);
+    DROP(BACKGROUND_COLUMNS, be32(d + BACKGROUND_BYTES), 0);
+    DROP(BACKGROUND, be32(d + BACKGROUND_BYTES), 0);
+    for (unsigned slot = 0; slot < 7; ++slot)
+        DROP(TILE_BANKS + slot * 4u, 0x14000u, 0);
+    for (unsigned slot = 0; slot < be16(d + PALETTE_RANGE_COUNT); ++slot)
+        DROP(PALETTE_RANGES + slot * 4u, be32(d + PALETTE_RANGE_SIZES + slot * 4u), 0);
+    DROP(GROUND, 1024u, 0);
+    DROP(HORIZON, 1024u, 0);
+    DROP(PALETTE, 1024u, 0);
+    for (unsigned slot = 0; slot < 6 && be32(d + VARIANTS + slot * 4u); ++slot)
+        DROP(VARIANTS + slot * 4u, be32(d + VARIANT_SIZES + slot * 4u), 0);
+    for (unsigned slot = 0; slot < 6 && be32(d + SHAPES + slot * 4u); ++slot)
+        DROP(SHAPES + slot * 4u, be32(d + SHAPE_SIZES + slot * 4u), 0);
+    DROP(PROTOTYPES, PROTOTYPE_BYTES * PROTOTYPE_SLOTS, 0);
+    DROP(OBJECTS, (uint32_t)be16(d + OBJECT_COUNT) * 16u + 4u, 0);
+    DROP(ROUTE, (uint32_t)be16(d + ROUTE_COUNT) * 16u, 0);
+    const uint32_t path_count = be16(d + PATH_COUNT);
+    DROP(WEAPONS, path_count * 4u, 0);
+    DROP(JUMPS, path_count * 4u, 0);
+    DROP(PATH, path_count * 16u, 0);
+    DROP(ANIMATIONS, be32(d + ANIMATION_BYTES), 0);
+    DROP(SURFACE_MAP, XTR_TRACK_SURFACE_BYTES, 0);
+    DROP(WALLS, be32(d + WALL_COUNT) * 16u, 0);
+    DROP(WALL_LOOKUP, 0x2000u, 0);
+    DROP(TILE_MAP, XTR_TRACK_TILE_COUNT * 4u + tile_margin_bytes, tile_margin_bytes / 2u);
+#undef DROP
 }
