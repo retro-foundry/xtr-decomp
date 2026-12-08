@@ -146,6 +146,11 @@ source = "src/race_scene.c"
 spans = [{start = 0x911008, end = 0x911318}]
 
 [[lift]]
+name = "transparent chunky car and object sprite drawing"
+source = "src/race_sprite.c"
+spans = [{start = 0x9115f0, end = 0x911698}, {start = 0x9119d0, end = 0x911a78}]
+
+[[lift]]
 name = "per-frame race vehicle and camera pose snapshot"
 source = "src/race_view_pose.c"
 spans = [{start = 0x91cfae, end = 0x91d0a4}]

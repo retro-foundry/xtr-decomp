@@ -258,6 +258,14 @@ of track objects, and the original stable back-to-front order. The
 650-field Road Circuit comparison matched every artifact. The replay
 queued 2,416 cars, 3,988 effects and 3,425 trackside objects.
 
+`src/race_sprite.c` replaces the two transparent sprite loops at
+`$9115f0` and `$9119d0` with one C routine. It draws column-major
+car and object art straight into the chunky view. The fixed-point
+sample phase keeps both the original vertical carry delay and the
+mirrored right edge at width minus one fractional step. Road Circuit
+matched all 1,951 replay artifacts through 6,241 draws, including
+540 mirrored draws.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

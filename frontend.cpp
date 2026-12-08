@@ -23,6 +23,7 @@
 #include "race_projection.h"
 #include "race_raster.h"
 #include "race_scene.h"
+#include "race_sprite.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -196,6 +197,8 @@ public:
         if (trace_renderer_)
             std::printf("%u car, %u effect and %u trackside scene entries\n",
                         scene_cars_, scene_effects_, scene_objects_);
+        if (trace_renderer_)
+            std::printf("%u chunky sprites drawn (%u mirrored)\n", sprites_drawn_, sprites_mirrored_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -585,6 +588,40 @@ private:
         cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | basis.x;
         cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | basis.z;
         push_ram32_68020(runtime_, cpu_, draw_queue);
+        cpu_.pc = 0x911318;
+    }
+
+    void draw_prepared_sprite() {
+        const auto viewport = runtime_.read32(0x8e1510);
+        const auto width = runtime_.read16(0x8e1428), height = runtime_.read16(0x8e142a);
+        const XtrSpriteBlit draw{
+            .stride = width, .source_width = runtime_.read16(0x8e14fe),
+            .source_height = runtime_.read16(0x8e1502),
+            .columns = u32(static_cast<u16>(cpu_.d[3])) + 1u,
+            .rows = u32(runtime_.read16(0x8e14f6)) + 1u,
+            .before_first_pixel = cpu_.a[3] - viewport,
+            .column_phase = runtime_.read32(0x8e14f8), .column_step = runtime_.read32(0x8e14ee),
+            .row_phase = cpu_.a[2], .row_step = cpu_.d[4],
+            .row_carry = (runtime_.read16(0x8e14fc) & 16) != 0,
+            .mirror = (runtime_.read8(0x8e1504) & 0x80u) != 0,
+        };
+        const auto output = render_bytes(viewport, u32(width) * height, PERM_W);
+        const auto texture = render_bytes(cpu_.a[6], u32(draw.source_width) * draw.source_height, PERM_R);
+        const auto columns = render_bytes(cpu_.a[5], draw.columns * 4u, PERM_R);
+        if (const auto result = xtr_draw_sprite(draw, output.data(), output.size(), texture.data(), columns.data());
+            result != XTR_SPRITE_OK) {
+            if (trace_renderer_)
+                std::fprintf(stderr, "Sprite %u room %ux%u source %ux%u draw %ux%u dest %x x %x+%x y %x+%x carry %d mirror %d\n",
+                             result, width, height, draw.source_width, draw.source_height, draw.columns,
+                             draw.rows, draw.before_first_pixel, draw.column_phase, draw.column_step,
+                             draw.row_phase, draw.row_step, draw.row_carry, draw.mirror);
+            throw FatalError{"XTR projected sprite exceeds its draw bounds", cpu_.pc};
+        }
+        if (trace_renderer_) {
+            ++sprites_drawn_;
+            sprites_mirrored_ += draw.mirror;
+        }
+        cpu_.a[4] = runtime_.read32(0x8e14d6);
         cpu_.pc = 0x911318;
     }
 
@@ -1598,6 +1635,8 @@ private:
         case 0x90fe80: render_backdrop(); return true;
         case 0x910042: render_ground(); return true;
         case 0x911008: collect_race_scene(); return true;
+        case 0x9115f0:
+        case 0x9119d0: draw_prepared_sprite(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;
@@ -1866,6 +1905,7 @@ private:
     unsigned ground_rows_ = 0;
     unsigned scene_cars_ = 0, scene_effects_ = 0, scene_objects_ = 0;
     std::vector<XtrSceneEntry> race_scene_;
+    unsigned sprites_drawn_ = 0, sprites_mirrored_ = 0;
     std::array<std::vector<u16>, 3> ground_order_;
 };
 
