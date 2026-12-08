@@ -19,6 +19,7 @@
 #include "race_ai_route.h"
 #include "race_driver_input.h"
 #include "race_view_pose.h"
+#include "race_backdrop.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -38,6 +39,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -63,6 +65,7 @@ public:
         trace_contacts_ = deterministic_replay &&
             (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"));
         trace_ai_ = deterministic_replay && std::getenv("XTR_TEST_AI_TRACE");
+        trace_renderer_ = deterministic_replay && std::getenv("XTR_TEST_RENDER_TRACE");
         ram_.set_strict_unmapped(true);
         ram_.add_ram(0, 0x200000, RegionKind::Fast);
         ram_.add_ram(0x200000, 0x800000, RegionKind::Fast);
@@ -183,6 +186,9 @@ public:
         if (trace_ai_)
             std::printf("%u computer driver gate advances, %u recoveries, %u item decisions\n",
                         ai_gate_advances_, ai_recoveries_, ai_items_);
+        if (trace_renderer_)
+            std::printf("%u backdrop clears, %u panorama draws (%u tall, %u dense)\n",
+                        backdrop_clears_, panorama_draws_, tall_panoramas_, dense_panoramas_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -345,6 +351,51 @@ private:
         // The remaining foreground code still uses A6 as its device base.
         // SDL owns publication, so there is no display interrupt to mask.
         cpu_.a[6] = 0xdff000;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    std::span<u8> render_bytes(u32 address, u64 size, u8 permissions) {
+        for (const auto& region : ram_.regions()) {
+            if (region.device || (region.perms & permissions) != permissions || address < region.start ||
+                u64(address - region.start) + size > region.size)
+                continue;
+            if (auto* data = ram_.host_ptr(address))
+                return {data, static_cast<size_t>(size)};
+        }
+        throw FatalError{"XTR render data is outside its mapped RAM", cpu_.pc};
+    }
+
+    void render_backdrop() {
+        const auto width = runtime_.read16(0x8e1428), height = runtime_.read16(0x8e142a);
+        const auto viewport = runtime_.read32(0x8e1510);
+        const auto view_slot = sign_extend_16(static_cast<u16>(cpu_.d[0]));
+        const auto previous = runtime_.read16(cpu_.a[0] + view_slot * 4u);
+        const bool panorama = !(runtime_.read16(0x8e143a) & 0x8000u);
+        const bool tall = runtime_.read16(0x8e1432) != 0;
+        const auto band = xtr_backdrop_band(width, height, previous, runtime_.read16(0x8e14e2),
+                                            runtime_.read16(0x8e14da), panorama, tall);
+        if (panorama) runtime_.write16(0x8e14e2, band.bottom);
+        if (band.clear_bytes) {
+            const auto clear = render_bytes(viewport + band.clear_offset, band.clear_bytes, PERM_W);
+            std::fill(clear.begin(), clear.end(), XTR_SKY_INDEX);
+            if (trace_renderer_) ++backdrop_clears_;
+        }
+        if (panorama) {
+            const bool dense = runtime_.read16(0x8e1430) != 0;
+            const auto view = runtime_.read32(0x8e14d6);
+            const auto plot = xtr_panorama_plan(width, runtime_.read16(0x8e14dc), runtime_.read16(view + 0x8c),
+                                                dense, tall);
+            const auto dst = render_bytes(viewport, u32(width) * height, PERM_W);
+            const auto src = render_bytes(runtime_.read32(0x8e1fc6), xtr_panorama_source_size(plot), PERM_R);
+            const auto steps = render_bytes(runtime_.read32(0x911a7a), u32(width) * 4u, PERM_R);
+            if (!xtr_panorama_draw(plot, dst.data(), dst.size(), src.data(), src.size(), steps.data()))
+                throw FatalError{"XTR panorama columns exceed the viewport", cpu_.pc};
+            if (trace_renderer_) {
+                ++panorama_draws_;
+                tall_panoramas_ += tall;
+                dense_panoramas_ += dense;
+            }
+        }
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
@@ -1355,6 +1406,7 @@ private:
         case 0x916b24: apply_ground_effect(); return true;
         case 0x913548: update_race_driver_inputs(); return true;
         case 0x91cfae: snapshot_race_view(); return true;
+        case 0x90fe80: render_backdrop(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;
@@ -1618,6 +1670,8 @@ private:
     unsigned ai_recoveries_ = 0;
     unsigned ai_items_ = 0;
     bool trace_ai_ = false;
+    bool trace_renderer_ = false;
+    unsigned backdrop_clears_ = 0, panorama_draws_ = 0, tall_panoramas_ = 0, dense_panoramas_ = 0;
 };
 
 void screenshot(const fs::path& out, const xtr::Screen& screen) {

@@ -124,6 +124,11 @@ spans = [{start = 0x9137d6, end = 0x913936}, {start = 0x913952, end = 0x9139dc}]
 entries = []
 
 [[lift]]
+name = "chunky sky clear and scrolling race panorama"
+source = "src/race_backdrop.c"
+spans = [{start = 0x90fe80, end = 0x910042}]
+
+[[lift]]
 name = "per-frame race vehicle and camera pose snapshot"
 source = "src/race_view_pose.c"
 spans = [{start = 0x91cfae, end = 0x91d0a4}]

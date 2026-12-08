@@ -231,6 +231,13 @@ signed steering lean, and copies activity and field state into the draw
 records. The 650-field Road Circuit replay matched the pre-lift index
 buffers, composed frames, recorded state and PCM.
 
+`src/race_backdrop.c` replaces the sky and panorama pass at `$90fe80`.
+It clears the dirty sky band to index 32 and scrolls the loaded horizon
+art directly into the chunky buffer in its original byte-lane order.
+The Road Circuit replay exercised 345 tall, dense panorama draws and
+matched all 1,951 frame, state and audio artifacts. The short-view and
+alternate column layout have C tests.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
