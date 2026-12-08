@@ -307,6 +307,13 @@ also matched the previous results, saves and 43 visual artifacts.
 The alternate arena score update is reconstructed from the original
 bytes, with unit coverage for the score key and no arena-play parity claim.
 
+`src/race_results.c` owns the post-finish delay and the alternating
+result notices at `$91d260`. It preserves the original 64-field page
+cadence and the handoff to the in-race message services. The replay from
+finishing to the results menu matched the previous video, state and PCM
+through both notice pages. The complete Tortoise Cup and Floating City
+Single Race, including record reload, also passed.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

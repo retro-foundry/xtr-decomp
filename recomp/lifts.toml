@@ -188,6 +188,11 @@ spans = [{start = 0x91758a, end = 0x917816}, {start = 0x917848, end = 0x9179e4}]
 entries = [0x91758a]
 
 [[lift]]
+name = "post-finish result countdown and notice pages"
+source = "src/race_results.c"
+spans = [{start = 0x91d260, end = 0x91d428}]
+
+[[lift]]
 name = "per-frame race vehicle and camera pose snapshot"
 source = "src/race_view_pose.c"
 spans = [{start = 0x91cfae, end = 0x91d0a4}]

@@ -110,7 +110,7 @@ def build_native(args):
              'xtr_race_projection_test', 'xtr_race_raster_test',
              'xtr_race_scene_test', 'xtr_race_sprite_test', 'xtr_race_sprite_view_test',
              'xtr_race_sprite_art_test', 'xtr_race_standings_test',
-             'xtr_race_checkpoints_test'] if args.test else []
+             'xtr_race_checkpoints_test', 'xtr_race_results_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

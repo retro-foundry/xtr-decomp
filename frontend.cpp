@@ -28,6 +28,7 @@
 #include "race_sprite_view.h"
 #include "race_standings.h"
 #include "race_checkpoints.h"
+#include "race_results.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -209,6 +210,9 @@ public:
         if (trace_standings_)
             std::printf("%u forward gates, %u backward gates, %u laps, %u human finishes\n",
                         forward_gates_, backward_gates_, completed_laps_, human_finishes_);
+        if (trace_standings_)
+            std::printf("%u post-finish rollouts, %u primary and %u alternate result pages\n",
+                        result_rollouts_, primary_results_, alternate_results_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -1177,6 +1181,57 @@ private:
         return_from_standings(true);
     }
 
+    void copy_race_result_notices(u32 source, u32 destination) {
+        for (u32 offset = 0; offset < 32; offset += 4)
+            runtime_.write32(destination + offset, runtime_.read32(source + offset));
+    }
+
+    void show_race_result_notices(u32 notices, bool clear) {
+        with_race_notice_registers([&] {
+            for (unsigned slot = 0; slot < 4; ++slot) {
+                for (unsigned reg = 4; reg <= 7; ++reg, notices += 2)
+                    cpu_.d[reg] = sign_extend_16(runtime_.read16(notices));
+                call(clear ? 0x91cad0 : 0x91ca64);
+            }
+        });
+    }
+
+    void tick_race_results() {
+        constexpr u32 state = 0x90fa10, delay = 0x90fa0e, start = 0x90fa12;
+        constexpr u32 active = 0x90f9a8, primary = 0x90f9c8, alternate = 0x90f9e8;
+        const auto field = runtime_.read32(0x8e14b6);
+        const auto step = xtr_results_tick(runtime_.read16(state), runtime_.read16(delay),
+                                           field, runtime_.read32(start));
+        switch (step.action) {
+        case XTR_RESULTS_UNCHANGED:
+            break;
+        case XTR_RESULTS_WAIT:
+            runtime_.write16(delay, step.countdown);
+            break;
+        case XTR_RESULTS_BEGIN:
+            if (trace_standings_) ++result_rollouts_;
+            runtime_.write16(delay, step.countdown);
+            runtime_.write16(state, 0xffff);
+            runtime_.write32(0x912ce4, 0x10101010);
+            runtime_.write32(0x912cfc, 0x10101010);
+            runtime_.write32(start, field);
+            copy_race_result_notices(active, primary);
+            break;
+        case XTR_RESULTS_PRIMARY:
+            if (trace_standings_) ++primary_results_;
+            show_race_result_notices(active, true);
+            copy_race_result_notices(primary, active);
+            show_race_result_notices(active, false);
+            break;
+        case XTR_RESULTS_ALTERNATE:
+            if (trace_standings_) ++alternate_results_;
+            copy_race_result_notices(alternate, active);
+            show_race_result_notices(active, false);
+            break;
+        }
+        cpu_.pc = 0x91d428; // Resume the field's sound and clock work.
+    }
+
     void turn_car(bool left) {
         const auto car = cpu_.a[4];
         XtrTurn turn{runtime_.read16(car + 0x52), runtime_.read16(car + 0x64),
@@ -1907,6 +1962,7 @@ private:
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x91758a: update_race_progress(); return true;
+        case 0x91d260: tick_race_results(); return true;
         case 0x91c942:
             launch_input();
             return true;
@@ -2161,6 +2217,7 @@ private:
     bool trace_standings_ = false;
     unsigned standings_updates_ = 0;
     unsigned forward_gates_ = 0, backward_gates_ = 0, completed_laps_ = 0, human_finishes_ = 0;
+    unsigned result_rollouts_ = 0, primary_results_ = 0, alternate_results_ = 0;
     std::array<std::vector<u16>, 3> ground_order_;
 };
 
