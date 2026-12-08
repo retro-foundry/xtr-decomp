@@ -106,6 +106,12 @@ source = "src/launch_input.c"
 spans = [{start = 0x91c942, end = 0x91c97e}]
 
 [[lift]]
+name = "computer driver route bearing and steering controls"
+source = "src/race_ai.c"
+spans = [{start = 0x9137d6, end = 0x913936}, {start = 0x913952, end = 0x9139dc}]
+entries = [0x9137d6]
+
+[[lift]]
 name = "original race RNG and independent field effect draw"
 source = "src/race_random.c"
 spans = [{start = 0x91cd50, end = 0x91cd88}, {start = 0x91d1ce, end = 0x91d20c}]

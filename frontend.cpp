@@ -15,6 +15,7 @@
 #include "race_car_contact.h"
 #include "race_car_impulse.h"
 #include "race_random.h"
+#include "race_ai.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -22,6 +23,7 @@
 #include "race_view.hpp"
 #include "sdl_view.h"
 
+#include <amiga_recomp/fragment_68020.hpp>
 #include <SDL.h>
 
 #include <algorithm>
@@ -1037,6 +1039,23 @@ private:
         cpu_.pc = 0x914038;
     }
 
+    void drive_ai_car() {
+        auto read_angle_word = [](void *context, int32_t offset) {
+            return static_cast<Frontend *>(context)->runtime_.read16(0x8e38bcu + static_cast<u32>(offset));
+        };
+        const auto car = cpu_.a[4];
+        const auto bearing = xtr_ai_bearing(runtime_.read16(car + 0x6c), runtime_.read16(car + 0x70),
+                                            runtime_.read16(car + 0xc0), runtime_.read16(car + 0xc2),
+                                            read_angle_word, this);
+        const auto drive = xtr_ai_drive(bearing, arecomp::read_ram16_68020(runtime_, car + 0x5d),
+                                       runtime_.read16(car + 0x64), runtime_.read16(car + 0x4e),
+                                       runtime_.read16(car + 0xca), static_cast<u16>(cpu_.d[6]));
+        if (drive.set_steering) runtime_.write16(car + 0x4c, drive.steering);
+        if (drive.set_reverse_ticks) runtime_.write16(car + 0xca, drive.reverse_ticks);
+        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | drive.controls;
+        cpu_.pc = 0x9139dc;
+    }
+
     void draw_race_random() {
         const auto range = static_cast<u16>(cpu_.d[0]);
         auto seed = runtime_.read32(0x91cd88);
@@ -1183,6 +1202,7 @@ private:
         case 0x9162d8: integrate_steering(); return true;
         case 0x916704: follow_race_surface(); return true;
         case 0x916b24: apply_ground_effect(); return true;
+        case 0x9137d6: drive_ai_car(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;

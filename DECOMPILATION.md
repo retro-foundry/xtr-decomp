@@ -201,6 +201,14 @@ The streams retain separate seeds, and the effect draw still indexes
 the loaded effect table. Nine fixed vectors, the 650-field Cup opening
 and all 25 countdown and boost fixtures matched.
 
+## Computer driver steering
+
+`src/race_ai.c` replaces the route bearing at `$9137d6` and the forward,
+reverse and timed recovery controls. It uses the original angular lookup
+table and retains the half-turn tie, dead zones, steering caps and braking
+thresholds. The 650-field Road Circuit comparison matched the pre-lift
+frames, state logs and PCM exactly.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
