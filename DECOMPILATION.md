@@ -320,11 +320,21 @@ podium by signed points with stable ties. A 650-field replay through
 the start of round two matched the previous build. The full Tortoise
 Cup also matched through its next-round starts and final trophy.
 
+`src/race_export.c` replaces the result handoff at `$91923e`. It writes
+the saved race configuration, lap record, cumulative driver statistics
+and finishing order back to FrontEnd. If computer drivers participated,
+unfinished human drivers move to the back in their existing order.
+The four-race Tortoise Cup matched the prior build's timeline, save and
+43 visual artifacts. A 650-field replay through the trophy also matched
+all 791 compared artifacts. The Road Circuit pause and quit routes passed
+against the original observations, including one unfinished human driver
+moved to the back and the start of a second race.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
-obstacle and special crash effects, lap and cup progression,
-and music logic still use original recompiled blocks. Each can move independently
-as its data and call boundaries are established. The source port is complete
+obstacle and special crash effects, Cup menu orchestration, and music logic
+still use original recompiled blocks. Each can move independently as its
+data and call boundaries are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run
 and the original modes have coverage.

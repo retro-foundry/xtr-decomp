@@ -29,6 +29,7 @@
 #include "race_standings.h"
 #include "race_checkpoints.h"
 #include "race_results.h"
+#include "race_export.h"
 #include "cup_grid.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
@@ -217,6 +218,9 @@ public:
         if (trace_standings_)
             std::printf("%u Cup opponent presets, %u Cup grid reversals, %u Cup podium orders\n",
                         cup_presets_, cup_grid_reversals_, cup_podium_orders_);
+        if (trace_standings_)
+            std::printf("%u result exports, %u unfinished human drivers moved to the rear\n",
+                        race_exports_, deferred_drivers_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -1280,6 +1284,58 @@ private:
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
+    void export_race_results() {
+        constexpr u32 car_base = 0x8e16da, car_stride = 0xe2, roster_stride = 0x22;
+        const auto settings = runtime_.read32(0x8e1f60);
+        runtime_.write8(settings + 0x42, 0xff);
+        const auto return_snapshot = runtime_.read32(settings + 0x44);
+        for (u32 offset = 0; offset < 0x38a; offset += 2)
+            runtime_.write16(return_snapshot + offset, runtime_.read16(0x8df6e8 + offset));
+
+        const auto roster = runtime_.read32(settings + 0x50);
+        const auto grid = runtime_.read32(settings + 0x58);
+        const auto count = runtime_.read16(0x8e1422);
+        for (u32 i = 0; i < count; ++i) {
+            const auto car = car_base + i * car_stride;
+            const auto driver = roster + i * roster_stride;
+            const XtrCarResult round{
+                runtime_.read32(car + 0xa6), runtime_.read32(car + 0xd0), runtime_.read32(car + 0xd4),
+                runtime_.read16(car + 0x9c), runtime_.read16(car + 0xb2) != 0,
+            };
+            const auto merged = xtr_export_driver_result(runtime_.read32(driver + 8),
+                                                           runtime_.read16(driver + 4), round);
+            runtime_.write32(driver + 8, merged.total);
+            runtime_.write16(driver + 0xc, merged.lap_record);
+            runtime_.write32(driver + 0x1a, merged.stat_a);
+            runtime_.write32(driver + 0x1e, merged.stat_b);
+            if (round.finished) runtime_.write16(driver + 4, merged.unfinished);
+            const auto rank_index = static_cast<u16>(runtime_.read16(car + 0xaa) - 1u);
+            runtime_.write16(grid + sign_extend_16(rank_index) * 2u, static_cast<u16>(i));
+        }
+        if (runtime_.read16(0x8e1420)) {
+            constexpr u32 ordered_grid = 0x8e1eda, unfinished_grid = 0x8e1eea;
+            std::vector<XtrResultGridSlot> slots(count);
+            for (u32 i = 0; i < count; ++i) {
+                const auto driver = runtime_.read16(grid + i * 2u);
+                const auto car = car_base + sign_extend_16(static_cast<u16>(driver * car_stride));
+                slots[i] = {driver, runtime_.read16(car + 2) != 0 && runtime_.read16(car + 0xb2) == 0};
+            }
+            std::vector<u16> order(count), delayed(count);
+            const auto unfinished = xtr_finishers_first(slots.data(), slots.size(), order.data(), delayed.data());
+            for (u32 i = 0; i < unfinished; ++i)
+                runtime_.write16(unfinished_grid + i * 2u, delayed[i]);
+            for (u32 i = 0; i < count; ++i)
+                runtime_.write16(ordered_grid + i * 2u, order[i]);
+            if (unfinished) {
+                for (u32 i = 0; i < 8; ++i)
+                    runtime_.write16(grid + i * 2u, runtime_.read16(ordered_grid + i * 2u));
+                if (trace_standings_) deferred_drivers_ += static_cast<unsigned>(unfinished);
+            }
+        }
+        if (trace_standings_) ++race_exports_;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
     void turn_car(bool left) {
         const auto car = cpu_.a[4];
         XtrTurn turn{runtime_.read16(car + 0x52), runtime_.read16(car + 0x64),
@@ -2010,6 +2066,7 @@ private:
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x91758a: update_race_progress(); return true;
+        case 0x91923e: export_race_results(); return true;
         case 0x91d260: tick_race_results(); return true;
         case 0x8861f8: load_cup_opponent_presets(); return true;
         case 0x886402: reverse_cup_grid(); return true;
@@ -2270,6 +2327,7 @@ private:
     unsigned forward_gates_ = 0, backward_gates_ = 0, completed_laps_ = 0, human_finishes_ = 0;
     unsigned result_rollouts_ = 0, primary_results_ = 0, alternate_results_ = 0;
     unsigned cup_presets_ = 0, cup_grid_reversals_ = 0, cup_podium_orders_ = 0;
+    unsigned race_exports_ = 0, deferred_drivers_ = 0;
     std::array<std::vector<u16>, 3> ground_order_;
 };
 

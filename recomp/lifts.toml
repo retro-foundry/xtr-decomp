@@ -199,6 +199,11 @@ source = "src/race_results.c"
 spans = [{start = 0x91d260, end = 0x91d428}]
 
 [[lift]]
+name = "transfer race results and ordered grid to the FrontEnd"
+source = "src/race_export.c"
+spans = [{start = 0x91923e, end = 0x919334}]
+
+[[lift]]
 name = "per-frame race vehicle and camera pose snapshot"
 source = "src/race_view_pose.c"
 spans = [{start = 0x91cfae, end = 0x91d0a4}]
