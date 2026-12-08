@@ -86,11 +86,26 @@ steering window matched the pre-lift frames, state and PCM. Floating City
 finished five laps, saved and reloaded the same record, and drove the
 next race with matching control tape, state and captured visuals.
 
+## Throttle, braking and reverse
+
+`src/race_throttle.c` replaces the six power paths in
+`$9152a4–$915606`, including throttle and brake with either turn.
+The original curves still come from the loaded car tables. The C rule
+preserves the AI power reduction, boost increment, and the signed
+brake-to-reverse deadline at field + 9. Surface resistance, collisions,
+vehicle-mode motion and position updates remain separate.
+
+The Road Circuit throttle, brake, reverse and reacceleration replay
+matched 631 consecutive fields with the same visual, state and PCM
+data. All 25 launch tests matched their earlier checkpoints. The
+full five-lap Single Race, lap-record reload and second course also
+passed.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
-AI, collision, renderer, lap and cup progression, and portions of the sound
-scheduler still use original recompiled blocks. Each can move independently
+AI, collision, renderer, lap and cup progression, and music logic
+still use original recompiled blocks. Each can move independently
 as its data and call boundaries are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run
 and the original modes have coverage.

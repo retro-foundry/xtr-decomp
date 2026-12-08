@@ -7,6 +7,7 @@
 #include "track_picker.h"
 #include "lap_record.h"
 #include "race_steering.h"
+#include "race_throttle.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -598,6 +599,35 @@ private:
         cpu_.pc = 0x915646;
     }
 
+    void tick_throttle(bool accelerate, u32 next) {
+        const auto car = cpu_.a[4];
+        const auto shift = runtime_.read16(0x8e1408);
+        XtrThrottle throttle{runtime_.read16(car + 0x64), runtime_.read32(car + 0x3c),
+                             runtime_.read32(0x8e14b6), runtime_.read16(car + 0x46),
+                             shift, runtime_.read16(car + 2) != 0, runtime_.read16(car + 4) == 10};
+        const auto old_reverse_after = throttle.reverse_after;
+        if (!accelerate && throttle.speed == 0) cpu_.d[1] = old_reverse_after;
+        const auto curve = xtr_throttle_curve_index(&throttle, accelerate);
+        u16 step = 0;
+        if (curve >= 0) {
+            const auto bank = runtime_.read16(car + 0x40);
+            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | bank;
+            cpu_.a[0] = runtime_.read32(0x900f34 + 4 * static_cast<std::int16_t>(bank));
+            step = runtime_.read16(cpu_.a[0] + 2 * curve);
+            runtime_.write16(0x8e150c, 0);
+        }
+        const auto result = xtr_throttle_tick(&throttle, accelerate, next != 0x915646, step, cpu_.x);
+        runtime_.write16(car + 0x64, throttle.speed);
+        if (throttle.reverse_after != old_reverse_after)
+            runtime_.write32(car + 0x3c, throttle.reverse_after);
+        cpu_.d[0] = result.d0_is_deadline ? throttle.reverse_after :
+            (cpu_.d[0] & 0xffff0000u) | result.d0;
+        if (result.ai_derate) cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | shift;
+        // Steering and effect dispatch both replace N/Z/V/C before use.
+        cpu_.x = result.extend;
+        cpu_.pc = next;
+    }
+
     void integrate_steering() {
         const auto car = cpu_.a[4];
         XtrHeading heading{runtime_.read32(car + 0x5c), runtime_.read16(car + 0x64),
@@ -682,6 +712,12 @@ private:
         case 0x9166e8:
             tick_launch_boost();
             return true;
+        case 0x9152a4: tick_throttle(true, 0x915646); return true;
+        case 0x915304: tick_throttle(false, 0x915646); return true;
+        case 0x91548a: tick_throttle(true, 0x915362); return true;
+        case 0x9154ea: tick_throttle(true, 0x9153fa); return true;
+        case 0x91554a: tick_throttle(false, 0x915362); return true;
+        case 0x9155a8: tick_throttle(false, 0x9153fa); return true;
         case 0x915362: turn_car(true); return true;
         case 0x9153fa: turn_car(false); return true;
         case 0x9162d8: integrate_steering(); return true;

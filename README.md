@@ -10,8 +10,8 @@ implement the host, while C++ blocks generated at build time still run
 the not-yet-lifted original menu and race logic. The app does not run a
 CPU interpreter or Amiga chipset. The SDL window, direct chunky
 presentation and keyboard mapping live in C, as do the starting lights,
-launch boost, race field clock, input cooldown, Single Race picker and
-lap-record decisions. See
+launch boost, race field clock, input cooldown, Single Race picker,
+lap-record decisions, sound effects scheduling, steering and throttle. See
 [decompilation status](DECOMPILATION.md) for the C boundaries and checks.
 
 ## Build and play
