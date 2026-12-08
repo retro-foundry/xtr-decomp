@@ -101,6 +101,19 @@ data. All 25 launch tests matched their earlier checkpoints. The
 full five-lap Single Race, lap-record reload and second course also
 passed.
 
+## Surface grip and slip
+
+`src/race_surface.c` owns the fixed-point material lookup, signed
+forward/reverse drag and the change in travel direction at `$916704`.
+It resolves the shortest angular path around the seam, applies the
+loaded tyre and surface grip, and writes the original body-to-travel
+slip measure consumed by sound and effects. The bridge at `$9168ea`
+continues into the existing surface effects and collision logic.
+
+The Road Circuit steering and brake/reverse tapes matched all 1,211
+compared raster fields, telemetry, indexed frames and both PCM windows
+against `2963621`.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

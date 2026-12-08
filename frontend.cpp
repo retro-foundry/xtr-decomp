@@ -8,6 +8,7 @@
 #include "lap_record.h"
 #include "race_steering.h"
 #include "race_throttle.h"
+#include "race_surface.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -649,6 +650,45 @@ private:
         cpu_.pc = 0x91633e; // Also entered by the forced-motion branch at $91626a.
     }
 
+    void follow_race_surface() {
+        const auto car = cpu_.a[4];
+        const auto offset = xtr_surface_tile_offset(cpu_.d[0], cpu_.d[1]);
+        const auto material = runtime_.read8(runtime_.read32(0x8e1fae) + offset);
+        const auto surface = 0x901bf8u + 8u * material;
+        const bool coasting = runtime_.read16(0x8e150c) != 0;
+        const auto speed = xtr_surface_speed(runtime_.read16(car + 0x64), runtime_.read16(surface + 2), coasting);
+        if (speed.set_reverse_deadline)
+            runtime_.write32(car + 0x3c, runtime_.read32(0x8e14b6) + 9u);
+        const bool motion_hint = static_cast<std::int16_t>(speed.magnitude) > 640 &&
+                                 (runtime_.read16(0x8e14c4) & 2u);
+        runtime_.write16(car + 0x78, motion_hint ? 2 : 0);
+
+        const XtrTravel body{runtime_.read32(car + 0x5c), runtime_.read32(car + 0x56),
+                             static_cast<u16>(speed.scaled_speed), runtime_.read16(car + 0x3a),
+                             runtime_.read16(car + 0x48), runtime_.read16(surface),
+                             coasting, runtime_.read16(0x8e150e) != 0};
+        const auto travel = xtr_surface_travel(&body);
+        if (travel.heading_changed) {
+            runtime_.write32(car + 0x56, travel.travel);
+            cpu_.d[3] = travel.angle_step;
+        }
+        runtime_.write16(car + 0x5a, static_cast<u16>(travel.direction));
+        runtime_.write16(car + 0x8a, static_cast<u16>((body.heading >> 8) & 0xffff) >> 2);
+        runtime_.write16(car + 0x6a, travel.slip);
+
+        // Continue into the original surface effects with its speed,
+        // material record, direction, and carry/extend state intact.
+        cpu_.a[1] = surface;
+        cpu_.d[2] = travel.heading_changed ? static_cast<u32>(travel.initial_left) : material;
+        cpu_.d[4] = speed.scaled_speed;
+        cpu_.d[5] = travel.direction;
+        cpu_.d[6] = (travel.unrestricted_step & 0xffff0000u) | travel.slip;
+        cpu_.d[7] = travel.speed_adjustment;
+        sem::logic_flags16(cpu_, travel.slip);
+        cpu_.x = travel.extend;
+        cpu_.pc = 0x9168ea;
+    }
+
     bool native() {
         if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
         switch (cpu_.pc) {
@@ -721,6 +761,7 @@ private:
         case 0x915362: turn_car(true); return true;
         case 0x9153fa: turn_car(false); return true;
         case 0x9162d8: integrate_steering(); return true;
+        case 0x916704: follow_race_surface(); return true;
         case 0x917816:
             record_completed_lap();
             return true;
