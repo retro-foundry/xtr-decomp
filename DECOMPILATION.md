@@ -287,6 +287,15 @@ Floating City Single Race finished, reloaded its lap record, and started
 the next course. Split and extra camera ordering are tested independently,
 not qualified for display.
 
+## Race progress and classification
+
+`src/race_standings.c` replaces the classification routine at `$9179e4`.
+It keeps the original eight-entry table, signed progress and distance
+comparisons, stable ties, and the leading human position used to select
+the computer-controlled cars' power shift. A 650-field replay across
+the Road Circuit finish matched the prior build's frame, state and PCM
+artifacts.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

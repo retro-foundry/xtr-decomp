@@ -26,6 +26,7 @@
 #include "race_sprite.h"
 #include "race_sprite_art.h"
 #include "race_sprite_view.h"
+#include "race_standings.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -73,6 +74,7 @@ public:
             (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"));
         trace_ai_ = deterministic_replay && std::getenv("XTR_TEST_AI_TRACE");
         trace_renderer_ = deterministic_replay && std::getenv("XTR_TEST_RENDER_TRACE");
+        trace_standings_ = deterministic_replay && std::getenv("XTR_TEST_STANDINGS_TRACE");
         ram_.set_strict_unmapped(true);
         ram_.add_ram(0, 0x200000, RegionKind::Fast);
         ram_.add_ram(0x200000, 0x800000, RegionKind::Fast);
@@ -201,6 +203,8 @@ public:
                         scene_cars_, scene_effects_, scene_objects_);
         if (trace_renderer_)
             std::printf("%u chunky sprites drawn (%u mirrored)\n", sprites_drawn_, sprites_mirrored_);
+        if (trace_standings_)
+            std::printf("%u race standings updates\n", standings_updates_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -927,6 +931,46 @@ private:
         else sem::logic_flags16(cpu_, picker.selected);
         runtime_.write16(selected, picker.selected);
         call(0x87118c);
+    }
+
+    void assign_race_standings() {
+        constexpr u32 standings = 0x8e1efa, distances = 0x8e1f1a, rank_addresses = 0x917b24;
+        constexpr u32 car_base = 0x8e16da, car_stride = 0xe2, car_count = 8;
+        XtrRacePlace order[car_count];
+        for (u32 i = 0; i < car_count; ++i) {
+            const auto car = runtime_.read16(standings + i * 4u);
+            order[i] = {car, runtime_.read16(standings + i * 4u + 2u),
+                        runtime_.read32(distances + 4u * sign_extend_16(car))};
+        }
+        xtr_sort_standings(order, car_count);
+        for (u32 i = 0; i < car_count; ++i) {
+            runtime_.write16(standings + i * 4u, order[i].car);
+            runtime_.write16(standings + i * 4u + 2u, order[i].progress);
+            const auto rank = runtime_.read32(rank_addresses + 4u * sign_extend_16(order[i].car));
+            runtime_.write16(rank, static_cast<u16>(i + 1u));
+        }
+        u16 positions[car_count];
+        unsigned humans = 0;
+        for (u32 i = 0; i < car_count; ++i) {
+            const auto car = car_base + i * car_stride;
+            positions[i] = runtime_.read16(car + 0xaa);
+            if (runtime_.read16(car + 2)) humans |= 1u << i;
+        }
+        const auto leader = xtr_leading_human(positions, car_count, humans);
+        runtime_.write16(0x8e1408, xtr_standings_power_shift(leader, runtime_.read16(0x8e1404),
+                                                           runtime_.read16(0x8e1406)));
+    }
+
+    void return_from_standings(bool single_check) {
+        if (trace_standings_) ++standings_updates_;
+        if (single_check && runtime_.read16(0x8e1422) == 1) {
+            runtime_.write16(0x8e1784, 0);
+            runtime_.write16(0x8e177c, 12);
+        } else {
+            assign_race_standings();
+        }
+        cpu_.a[6] = 0xdff000;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
     void record_completed_lap() {
@@ -1690,6 +1734,8 @@ private:
         case 0x917816:
             record_completed_lap();
             return true;
+        case 0x9179e4: return_from_standings(true); return true;
+        case 0x917a04: return_from_standings(false); return true;
         case 0x91c942:
             launch_input();
             return true;
@@ -1941,6 +1987,8 @@ private:
     unsigned scene_cars_ = 0, scene_effects_ = 0, scene_objects_ = 0;
     std::vector<XtrSceneEntry> race_scene_;
     unsigned sprites_drawn_ = 0, sprites_mirrored_ = 0;
+    bool trace_standings_ = false;
+    unsigned standings_updates_ = 0;
     std::array<std::vector<u16>, 3> ground_order_;
 };
 
