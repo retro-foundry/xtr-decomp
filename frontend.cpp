@@ -140,14 +140,11 @@ public:
             advance_race(controls);
             return;
         }
+        const bool cancel_track_picker = (controls & escape_key) && art_.scene() == xtr::FrontendArt::Scene::TrackPicker;
         controls &= 31;
-        if (art_.scene() == xtr::FrontendArt::Scene::TrackPreview && awaiting_preview_release_) {
-            // The action that closed the previous results screen can still
-            // be held when the next track opens. Start needs a fresh press.
-            if (!(controls & 16)) awaiting_preview_release_ = false;
-            else controls &= ~16u;
-        }
-        runtime_.write32(0x878b32, controls);
+        if (!(controls & 16)) awaiting_menu_confirm_release_ = false;
+        else if (awaiting_menu_confirm_release_) controls &= ~16u;
+        runtime_.write32(0x878b32, controls | (cancel_track_picker ? 1u << 10 : 0));
         runtime_.write32(0x878b36, controls); // The configured one-player controller also drives the modal selection.
         // These counters are updated by the original 50 Hz interrupt callbacks.
         if (const auto cooldown = runtime_.read16(0x878b30))
@@ -2468,6 +2465,8 @@ private:
                 menu_call_then(0x8729b2, 0x873f7c);
             return true;
         case 0x873f7c:
+            // The Results Fire press belongs to that screen, not the picker.
+            awaiting_menu_confirm_release_ |= (runtime_.read32(0x878b32) & 16) != 0;
             runtime_.write32(0x878544, 0x87852a); // Advance the Single Race screen sequence.
             call(0x8740c2);
             runtime_.write8(0x87856b, 0xff);
@@ -2622,7 +2621,7 @@ private:
             else if (cpu_.a[0] == runtime_.read32(0x8765f4)) art_.background(Scene::Driver);
             else if (cpu_.a[0] == runtime_.read32(0x876612)) {
                 art_.background(Scene::TrackPreview);
-                awaiting_preview_release_ = (runtime_.read32(0x878b32) & 16) != 0;
+                awaiting_menu_confirm_release_ |= (runtime_.read32(0x878b32) & 16) != 0;
             }
             else if (cpu_.a[0] && cpu_.a[0] == runtime_.read32(0x8765c6)) art_.cup_award();
             else throw FatalError{"unknown native FrontEnd background source", cpu_.a[0]};
@@ -2727,7 +2726,7 @@ private:
     std::optional<xtr::ProgramImage> race_image_;
     bool race_started_ = false;
     bool awaiting_race_release_ = true;
-    bool awaiting_preview_release_ = false;
+    bool awaiting_menu_confirm_release_ = false;
     bool trace_items_ = false;
     xtr::RaceInput race_input_;
     xtr::RaceAudio race_audio_;

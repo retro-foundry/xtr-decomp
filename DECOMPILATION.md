@@ -59,6 +59,12 @@ catalogue count. The separate original text redraw and confirmation flow
 still run translated. The C unit test exercises both controller inputs,
 the priority rules and the single-entry catalogue edge.
 
+The SDL bridge consumes the Fire press used to dismiss Single Race
+Results at `$873f7c` until release, using the same input handoff as the
+track preview. Escape supplies the picker's original Cancel bit at
+`$8710be`. The translated picker then clears the chosen course and
+returns to the title as in the original.
+
 The integration test walked all 104 ordinary courses in both directions
 and started and drove Ace Duplo 1, Ace Duplo 2, and testtrack_3. Two
 691-field comparisons against the pre-lift build matched all artifacts
