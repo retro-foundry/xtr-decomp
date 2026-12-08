@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(xtr_native LANGUAGES CXX)
+project(xtr_native LANGUAGES C CXX)
+
+set(XTR_FRAMEWORK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../.." CACHE PATH
+    "Amiga recompilation framework or pinned baseline toolchain checkout")
 
 set(XTR_FRAGMENT_DIR "" CACHE PATH "Generated Road Circuit fragment directory")
 set(XTR_FRONTEND_FRAGMENT_DIR "" CACHE PATH "Generated cold FrontEnd boot-prefix fragment")
@@ -13,7 +16,7 @@ set(ARECOMP_ENABLE_INTERPRETER OFF CACHE BOOL "" FORCE)
 set(ARECOMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(ARECOMP_WITH_CHIPSET OFF CACHE BOOL "" FORCE)
 set(ARECOMP_WITH_SDL OFF CACHE BOOL "" FORCE)
-add_subdirectory(../../.. recomp EXCLUDE_FROM_ALL)
+add_subdirectory("${XTR_FRAMEWORK_DIR}" recomp EXCLUDE_FROM_ALL)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   target_compile_options(amiga_runtime PRIVATE -ffunction-sections -fdata-sections)
@@ -62,6 +65,9 @@ if(XTR_WITH_SDL AND (TARGET xtr_race OR (XTR_FRONTEND_ROUTE_FRAGMENT_DIR AND XTR
       "${XTR_FRONTEND_ROUTE_FRAGMENT_DIR}/generated" "${XTR_FRONTEND_ROUTE_CONTRACT_DIR}")
     target_compile_definitions(xtr_frontend PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(xtr_frontend PRIVATE amiga_recomp::runtime SDL2::SDL2)
+    if(MINGW)
+      target_link_options(xtr_frontend PRIVATE -static)
+    endif()
     if(WIN32)
       add_custom_command(TARGET xtr_frontend POST_BUILD COMMAND ${CMAKE_COMMAND} -E
         copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:xtr_frontend>)

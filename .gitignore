@@ -1,0 +1,5 @@
+/build/
+/local/
+/saves/
+__pycache__/
+.direnv/

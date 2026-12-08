@@ -1,0 +1,800 @@
+; Human Buggy 
+0	;0-1 Default Engine Type
+10	;0-1 Default SkidTend
+0	;0-1 Default Tyre Type
+0	;0-1 Default Brake Type
+6	;0-1 Turn Speed
+135	;0-1 Max Turn
+9	;0-1 Center Speed
+2	;0-1 InvIQ
+100	;0-1 Chance of a weapon being fired
+; Human Ferrari
+0	;0-1 Default Engine Type
+0	;0-1 Default SkidTend
+0	;0-1 Default Tyre Type
+0	;0-1 Default Brake Type
+6	;0-1 Turn Speed
+130	;0-1 Max Turn
+8	;0-1 Center Speed
+2	;0-1 InvIQ
+100	;0-1 Chance of a weapon being fired
+; Human Convertable
+0	;0-1 Default Engine Type
+5	;0-1 Default SkidTend
+0	;0-1 Default Tyre Type
+0	;0-1 Default Brake Type
+6	;0-1 Turn Speed
+140	;0-1 Max Turn
+7	;0-1 Center Speed
+2	;0-1 InvIQ
+100	;0-1 Chance of a weapon being fired
+; Human Pickup
+0	;0-1 Default Engine Type
+35	;0-1 Default SkidTend
+0	;0-1 Default Tyre Type
+0	;0-1 Default Brake Type
+5	;0-1 Turn Speed
+125	;0-1 Max Turn
+9	;0-1 Center Speed
+2	;0-1 InvIQ
+100	;0-1 Chance of a weapon being fired
+; Human Beetle
+0	;0-1 Default Engine Type
+15	;0-1 Default SkidTend
+0	;0-1 Default Tyre Type
+0	;0-1 Default Brake Type
+7	;0-1 Turn Speed
+160	;0-1 Max Turn
+11	;0-1 Center Speed
+2	;0-1 InvIQ
+100	;0-1 Chance of a weapon being fired
+; Human Alien Car
+0	;0-1 Default Engine Type
+10	;0-1 Default SkidTend
+0	;0-1 Default Tyre Type
+0	;0-1 Default Brake Type
+7	;0-1 Turn Speed
+155	;0-1 Max Turn
+10	;0-1 Center Speed
+2	;0-1 InvIQ
+100	;0-1 Chance of a weapon being fired
+; Human Passion Wagon
+0	;0-1 Default Engine Type
+40	;0-1 Default SkidTend
+0	;0-1 Default Tyre Type
+0	;0-1 Default Brake Type
+5	;0-1 Turn Speed
+133	;0-1 Max Turn
+6	;0-1 Center Speed
+2	;0-1 InvIQ
+100	;0-1 Chance of a weapon being fired
+; Human Police Car
+0	;0-1 Default Engine Type
+35	;0-1 Default SkidTend
+0	;0-1 Default Tyre Type
+0	;0-1 Default Brake Type
+6	;0-1 Turn Speed
+165	;0-1 Max Turn
+10	;0-1 Center Speed
+2	;0-1 InvIQ
+100	;0-1 Chance of a weapon being fired
+; Buggy E1
+07	;0-8 Default Engine Type
+0	;0-8 Default SkidTend
+5	;0-8 Default Tyre Type
+5	;0-8 Default Brake Type
+198	;0-8 Turn Speed
+198	;0-8 Max Turn
+198	;0-8 Center Speed
+2	;0-8 InvIQ
+100	;0-8 Chance of a weapon being fired
+; Ferrari E1
+07	;1-1 Default Engine Type
+0	;1-1 Default SkidTend
+5	;1-1 Default Tyre Type
+5	;1-1 Default Brake Type
+180	;1-1 Turn Speed
+180	;1-1 Max Turn
+180	;1-1 Center Speed
+2	;1-1 InvIQ
+100	;1-1 Chance of a weapon being fired
+; Convertable E1
+07	;1-2 Default Engine Type
+0	;1-2 Default SkidTend
+5	;1-2 Default Tyre Type
+5	;1-2 Default Brake Type
+190	;1-2 Turn Speed
+190	;1-2 Max Turn
+190	;1-2 Center Speed
+2	;1-2 InvIQ
+100	;1-2 Chance of a weapon being fired
+; Pickup E1
+07	;1-3 Default Engine Type
+0	;1-3 Default SkidTend
+5	;1-3 Default Tyre Type
+5	;1-3 Default Brake Type
+185	;1-3 Turn Speed
+185	;1-3 Max Turn
+185	;1-3 Center Speed
+3	;1-3 InvIQ 3
+100	;1-3 Chance of a weapon being fired
+; Beetle E1
+07	;1-4 Default Engine Type
+0	;1-4 Default SkidTend
+5	;1-4 Default Tyre Type
+5	;1-4 Default Brake Type
+180	;1-4 Turn Speed
+180	;1-4 Max Turn
+180	;1-4 Center Speed
+5	;1-4 InvIQ
+100	;1-4 Chance of a weapon being fired
+; Alien E1
+07	;1-5 Default Engine Type
+0	;1-5 Default SkidTend
+5	;1-5 Default Tyre Type
+5	;1-5 Default Brake Type
+190	;1-5 Turn Speed
+190	;1-5 Max Turn
+190	;1-5 Center Speed
+3	;1-5 InvIQ
+100	;1-5 Chance of a weapon being fired
+; Passion E1
+07	;1-6 Default Engine Type
+0	;1-6 Default SkidTend
+5	;1-6 Default Tyre Type
+5	;1-6 Default Brake Type
+192	;1-6 Turn Speed
+192	;1-6 Max Turn
+192	;1-6 Center Speed
+1	;1-6 InvIQ
+100	;1-6 Chance of a weapon being fired
+; Police E1
+07	;1-7 Default Engine Type
+0	;1-7 Default SkidTend
+5	;1-7 Default Tyre Type
+5	;1-7 Default Brake Type
+180	;1-7 Turn Speed
+180	;1-7 Max Turn
+180	;1-7 Center Speed
+4	;1-7 InvIQ
+100	;1-7 Chance of a weapon being fired
+; Buggy E2
+08	;1-8 Default Engine Type
+0	;1-8 Default SkidTend
+5	;1-8 Default Tyre Type
+5	;1-8 Default Brake Type
+198	;1-8 Turn Speed
+198	;1-8 Max Turn
+198	;1-8 Center Speed
+2	;1-8 InvIQ
+100	;1-8 Chance of a weapon being fired
+; Ferrari E2
+08	;2-1 Default Engine Type
+0	;2-1 Default SkidTend
+5	;2-1 Default Tyre Type
+5	;2-1 Default Brake Type
+180	;2-1 Turn Speed
+180	;2-1 Max Turn
+180	;2-1 Center Speed
+2	;2-1 InvIQ
+100	;2-1 Chance of a weapon being fired
+; Convertable E2
+08	;2-2 Default Engine Type
+0	;2-2 Default SkidTend
+5	;2-2 Default Tyre Type
+5	;2-2 Default Brake Type
+190	;2-2 Turn Speed
+190	;2-2 Max Turn
+190	;2-2 Center Speed
+2	;2-2 InvIQ
+100	;2-2 Chance of a weapon being fired
+; Pickup E2
+08	;2-3 Default Engine Type
+0	;2-3 Default SkidTend
+5	;2-3 Default Tyre Type
+5	;2-3 Default Brake Type
+185	;2-3 Turn Speed
+185	;2-3 Max Turn
+185	;2-3 Center Speed
+3	;2-3 InvIQ 3
+100	;2-3 Chance of a weapon being fired
+; Beetle E2
+08	;2-4 Default Engine Type
+0	;2-4 Default SkidTend
+5	;2-4 Default Tyre Type
+5	;2-4 Default Brake Type
+180	;2-4 Turn Speed
+180	;2-4 Max Turn
+180	;2-4 Center Speed
+5	;2-4 InvIQ
+100	;2-4 Chance of a weapon being fired
+; Alien E2
+08	;2-5 Default Engine Type
+0	;2-5 Default SkidTend
+5	;2-5 Default Tyre Type
+5	;2-5 Default Brake Type
+190	;2-5 Turn Speed
+190	;2-5 Max Turn
+190	;2-5 Center Speed
+3	;2-5 InvIQ
+100	;2-5 Chance of a weapon being fired
+; Passion E2
+08	;2-6 Default Engine Type
+0	;2-6 Default SkidTend
+5	;2-6 Default Tyre Type
+5	;2-6 Default Brake Type
+192	;2-6 Turn Speed
+192	;2-6 Max Turn
+192	;2-6 Center Speed
+1	;2-6 InvIQ
+100	;2-6 Chance of a weapon being fired
+; Police E2
+08	;2-7 Default Engine Type
+0	;2-7 Default SkidTend
+5	;2-7 Default Tyre Type
+5	;2-7 Default Brake Type
+180	;2-7 Turn Speed
+180	;2-7 Max Turn
+180	;2-7 Center Speed
+4	;2-7 InvIQ
+100	;2-7 Chance of a weapon being fired
+; Buggy E3
+09	;2-8 Default Engine Type
+0	;2-8 Default SkidTend
+5	;2-8 Default Tyre Type
+5	;2-8 Default Brake Type
+198	;2-8 Turn Speed
+198	;2-8 Max Turn
+198	;2-8 Center Speed
+2	;2-8 InvIQ
+100	;2-8 Chance of a weapon being fired
+; Ferrari E3
+09	;3-1 Default Engine Type
+0	;3-1 Default SkidTend
+5	;3-1 Default Tyre Type
+5	;3-1 Default Brake Type
+180	;3-1 Turn Speed
+180	;3-1 Max Turn
+180	;3-1 Center Speed
+2	;3-1 InvIQ
+100	;3-1 Chance of a weapon being fired
+; Conv E3
+09	;3-2 Default Engine Type
+0	;3-2 Default SkidTend
+5	;3-2 Default Tyre Type
+5	;3-2 Default Brake Type
+190	;3-2 Turn Speed
+190	;3-2 Max Turn
+190	;3-2 Center Speed
+2	;3-2 InvIQ
+100	;3-2 Chance of a weapon being fired
+; Pickup E3
+09	;3-3 Default Engine Type
+0	;3-3 Default SkidTend
+5	;3-3 Default Tyre Type
+5	;3-3 Default Brake Type
+185	;3-3 Turn Speed
+185	;3-3 Max Turn
+185	;3-3 Center Speed
+3	;3-3 InvIQ 3
+100	;3-3 Chance of a weapon being fired
+; Beetle E3
+09	;3-4 Default Engine Type
+0	;3-4 Default SkidTend
+5	;3-4 Default Tyre Type
+5	;3-4 Default Brake Type
+180	;3-4 Turn Speed
+180	;3-4 Max Turn
+180	;3-4 Center Speed
+5	;3-4 InvIQ
+100	;3-4 Chance of a weapon being fired
+; Alien E3
+09	;3-5 Default Engine Type
+0	;3-5 Default SkidTend
+5	;3-5 Default Tyre Type
+5	;3-5 Default Brake Type
+190	;3-5 Turn Speed
+190	;3-5 Max Turn
+190	;3-5 Center Speed
+3	;3-5 InvIQ
+100	;3-5 Chance of a weapon being fired
+; Passion E3
+09	;3-6 Default Engine Type
+0	;3-6 Default SkidTend
+5	;3-6 Default Tyre Type
+5	;3-6 Default Brake Type
+192	;3-6 Turn Speed
+192	;3-6 Max Turn
+192	;3-6 Center Speed
+1	;3-6 InvIQ
+100	;3-6 Chance of a weapon being fired
+; Police E3
+09	;3-7 Default Engine Type
+0	;3-7 Default SkidTend
+5	;3-7 Default Tyre Type
+5	;3-7 Default Brake Type
+180	;3-7 Turn Speed
+180	;3-7 Max Turn
+180	;3-7 Center Speed
+4	;3-7 InvIQ
+100	;3-7 Chance of a weapon being fired
+; Buggy M1
+10	;3-8 Default Engine Type
+0	;3-8 Default SkidTend
+5	;3-8 Default Tyre Type
+5	;3-8 Default Brake Type
+198	;3-8 Turn Speed
+198	;3-8 Max Turn
+198	;3-8 Center Speed
+2	;3-8 InvIQ
+100	;3-8 Chance of a weapon being fired
+; Ferrari M1
+10	;4-1 Default Engine Type
+0	;4-1 Default SkidTend
+5	;4-1 Default Tyre Type
+5	;4-1 Default Brake Type
+180	;4-1 Turn Speed
+180	;4-1 Max Turn
+180	;4-1 Center Speed
+2	;4-1 InvIQ
+100	;4-1 Chance of a weapon being fired
+; Conv M1
+10	;4-2 Default Engine Type
+0	;4-2 Default SkidTend
+5	;4-2 Default Tyre Type
+5	;4-2 Default Brake Type
+190	;4-2 Turn Speed
+190	;4-2 Max Turn
+190	;4-2 Center Speed
+2	;4-2 InvIQ
+100	;4-2 Chance of a weapon being fired
+; Pickup M1
+10	;4-3 Default Engine Type
+0	;4-3 Default SkidTend
+5	;4-3 Default Tyre Type
+5	;4-3 Default Brake Type
+185	;4-3 Turn Speed
+185	;4-3 Max Turn
+185	;4-3 Center Speed
+3	;4-3 InvIQ 3
+100	;4-3 Chance of a weapon being fired
+; Beetle M1
+10	;4-4 Default Engine Type
+0	;4-4 Default SkidTend
+5	;4-4 Default Tyre Type
+5	;4-4 Default Brake Type
+180	;4-4 Turn Speed
+180	;4-4 Max Turn
+180	;4-4 Center Speed
+5	;4-4 InvIQ
+100	;4-4 Chance of a weapon being fired
+; Alien M1
+10	;4-5 Default Engine Type
+0	;4-5 Default SkidTend
+5	;4-5 Default Tyre Type
+5	;4-5 Default Brake Type
+190	;4-5 Turn Speed
+190	;4-5 Max Turn
+190	;4-5 Center Speed
+3	;4-5 InvIQ
+100	;4-5 Chance of a weapon being fired
+; Passion M1
+10	;4-6 Default Engine Type
+0	;4-6 Default SkidTend
+5	;4-6 Default Tyre Type
+5	;4-6 Default Brake Type
+192	;4-6 Turn Speed
+192	;4-6 Max Turn
+192	;4-6 Center Speed
+1	;4-6 InvIQ
+100	;4-6 Chance of a weapon being fired
+; Police M1
+10	;4-7 Default Engine Type
+0	;4-7 Default SkidTend
+5	;4-7 Default Tyre Type
+5	;4-7 Default Brake Type
+180	;4-7 Turn Speed
+180	;4-7 Max Turn
+180	;4-7 Center Speed
+4	;4-7 InvIQ
+100	;4-7 Chance of a weapon being fired
+; Buggy M2
+11	;4-8 Default Engine Type
+0	;4-8 Default SkidTend
+5	;4-8 Default Tyre Type
+5	;4-8 Default Brake Type
+198	;4-8 Turn Speed
+198	;4-8 Max Turn
+198	;4-8 Center Speed
+2	;4-8 InvIQ
+100	;4-8 Chance of a weapon being fired
+; Ferrari M2
+11	;5-1 Default Engine Type
+0	;5-1 Default SkidTend
+5	;5-1 Default Tyre Type
+5	;5-1 Default Brake Type
+180	;5-1 Turn Speed
+180	;5-1 Max Turn
+180	;5-1 Center Speed
+2	;5-1 InvIQ
+100	;5-1 Chance of a weapon being fired
+; Conv M2
+11	;5-2 Default Engine Type
+0	;5-2 Default SkidTend
+5	;5-2 Default Tyre Type
+5	;5-2 Default Brake Type
+190	;5-2 Turn Speed
+190	;5-2 Max Turn
+190	;5-2 Center Speed
+2	;5-2 InvIQ
+100	;5-2 Chance of a weapon being fired
+; Pickup M2
+11	;5-3 Default Engine Type
+0	;5-3 Default SkidTend
+5	;5-3 Default Tyre Type
+5	;5-3 Default Brake Type
+185	;5-3 Turn Speed
+185	;5-3 Max Turn
+185	;5-3 Center Speed
+3	;5-3 InvIQ 3
+100	;5-3 Chance of a weapon being fired
+; Beetle M2
+11	;5-4 Default Engine Type
+0	;5-4 Default SkidTend
+5	;5-4 Default Tyre Type
+5	;5-4 Default Brake Type
+180	;5-4 Turn Speed
+180	;5-4 Max Turn
+180	;5-4 Center Speed
+5	;5-4 InvIQ
+100	;5-4 Chance of a weapon being fired
+; Alien M2
+11	;5-5 Default Engine Type
+0	;5-5 Default SkidTend
+5	;5-5 Default Tyre Type
+5	;5-5 Default Brake Type
+190	;5-5 Turn Speed
+190	;5-5 Max Turn
+190	;5-5 Center Speed
+3	;5-5 InvIQ
+100	;5-5 Chance of a weapon being fired
+; Passion M2
+11	;5-6 Default Engine Type
+0	;5-6 Default SkidTend
+5	;5-6 Default Tyre Type
+5	;5-6 Default Brake Type
+192	;5-6 Turn Speed
+192	;5-6 Max Turn
+192	;5-6 Center Speed
+1	;5-6 InvIQ
+100	;5-6 Chance of a weapon being fired
+; Police M2
+11	;5-7 Default Engine Type
+0	;5-7 Default SkidTend
+5	;5-7 Default Tyre Type
+5	;5-7 Default Brake Type
+180	;5-7 Turn Speed
+180	;5-7 Max Turn
+180	;5-7 Center Speed
+4	;5-7 InvIQ
+100	;5-7 Chance of a weapon being fired
+; Buggy M3
+12	;5-8 Default Engine Type
+0	;5-8 Default SkidTend
+5	;5-8 Default Tyre Type
+5	;5-8 Default Brake Type
+198	;5-8 Turn Speed
+198	;5-8 Max Turn
+198	;5-8 Center Speed
+2	;5-8 InvIQ
+100	;5-8 Chance of a weapon being fired
+; Ferrari M3
+12	;6-1 Default Engine Type
+0	;6-1 Default SkidTend
+5	;6-1 Default Tyre Type
+5	;6-1 Default Brake Type
+180	;6-1 Turn Speed
+180	;6-1 Max Turn
+180	;6-1 Center Speed
+2	;6-1 InvIQ
+100	;6-1 Chance of a weapon being fired
+; Conv M3
+12	;6-2 Default Engine Type
+0	;6-2 Default SkidTend
+5	;6-2 Default Tyre Type
+5	;6-2 Default Brake Type
+190	;6-2 Turn Speed
+190	;6-2 Max Turn
+190	;6-2 Center Speed
+2	;6-2 InvIQ
+100	;6-2 Chance of a weapon being fired
+; Pickup M3
+12	;6-3 Default Engine Type
+0	;6-3 Default SkidTend
+5	;6-3 Default Tyre Type
+5	;6-3 Default Brake Type
+185	;6-3 Turn Speed
+185	;6-3 Max Turn
+185	;6-3 Center Speed
+3	;6-3 InvIQ 3
+100	;6-3 Chance of a weapon being fired
+; Beetle M3
+12	;6-4 Default Engine Type
+0	;6-4 Default SkidTend
+5	;6-4 Default Tyre Type
+5	;6-4 Default Brake Type
+180	;6-4 Turn Speed
+180	;6-4 Max Turn
+180	;6-4 Center Speed
+5	;6-4 InvIQ
+100	;6-4 Chance of a weapon being fired
+; Alien M3
+12	;6-5 Default Engine Type
+0	;6-5 Default SkidTend
+5	;6-5 Default Tyre Type
+5	;6-5 Default Brake Type
+190	;6-5 Turn Speed
+190	;6-5 Max Turn
+190	;6-5 Center Speed
+3	;6-5 InvIQ
+100	;6-5 Chance of a weapon being fired
+; Passion M3
+12	;6-6 Default Engine Type
+0	;6-6 Default SkidTend
+5	;6-6 Default Tyre Type
+5	;6-6 Default Brake Type
+192	;6-6 Turn Speed
+192	;6-6 Max Turn
+192	;6-6 Center Speed
+1	;6-6 InvIQ
+100	;6-6 Chance of a weapon being fired
+; Police M3
+12	;6-7 Default Engine Type
+0	;6-7 Default SkidTend
+5	;6-7 Default Tyre Type
+5	;6-7 Default Brake Type
+180	;6-7 Turn Speed
+180	;6-7 Max Turn
+180	;6-7 Center Speed
+4	;6-7 InvIQ
+100	;6-7 Chance of a weapon being fired
+; Buggy H1
+13	;3-8 Default Engine Type
+0	;3-8 Default SkidTend
+5	;3-8 Default Tyre Type
+5	;3-8 Default Brake Type
+198	;3-8 Turn Speed
+198	;3-8 Max Turn
+198	;3-8 Center Speed
+2	;3-8 InvIQ
+100	;3-8 Chance of a weapon being fired
+; Ferrari H1
+13	;4-1 Default Engine Type
+0	;4-1 Default SkidTend
+5	;4-1 Default Tyre Type
+5	;4-1 Default Brake Type
+180	;4-1 Turn Speed
+180	;4-1 Max Turn
+180	;4-1 Center Speed
+2	;4-1 InvIQ
+100	;4-1 Chance of a weapon being fired
+; Conv H1
+13	;4-2 Default Engine Type
+0	;4-2 Default SkidTend
+5	;4-2 Default Tyre Type
+5	;4-2 Default Brake Type
+190	;4-2 Turn Speed
+190	;4-2 Max Turn
+190	;4-2 Center Speed
+2	;4-2 InvIQ
+100	;4-2 Chance of a weapon being fired
+; Pickup H1
+13	;4-3 Default Engine Type
+0	;4-3 Default SkidTend
+5	;4-3 Default Tyre Type
+5	;4-3 Default Brake Type
+185	;4-3 Turn Speed
+185	;4-3 Max Turn
+185	;4-3 Center Speed
+3	;4-3 InvIQ 3
+100	;4-3 Chance of a weapon being fired
+; Beetle H1
+13	;4-4 Default Engine Type
+0	;4-4 Default SkidTend
+5	;4-4 Default Tyre Type
+5	;4-4 Default Brake Type
+180	;4-4 Turn Speed
+180	;4-4 Max Turn
+180	;4-4 Center Speed
+5	;4-4 InvIQ
+100	;4-4 Chance of a weapon being fired
+; Alien H1
+13	;4-5 Default Engine Type
+0	;4-5 Default SkidTend
+5	;4-5 Default Tyre Type
+5	;4-5 Default Brake Type
+190	;4-5 Turn Speed
+190	;4-5 Max Turn
+190	;4-5 Center Speed
+3	;4-5 InvIQ
+100	;4-5 Chance of a weapon being fired
+; Passion H1
+13	;4-6 Default Engine Type
+0	;4-6 Default SkidTend
+5	;4-6 Default Tyre Type
+5	;4-6 Default Brake Type
+192	;4-6 Turn Speed
+192	;4-6 Max Turn
+192	;4-6 Center Speed
+1	;4-6 InvIQ
+100	;4-6 Chance of a weapon being fired
+; Police H1
+13	;4-7 Default Engine Type
+0	;4-7 Default SkidTend
+5	;4-7 Default Tyre Type
+5	;4-7 Default Brake Type
+180	;4-7 Turn Speed
+180	;4-7 Max Turn
+180	;4-7 Center Speed
+4	;4-7 InvIQ
+100	;4-7 Chance of a weapon being fired
+; Buggy H2
+14	;4-8 Default Engine Type
+0	;4-8 Default SkidTend
+5	;4-8 Default Tyre Type
+5	;4-8 Default Brake Type
+198	;4-8 Turn Speed
+198	;4-8 Max Turn
+198	;4-8 Center Speed
+2	;4-8 InvIQ
+100	;4-8 Chance of a weapon being fired
+; Ferrari H2
+14	;5-1 Default Engine Type
+0	;5-1 Default SkidTend
+5	;5-1 Default Tyre Type
+5	;5-1 Default Brake Type
+180	;5-1 Turn Speed
+180	;5-1 Max Turn
+180	;5-1 Center Speed
+2	;5-1 InvIQ
+100	;5-1 Chance of a weapon being fired
+; Conv H2
+14	;5-2 Default Engine Type
+0	;5-2 Default SkidTend
+5	;5-2 Default Tyre Type
+5	;5-2 Default Brake Type
+190	;5-2 Turn Speed
+190	;5-2 Max Turn
+190	;5-2 Center Speed
+2	;5-2 InvIQ
+100	;5-2 Chance of a weapon being fired
+; Pickup H2
+14	;5-3 Default Engine Type
+0	;5-3 Default SkidTend
+5	;5-3 Default Tyre Type
+5	;5-3 Default Brake Type
+185	;5-3 Turn Speed
+185	;5-3 Max Turn
+185	;5-3 Center Speed
+3	;5-3 InvIQ 3
+100	;5-3 Chance of a weapon being fired
+; Beetle H2
+14	;5-4 Default Engine Type
+0	;5-4 Default SkidTend
+5	;5-4 Default Tyre Type
+5	;5-4 Default Brake Type
+180	;5-4 Turn Speed
+180	;5-4 Max Turn
+180	;5-4 Center Speed
+5	;5-4 InvIQ
+100	;5-4 Chance of a weapon being fired
+; Alien H2
+14	;5-5 Default Engine Type
+0	;5-5 Default SkidTend
+5	;5-5 Default Tyre Type
+5	;5-5 Default Brake Type
+190	;5-5 Turn Speed
+190	;5-5 Max Turn
+190	;5-5 Center Speed
+3	;5-5 InvIQ
+100	;5-5 Chance of a weapon being fired
+; Passion H2
+14	;5-6 Default Engine Type
+0	;5-6 Default SkidTend
+5	;5-6 Default Tyre Type
+5	;5-6 Default Brake Type
+192	;5-6 Turn Speed
+192	;5-6 Max Turn
+192	;5-6 Center Speed
+1	;5-6 InvIQ
+100	;5-6 Chance of a weapon being fired
+; Police H2
+14	;5-7 Default Engine Type
+0	;5-7 Default SkidTend
+5	;5-7 Default Tyre Type
+5	;5-7 Default Brake Type
+180	;5-7 Turn Speed
+180	;5-7 Max Turn
+180	;5-7 Center Speed
+4	;5-7 InvIQ
+100	;5-7 Chance of a weapon being fired
+; Buggy H3
+15	;5-8 Default Engine Type
+0	;5-8 Default SkidTend
+5	;5-8 Default Tyre Type
+5	;5-8 Default Brake Type
+198	;5-8 Turn Speed
+198	;5-8 Max Turn
+198	;5-8 Center Speed
+2	;5-8 InvIQ
+100	;5-8 Chance of a weapon being fired
+; Ferrari H3
+15	;6-1 Default Engine Type
+0	;6-1 Default SkidTend
+5	;6-1 Default Tyre Type
+5	;6-1 Default Brake Type
+180	;6-1 Turn Speed
+180	;6-1 Max Turn
+180	;6-1 Center Speed
+2	;6-1 InvIQ
+100	;6-1 Chance of a weapon being fired
+; Conv H3
+15	;6-2 Default Engine Type
+0	;6-2 Default SkidTend
+5	;6-2 Default Tyre Type
+5	;6-2 Default Brake Type
+190	;6-2 Turn Speed
+190	;6-2 Max Turn
+190	;6-2 Center Speed
+2	;6-2 InvIQ
+100	;6-2 Chance of a weapon being fired
+; Pickup H3
+15	;6-3 Default Engine Type
+0	;6-3 Default SkidTend
+5	;6-3 Default Tyre Type
+5	;6-3 Default Brake Type
+185	;6-3 Turn Speed
+185	;6-3 Max Turn
+185	;6-3 Center Speed
+3	;6-3 InvIQ 3
+100	;6-3 Chance of a weapon being fired
+; Beetle H3
+15	;6-4 Default Engine Type
+0	;6-4 Default SkidTend
+5	;6-4 Default Tyre Type
+5	;6-4 Default Brake Type
+180	;6-4 Turn Speed
+180	;6-4 Max Turn
+180	;6-4 Center Speed
+5	;6-4 InvIQ
+100	;6-4 Chance of a weapon being fired
+; Alien H3
+15	;6-5 Default Engine Type
+0	;6-5 Default SkidTend
+5	;6-5 Default Tyre Type
+5	;6-5 Default Brake Type
+190	;6-5 Turn Speed
+190	;6-5 Max Turn
+190	;6-5 Center Speed
+3	;6-5 InvIQ
+100	;6-5 Chance of a weapon being fired
+; Passion H3
+15	;6-6 Default Engine Type
+0	;6-6 Default SkidTend
+5	;6-6 Default Tyre Type
+5	;6-6 Default Brake Type
+192	;6-6 Turn Speed
+192	;6-6 Max Turn
+192	;6-6 Center Speed
+1	;6-6 InvIQ
+100	;6-6 Chance of a weapon being fired
+; Police H3
+15	;6-7 Default Engine Type
+0	;6-7 Default SkidTend
+5	;6-7 Default Tyre Type
+5	;6-7 Default Brake Type
+180	;6-7 Turn Speed
+180	;6-7 Max Turn
+180	;6-7 Center Speed
+4	;6-7 InvIQ
+100	;6-7 Chance of a weapon being fired

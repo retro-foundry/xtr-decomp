@@ -1,0 +1,53 @@
+# Ultimate XTreme Racing native port
+
+XTR builds and runs as a standalone SDL2 game with bundled race data,
+art and sounds. No LHA, ADF, Kickstart ROM, emulator or file picker is
+needed to play. This is the native submodule for the Amiga decompilation
+framework, starting from its verified Windows build at `c91177a0`.
+
+This is a recompilation-first port. `frontend.cpp` and the native modules
+implement the host, while C++ blocks generated at build time still run
+the not-yet-lifted original menu and race logic. The app does not run a
+CPU interpreter or Amiga chipset. The roadmap is to replace those blocks
+with readable C, preserving the direct chunky SDL output and original
+game behaviour.
+
+## Build and play
+
+Use Python 3.11 or newer, CMake 3.20 or newer, Ninja, a C/C++20 toolchain,
+and an installed SDL2 development package. Windows builds use a MinGW
+compiler with the matching SDL2 SDK. For example:
+
+```powershell
+git config --local core.hooksPath .githooks
+python scripts/build_native.py --cc gcc --cxx g++ --sdl2-dir C:/SDL2/lib/cmake/SDL2
+build/native/xtr_frontend.exe
+```
+
+On Linux with SDL2 installed in the standard location, run
+`python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
+The output keeps the game data beside the executable. Arrow keys steer
+and accelerate, Space or Enter confirms, and Escape pauses during a race.
+
+The build uses the parent framework when checked out as its submodule.
+A standalone clone fetches only the pinned `baseline-toolchain` branch
+from this repository, using the same Git credentials as the clone.
+This branch contains the build-time compiler and shared runtime source
+from the framework, not a fork to develop independently. To use a local
+framework instead, pass `--framework-dir`. The final binary omits the
+interpreter and chipset even though the build-time recompiler supports them.
+
+`recomp/frontend.toml` specifies the baseline's instruction boundaries.
+The builder reconstructs and checks its code banks from the bundled
+program data and track loader, then emits translation into ignored `build/`.
+`recomp/assets.json` records the supplied archive and bundled data hashes.
+The bundle excludes emulator captures, saves, the source LHA and ROMs.
+
+## Current playable scope
+
+The baseline covers the one-player Three Wheeler Tortoise Cup through its
+trophy and menu return, several Single Race courses and lap-record saves.
+The Single Race picker wraps in both directions, and the original launch
+boost and race sound effects are present. Higher engine classes have
+startup checks. Other cups and modes, multiplayer and music are not yet
+fully qualified.

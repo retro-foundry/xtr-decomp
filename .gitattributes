@@ -1,0 +1,7 @@
+*.py text eol=lf
+*.toml text eol=lf
+*.hpp text eol=lf
+*.json text eol=lf
+data/** -text
+data/**/.* -text
+.githooks/* text eol=lf

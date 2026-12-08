@@ -1,0 +1,16 @@
+{
+  "framework_source": "b7ba8e424ce3ae4c88bc4dea1c6834c5a247b034",
+  "toolchain_ref": "refs/heads/baseline-toolchain",
+  "toolchain_commit": "4a932097405bb1a312b66cd2e8d6ebd212244513",
+  "code_banks": {
+    "frontend-code-00.bin": "3b295254a753f37b42f9b6eeb591a617608464d49303fee18b19ffd1be1ca093",
+    "frontend-code-05.bin": "915d6125cdd36280aff29cc172eac94cbe21a646cb8b714380c047b18f5bf554",
+    "frontend-code-09.bin": "977051744a5c7048c50fa6dc8f6eaaf631415d56327867bb3bc01ce70c9935fc",
+    "frontend-code-11.bin": "006d4a299c6c4738bab2279fd65d2166b871ee6a4a014938d00acdae515efbd1",
+    "frontend-code-16.bin": "6a0f20e8d06137d156137dca23cce0358a6c28bf59683cbb0802bf10a6151b3f",
+    "frontend-code-255.bin": "3c98e69f0bfe2173b88f7639de4463c4b71da8b543a6bfe34109747edf853c64",
+    "frontend-code-256.bin": "39f0ce7fe27522daf463b6394004c9b41d2d8e8a4c4d11f590e22f6874ce7671",
+    "frontend-code-259.bin": "4aa7f1494d4f9b1fcb107a10237fb4eb1f126cf09678eab9d4614f00a31d3d7a",
+    "frontend-code-262.bin": "088c6cbed3d8a40db4a9e0cd60ceaaef10a2aa63ea490cf41589644ae236c536"
+  }
+}

@@ -1,0 +1,97 @@
+"""Build and stage XTR from a submodule or standalone checkout."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+from prepare_recomp import ROOT, prepare
+
+
+def run(*command, cwd=ROOT):
+    subprocess.run([str(p) for p in command], cwd=cwd, check=True)
+
+
+def git_output(cwd, *args):
+    return subprocess.check_output(['git', *args], cwd=cwd, text=True).strip()
+
+
+def framework_source(build, provided):
+    if provided:
+        path = provided.resolve()
+    elif (ROOT.parent.parent.parent / 'tools/arecomp/src/main.cpp').is_file():
+        path = ROOT.parent.parent.parent  # Use the live framework when this is its submodule.
+    else:
+        # A standalone checkout fetches only the pinned build components
+        # from this repository. It never needs the full framework checkout.
+        pin = json.loads((ROOT / 'recomp/baseline.json').read_text(encoding='utf8'))
+        path = build / 'toolchain-source'
+        if not (path / '.git').exists():
+            path.mkdir(parents=True, exist_ok=True)
+            run('git', 'init', cwd=path)
+        ready = subprocess.run(['git', 'cat-file', '-e', pin['toolchain_commit'] + '^{commit}'], cwd=path,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        if not ready:
+            remote = git_output(ROOT, 'remote', 'get-url', 'origin')
+            run('git', 'fetch', '--depth=1', remote, pin['toolchain_ref'], cwd=path)
+        head = subprocess.run(['git', 'rev-parse', '--verify', 'HEAD'], cwd=path, text=True, capture_output=True)
+        if head.returncode:
+            run('git', 'checkout', '--detach', pin['toolchain_commit'], cwd=path)
+        if git_output(path, 'rev-parse', 'HEAD') != pin['toolchain_commit']:
+            raise RuntimeError('Baseline toolchain commit changed. Use a fresh --build-dir or --framework-dir.')
+    if not (path / 'tools/arecomp/src/main.cpp').is_file():
+        raise ValueError(f'No Amiga recompiler source in {path}')
+    return path
+
+
+def build_native(args):
+    build = args.build_dir.resolve()
+    framework = framework_source(build, args.framework_dir)
+    suffix = '.exe' if os.name == 'nt' else ''
+    jobs = str(args.jobs)
+    compilers = [f'-DCMAKE_{lang}_COMPILER={shutil.which(name) or name}'
+                 for lang, name in (('C', args.cc), ('CXX', args.cxx)) if name]
+    if args.arecomp is None:
+        compiler = build / 'compiler'
+        run('cmake', '-S', framework, '-B', compiler, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+            '-DARECOMP_BUILD_TESTS=OFF', '-DARECOMP_WITH_CHIPSET=ON', *compilers)
+        run('cmake', '--build', compiler, '--target', 'arecomp', '--parallel', jobs)
+        arecomp = compiler / 'bin' / ('arecomp' + suffix)
+    else:
+        arecomp = args.arecomp.resolve()
+    manifest = prepare(build / 'contract')
+    fragment = build / 'fragment'
+    run(arecomp, 'fragment', manifest, '--output', fragment)
+    native = build / 'native'
+    options = [f'-DXTR_FRAMEWORK_DIR={framework}', f'-DXTR_FRONTEND_ROUTE_FRAGMENT_DIR={fragment}',
+               f'-DXTR_FRONTEND_ROUTE_CONTRACT_DIR={ROOT / "recomp"}']
+    if args.sdl2_dir:
+        options.append(f'-DSDL2_DIR={args.sdl2_dir.resolve()}')
+    run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
+    run('cmake', '--build', native, '--target', 'xtr_frontend', '--parallel', jobs)
+    shutil.copytree(ROOT / 'data', native / 'data', dirs_exist_ok=True)
+    executable = native / ('xtr_frontend' + suffix)
+    if not executable.is_file():
+        raise RuntimeError(f'Build completed without {executable}')
+    return executable
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build-dir', type=Path, default=ROOT / 'build')
+    parser.add_argument('--framework-dir', type=Path)
+    parser.add_argument('--arecomp', type=Path, help='Use a compatible prebuilt recompiler')
+    parser.add_argument('--sdl2-dir', type=Path, help='Directory containing SDL2Config.cmake or sdl2-config.cmake')
+    parser.add_argument('--cc', help='C compiler passed to CMake')
+    parser.add_argument('--cxx', help='C++ compiler passed to CMake')
+    parser.add_argument('--jobs', type=int, default=min(os.cpu_count() or 1, 12))
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error('--jobs must be positive')
+    print(f'Run {build_native(args)}', flush=True)
+
+
+if __name__ == '__main__':
+    main()
