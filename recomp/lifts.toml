@@ -129,6 +129,12 @@ source = "src/race_backdrop.c"
 spans = [{start = 0x90fe80, end = 0x910042}]
 
 [[lift]]
+name = "floor camera and fixed-point scanline projection"
+source = "src/race_projection.c"
+spans = [{start = 0x910042, end = 0x910192}]
+entries = [0x910042, 0x9100e2]
+
+[[lift]]
 name = "per-frame race vehicle and camera pose snapshot"
 source = "src/race_view_pose.c"
 spans = [{start = 0x91cfae, end = 0x91d0a4}]

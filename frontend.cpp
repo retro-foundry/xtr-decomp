@@ -20,6 +20,7 @@
 #include "race_driver_input.h"
 #include "race_view_pose.h"
 #include "race_backdrop.h"
+#include "race_projection.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -187,8 +188,8 @@ public:
             std::printf("%u computer driver gate advances, %u recoveries, %u item decisions\n",
                         ai_gate_advances_, ai_recoveries_, ai_items_);
         if (trace_renderer_)
-            std::printf("%u backdrop clears, %u panorama draws (%u tall, %u dense)\n",
-                        backdrop_clears_, panorama_draws_, tall_panoramas_, dense_panoramas_);
+            std::printf("%u backdrop clears, %u panorama draws (%u tall, %u dense), %u projected ground rows\n",
+                        backdrop_clears_, panorama_draws_, tall_panoramas_, dense_panoramas_, ground_rows_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -397,6 +398,69 @@ private:
             }
         }
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void setup_ground_view() {
+        const auto camera = runtime_.read32(0x8e14d6);
+        const auto heading = runtime_.read16(camera + 0x8c);
+        const auto angle = 0x8e2d7cu + 2u * sign_extend_16(static_cast<u16>(720u - heading));
+        const auto pose = xtr_road_view(runtime_.read16(camera + 0x96), runtime_.read16(camera + 0x98),
+                                        runtime_.read16(angle), runtime_.read16(angle + 0x168));
+        runtime_.write16(0x8e1f3e, pose.tile_x);
+        runtime_.write16(0x8e1f40, pose.tile_z);
+        runtime_.write16(0x8e1f54, pose.center_x);
+        runtime_.write16(0x8e1f56, pose.center_z);
+        runtime_.write32(0x911000, pose.direction_x);
+        runtime_.write32(0x911004, pose.direction_z);
+        const auto width = runtime_.read16(0x8e1428);
+        const auto last_row = runtime_.read32(0x8e1510) + u32(width) * runtime_.read16(0x8e142a) - width;
+        runtime_.write16(0x8e1f5e, width);
+        runtime_.write32(0x8e1f58, last_row);
+        cpu_.a[4] = 0x8e4170; // Pairs of depth and perspective divisor.
+        setup_ground_row();
+    }
+
+    void setup_ground_row() {
+        const XtrRoadView view{
+            runtime_.read16(0x8e1f3e), runtime_.read16(0x8e1f40),
+            runtime_.read16(0x8e1f54), runtime_.read16(0x8e1f56),
+            runtime_.read32(0x911000), runtime_.read32(0x911004),
+        };
+        const auto distance = runtime_.read32(cpu_.a[4]);
+        cpu_.a[4] += 4;
+        cpu_.a[0] = runtime_.read32(0x8e1f58);
+        if (!xtr_road_has_line(distance)) {
+            cpu_.d[2] = view.center_x;
+            cpu_.d[3] = view.center_z;
+            cpu_.d[5] = view.direction_x;
+            cpu_.d[6] = view.direction_z;
+            cpu_.d[7] = distance;
+            sem::cmp<32>(cpu_, distance, 0x37000);
+            cpu_.pc = 0x910ffe; // End of the original depth table.
+            return;
+        }
+        const auto scale = runtime_.read32(cpu_.a[4]);
+        cpu_.a[4] += 4;
+        XtrRoadLine line;
+        if (!xtr_road_project_line(view, distance, scale, runtime_.read16(0x8e1428),
+                                   runtime_.read16(0x8e1430) != 0, &line))
+            throw FatalError{"XTR ground perspective divisor is zero", cpu_.pc};
+        if (trace_renderer_) ++ground_rows_;
+        // The original four signed texture walkers still consume this
+        // fixed-point row and restore the depth cursor at the end.
+        push_ram32_68020(runtime_, cpu_, cpu_.a[4]);
+        cpu_.a[1] = runtime_.read32(0x8e1fa6) + 4u * sign_extend_16(static_cast<u16>(line.tile_slot));
+        cpu_.a[2] = runtime_.read32(cpu_.a[1]);
+        cpu_.d[0] = line.column;
+        cpu_.d[1] = line.tile_slot;
+        cpu_.d[2] = line.local_x;
+        cpu_.d[3] = line.local_z;
+        cpu_.d[4] = scale;
+        cpu_.d[5] = line.step_x;
+        cpu_.d[6] = (line.step_z & 0xffff0000u) | sem::asl<16>(cpu_, line.step_z, 2);
+        cpu_.d[7] = line.pixel_counter;
+        cpu_.a[6] = cpu_.d[6];
+        cpu_.pc = 0x910192;
     }
 
     void finish_race_publication() {
@@ -1407,6 +1471,8 @@ private:
         case 0x913548: update_race_driver_inputs(); return true;
         case 0x91cfae: snapshot_race_view(); return true;
         case 0x90fe80: render_backdrop(); return true;
+        case 0x910042: setup_ground_view(); return true;
+        case 0x9100e2: setup_ground_row(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;
@@ -1672,6 +1738,7 @@ private:
     bool trace_ai_ = false;
     bool trace_renderer_ = false;
     unsigned backdrop_clears_ = 0, panorama_draws_ = 0, tall_panoramas_ = 0, dense_panoramas_ = 0;
+    unsigned ground_rows_ = 0;
 };
 
 void screenshot(const fs::path& out, const xtr::Screen& screen) {

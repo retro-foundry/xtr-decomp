@@ -238,6 +238,12 @@ The Road Circuit replay exercised 345 tall, dense panorama draws and
 matched all 1,951 frame, state and audio artifacts. The short-view and
 alternate column layout have C tests.
 
+`src/race_projection.c` replaces the ground-camera and perspective
+setup at `$910042`. Each row uses the original depth and scale table,
+word-sized tile coordinates and signed division. The 650-field Road
+Circuit replay matched through all 61,755 projected rows. The packed
+texture walkers still consume those rows.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

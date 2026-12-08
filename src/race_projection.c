@@ -1,0 +1,72 @@
+#include "race_projection.h"
+
+static int32_t signed_word(uint16_t word)
+{
+    return word & 0x8000u ? (int32_t)word - 65536 : word;
+}
+
+static int64_t signed_long(uint32_t value)
+{
+    return value & UINT32_C(0x80000000) ? (int64_t)value - INT64_C(0x100000000) : value;
+}
+
+static uint32_t asr_long(uint32_t value, unsigned bits)
+{
+    const uint32_t sign_bits = UINT32_C(0) - (value >> 31);
+    return (value >> bits) | (sign_bits << (32 - bits));
+}
+
+static uint16_t asr_word(uint16_t value, unsigned bits)
+{
+    return (uint16_t)asr_long((uint32_t)signed_word(value), bits);
+}
+
+static uint32_t perspective_step(uint32_t direction, int64_t scale, bool half_step)
+{
+    const uint32_t numerator = direction << 14;
+    const int64_t quotient = signed_long(numerator) / scale;
+    const uint32_t step = quotient > INT32_MAX || quotient < INT32_MIN ? numerator : (uint32_t)quotient;
+    return half_step ? asr_long(step, 1) : step;
+}
+
+XtrRoadView xtr_road_view(uint16_t x, uint16_t z, uint16_t basis_x, uint16_t basis_z)
+{
+    return (XtrRoadView){
+        .tile_x = x >> 6, .tile_z = z >> 6,
+        .center_x = (uint16_t)(((x & 63u) << 8) + 128),
+        .center_z = (uint16_t)(((z & 63u) << 8) + 128),
+        .direction_x = (uint32_t)signed_word(asr_word(basis_x, 6)),
+        .direction_z = (uint32_t)signed_word(asr_word(basis_z, 6)),
+    };
+}
+
+bool xtr_road_has_line(uint32_t distance)
+{
+    return signed_long(distance) < 0x37000;
+}
+
+bool xtr_road_project_line(XtrRoadView view, uint32_t distance, uint32_t scale,
+                           uint16_t width, bool half_step, XtrRoadLine *line)
+{
+    if (!scale)
+        return false;
+    const uint32_t step_x = perspective_step(view.direction_x, signed_long(scale), half_step);
+    const uint32_t step_z = perspective_step(view.direction_z, signed_long(scale), half_step);
+    const int32_t half_width = width >> 1;
+    const uint32_t left_x = view.center_x - asr_long(view.direction_x * distance, 8) -
+                            (uint32_t)(signed_word((uint16_t)step_z) * half_width);
+    const uint32_t left_z = view.center_z - asr_long(view.direction_z * distance, 8) +
+                            (uint32_t)(signed_word((uint16_t)step_x) * half_width);
+    const uint32_t pixel_x = asr_long(left_x, 8), pixel_z = asr_long(left_z, 8);
+    const uint16_t tile_x = (uint16_t)(view.tile_x + asr_word((uint16_t)pixel_x, 6));
+    const uint16_t tile_z = (uint16_t)(view.tile_z + asr_word((uint16_t)pixel_z, 6));
+    const uint16_t tile_slot = (uint16_t)(((uint32_t)tile_z << 7) + tile_x);
+    *line = (XtrRoadLine){
+        .step_x = step_x, .step_z = step_z,
+        .local_x = (left_x & 0x3fffu) << 2, .local_z = left_z & 0x3fffu,
+        .column = (pixel_x & 0xffff0000u) | tile_x,
+        .tile_slot = (pixel_z & 0xffff0000u) | tile_slot,
+        .pixel_counter = (distance & 0xffff0000u) | (uint16_t)(width - 1u),
+    };
+    return true;
+}
