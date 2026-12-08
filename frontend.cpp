@@ -315,6 +315,7 @@ private:
         // while a physical VBlank interrupt refreshes their control words.
         return cpu_.pc == dispatcher || cpu_.pc == 0x8701de || cpu_.pc == 0x87070c ||
                cpu_.pc == 0x8730ea || cpu_.pc == 0x873c08 || cpu_.pc == 0x8736e2 || // Result modal Fire polls.
+               cpu_.pc == 0x87156e || // Season garage control loop.
                cpu_.pc == 0x8742b2 || // Race launch error acknowledgement.
                cpu_.pc == 0x873284 || // Lap record name input.
                (race_started_ && cpu_.pc == xtr::frontend_race_start_stop);
@@ -2647,6 +2648,7 @@ private:
             return true;
         }
         case 0x872a1e: cpu_.pc = 0x872a32; return true; // Results screen beam wait and copper install.
+        case 0x872ab8: cpu_.pc = 0x872acc; return true; // Season results use the same SDL display.
         case 0x872aec: cpu_.pc = 0x872b00; return true; // Identical display setup on the Single Race result path.
         case 0x8729fa: cpu_.pc = 0x872a0e; return true; // Leave results without waiting for the beam.
         case 0x873832: cpu_.pc = 0x873846; return true; // End-of-cup frontend display reset.
@@ -2658,6 +2660,14 @@ private:
         case 0x873b4c: cpu_.pc = 0x873b60; return true; // Game Over display state changes.
         case 0x873bc8: cpu_.pc = 0x873bdc; return true;
         case 0x873c14: cpu_.pc = 0x873c28; return true;
+        case 0x871506: cpu_.pc = 0x87151a; return true; // Season garage display setup.
+        case 0x871534: cpu_.pc = 0x871548; return true; // Season garage exit.
+        case 0x871844:
+            art_.season_driver(runtime_.read16(runtime_.read32(0x877d10) + 2));
+            break;
+        case 0x871b88:
+            runtime_.write8(0x877d15, 0xff); // Last local player has left the garage.
+            break;
         case 0x873194: cpu_.pc = 0x8731a8; return true; // New lap record display state.
         case 0x87320a: cpu_.pc = 0x87321e; return true;
         case 0x87335a: cpu_.pc = 0x87336e; return true;

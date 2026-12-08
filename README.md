@@ -55,5 +55,7 @@ The baseline covers the one-player Three Wheeler Tortoise Cup through its
 trophy and menu return, several Single Race courses and lap-record saves.
 The Single Race picker wraps in both directions, and the original launch
 boost and race sound effects are present. Higher engine classes have
-startup checks. Other cups and modes, multiplayer and music are not yet
-fully qualified.
+startup checks. Both Season Race choices start and drive. Silltunna
+Grandprix also finishes its first race and starts the second through the
+results and upgrade screens. Complete seasons, other cups and modes,
+multiplayer and music are not yet fully qualified.

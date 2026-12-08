@@ -43,7 +43,8 @@ class FrontendArt {
     };
 
 public:
-    enum class Scene { Title, Menu, Driver, TrackPicker, TrackPreview, RaceResults, GameOver, LapRecord, CupAward };
+    enum class Scene { Title, Menu, Driver, TrackPicker, TrackPreview, RaceResults, GameOver, LapRecord,
+                       CupAward, SeasonGarage };
 
     explicit FrontendArt(const std::filesystem::path& directory)
         : directory_(directory), driver_art_(directory) {
@@ -109,6 +110,12 @@ public:
 
     unsigned cup_place() const noexcept { return scene_ == Scene::CupAward ? place_ : 0; }
 
+    void season_driver(unsigned driver) {
+        if (driver >= 8) throw std::runtime_error("Invalid original Season garage driver");
+        season_driver_ = driver;
+        scene_ = Scene::SeasonGarage;
+    }
+
     bool glyph(unsigned character, unsigned col, unsigned row, unsigned style) noexcept {
         if (character >= 'a' && character <= 'z') character -= 'a' - 'A';
         if (character == '_') character = ' ';
@@ -131,10 +138,12 @@ public:
                                scene_ == Scene::TrackPreview ? preview_ : scene_ == Scene::CupAward ? award_ : menu_;
         auto indices = backdrop.pixels;
         if (scene_ == Scene::Driver) driver_art_.draw(indices, grid);
-        if (scene_ == Scene::TrackPicker || scene_ == Scene::TrackPreview || scene_ == Scene::RaceResults) {
+        if (scene_ == Scene::TrackPicker || scene_ == Scene::TrackPreview || scene_ == Scene::RaceResults ||
+            scene_ == Scene::SeasonGarage) {
             stamp<224, 35>(indices, 48, 6, preview_box_.data());
             if (scene_ == Scene::TrackPreview && has_world_) stamp<160, 100>(indices, 80, 64, preview_world_.data());
         }
+        if (scene_ == Scene::SeasonGarage) driver_art_.draw_season_driver(indices, season_driver_);
         if (scene_ == Scene::RaceResults)
             for (unsigned y = 0; y < 65; ++y)
                 std::copy_n(sponsor_.data() + y * 80, 80, indices.data() + (189 + y) * width + 224);
@@ -187,6 +196,7 @@ private:
     bool has_world_ = false;
     bool award_loaded_ = false;
     unsigned place_ = 0;
+    unsigned season_driver_ = 0;
     Indices<5 * 80 * 64> font_;
     Indices<10 * 45 * 64> buttons_;
     Indices<7 * 31 * 64> small_buttons_;

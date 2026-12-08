@@ -365,6 +365,12 @@ next course. Road pause, resume and elimination passed. Countdown tests
 covered Three Wheeler and Turbo Nutter starts in both modes and 2.0 Fuel
 Injection in Cup.
 
+Season Race now has translated coverage for the selector, Season-specific
+opponents, standings and garage. The garage renders and yields natively.
+Both season openings and the Silltunna first-to-second-race handoff passed.
+This restores missing paths from the original program and is not a C lift
+of the Season controller.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

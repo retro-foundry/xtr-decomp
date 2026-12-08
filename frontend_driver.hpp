@@ -34,6 +34,12 @@ class DriverArt {
 public:
     explicit DriverArt(const std::filesystem::path& directory);
 
+    void draw_season_driver(IndexedScreen& indices, unsigned driver) const noexcept {
+        masked<48, 52>(indices, 8, 56, portrait_, driver);
+        masked<80, 16>(indices, 74, 54, name_, driver);
+        masked<80, 64>(indices, 68, 83, vehicle_, driver);
+    }
+
     void draw(IndexedScreen& indices, const DriverGrid& grid) const noexcept {
         for (unsigned i = 0; i < 4; ++i) {
             const int left = (i & 1) * 160, top = (i >> 1) * 111;
