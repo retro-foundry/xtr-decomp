@@ -31,7 +31,10 @@ build/native/xtr_frontend.exe
 On Linux with SDL2 installed in the standard location, run
 `python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
 The output keeps the game data beside the executable. Arrow keys steer
-and accelerate, Space or Enter confirms, and Escape pauses during a race.
+and accelerate. Space or Enter confirms in menus and uses an equipped
+power-up during a race. Escape pauses. Drive over a question-mark square
+and let the icon at the upper left settle before using the pickup. Season
+coins are cash, not power-ups.
 Pass `--test` to build and run the C unit tests as well.
 
 The build uses the parent framework when checked out as its submodule.

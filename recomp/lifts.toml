@@ -206,7 +206,7 @@ entries = []
 name = "stable race standings and computer power selection"
 source = "src/race_standings.c"
 spans = [{start = 0x9179e4, end = 0x917b24}, {start = 0x917b48, end = 0x917c0c}]
-entries = []
+entries = [0x917a04]
 
 [[lift]]
 name = "checkpoint, lap, finish and standings tick"

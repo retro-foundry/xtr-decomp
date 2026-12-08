@@ -11,6 +11,7 @@ public:
     explicit LiveRaceDisplay(const std::filesystem::path& art) {
         load_exact_file(art / "race-hud.idx", hud_);
         load_exact_file(art / "race-countdown.idx", lights_);
+        load_exact_file(art / "race-items.idx", items_);
         std::array<std::uint8_t, 48> rgb;
         load_exact_file(art / "race-countdown.rgb", rgb);
         for (std::size_t i = 0; i < light_palette_.size(); ++i)
@@ -57,10 +58,32 @@ public:
         compose_hud(screen, hud_, {static_cast<std::int16_t>(ram.peek16(player + 0x9a)),
                                   static_cast<std::int16_t>(ram.peek16(player + 0x9c)),
                                   ram.peek16(player + 0xaa), ram.peek16(player + 0xa2)});
+        if (phase <= -2 && static_cast<std::int16_t>(ram.peek16(player + 0xb2)) >= 0)
+            draw_item(screen, palette, ram, player);
         if (ram.peek16(0x8e151c) == 1) draw_options(screen, ram);
     }
 
 private:
+    enum { item_types = 20, item_width = 16, item_height = 15 };
+
+    void draw_item(Screen& screen, const Palette& palette, const arecomp::GuestMemory& ram,
+                   arecomp::u32 player) const noexcept {
+        // Ship the flat atlas, not the original attached-sprite compositor.
+        // The held-item word also changes during the original pickup roulette.
+        const int item = static_cast<std::int16_t>(ram.peek16(player + 0x2c));
+        if (!item || item < -item_types || item > item_types) return;
+        // Negative IDs select the activated bank and flash at the original phase.
+        if (item < 0 && ((ram.peek8(0x8e14b9) & 2u) ||
+                         (item == -5 && ram.peek16(player + 0x20) == 21)))
+            return;
+        const auto index = item < 0 ? item_types - item - 1 : item - 1;
+        const auto* icon = items_.data() + index * item_width * item_height;
+        for (int y = 0; y < item_height; ++y)
+            for (int x = 0; x < item_width; ++x)
+                if (const auto colour = icon[y * item_width + x])
+                    screen[(y + 1) * width + 8 + x] = 0xff000000u | palette[colour];
+    }
+
     static void draw_options(Screen& screen, const arecomp::GuestMemory& ram) {
         constexpr int left = 96, top = 104, columns = 32, rows = 8;
         constexpr auto dark = 0xff0f0000u, light = 0xfff0fdf0u, selected = 0xfff0a200u;
@@ -92,6 +115,7 @@ private:
 
     std::array<std::uint8_t, hud_art_size> hud_;
     std::array<std::uint8_t, 5 * 32 * 64> lights_;
+    std::array<std::uint8_t, 2 * item_types * item_width * item_height> items_;
     std::array<std::uint32_t, 16> light_palette_;
 };
 }

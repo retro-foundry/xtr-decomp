@@ -82,6 +82,7 @@ public:
         trace_ai_ = deterministic_replay && std::getenv("XTR_TEST_AI_TRACE");
         trace_renderer_ = deterministic_replay && std::getenv("XTR_TEST_RENDER_TRACE");
         trace_standings_ = deterministic_replay && std::getenv("XTR_TEST_STANDINGS_TRACE");
+        trace_items_ = deterministic_replay && std::getenv("XTR_TEST_ITEMS");
         ram_.set_strict_unmapped(true);
         ram_.add_ram(0, 0x200000, RegionKind::Fast);
         ram_.add_ram(0x200000, 0x800000, RegionKind::Fast);
@@ -251,7 +252,7 @@ public:
                     "\"track_ready\":%u,\"x\":%d,\"z\":%d,\"heading\":%d,\"lap\":%d,\"rank\":%d,"
                     "\"finished\":%d,\"countdown\":%d,\"countdown_ticks\":%d,"
                     "\"launch_mode\":%d,\"launch_latch\":%d,\"launch_timer\":%d,"
-                    "\"best_lap\":%d,\"course_record\":%u,\"cup_place\":%u,\"menu_state\":%u}\n",
+                    "\"best_lap\":%d,\"course_record\":%u,\"cup_place\":%u,\"menu_state\":%u",
                     field, cpu_.pc, unsigned(race_started_), race_frames_, course.c_str(),
                     unsigned(art_.scene() == xtr::FrontendArt::Scene::TrackPreview && ram_.peek32(0x87862a)),
                     position(player + 0x6c), position(player + 0x70), race_word(player + 0x8a),
@@ -259,6 +260,12 @@ public:
                     race_word(0x90ecc4), race_word(0x90ecc6), race_word(player + 4),
                     race_word(player + 6), race_word(player + 8), race_word(player + 0x9c), best_record, art_.cup_place(),
                     unsigned(ram_.peek16(0x876894)));
+        if (trace_items_)
+            std::printf(",\"item\":%d,\"item_state\":%d,\"item_timer\":%d,\"speed\":%d,\"item_effects\":%d",
+                        race_word(player + 0x2c), race_word(player + 0x20),
+                        race_word(player + 0x22), race_word(player + 0x64),
+                        race_started_ ? race_word(0x903558) + 1 : 0);
+        std::puts("}");
         std::fflush(stdout);
     }
 
@@ -2410,6 +2417,7 @@ private:
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x91758a: update_race_progress(); return true;
+        case 0x917a04: return_from_standings(false); return true;
         case 0x91923e: export_race_results(); return true;
         case 0x91d260: tick_race_results(); return true;
         case 0x8861f8: load_cup_opponent_presets(); return true;
@@ -2720,6 +2728,7 @@ private:
     bool race_started_ = false;
     bool awaiting_race_release_ = true;
     bool awaiting_preview_release_ = false;
+    bool trace_items_ = false;
     xtr::RaceInput race_input_;
     xtr::RaceAudio race_audio_;
     xtr::Palette race_palette_{};

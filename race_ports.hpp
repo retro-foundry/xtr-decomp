@@ -45,12 +45,12 @@ inline bool race_port(arecomp::Runtime& rt, arecomp::M68kState& cpu,
         cpu.d[1] &= 0xffff0000;
         cpu.pc = 0x911b0a;
         return true;
-    case 0x911b46:
-        cpu.z = input.fire;
+    case 0x911b46: // CIA bit 6 is the unused $dff00a joystick's Fire.
+        cpu.z = 0;
         cpu.pc = 0x911b4e;
         return true;
-    case 0x911c3e:
-        cpu.z = 0;
+    case 0x911c3e: // CIA bit 7 goes with the $dff00c directions above.
+        cpu.z = input.fire;
         cpu.pc = 0x911c46;
         return true;
     case 0x91d42e: // The seeded diagnostic still has no audio output.

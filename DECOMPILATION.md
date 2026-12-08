@@ -28,6 +28,20 @@ Use `scripts/verify_lift_replay.py --help` to rerun the field comparison
 with a pre-lift executable and the same project tape. Keep verification
 output under the ignored native build directory.
 
+## Race power-ups
+
+`race_ports.hpp` routes Fire to the same original joystick as the SDL
+direction inputs. `race_display.hpp` draws the staged 16×15 indexed icon
+directly in the chunky HUD. The atlas contains both original icon banks.
+The held slot selects the icon while rolling and when ready. After use,
+the original field phase controls the activated icon's blink.
+
+The item dispatcher, projectile updates, impacts and expiry still run
+statically translated. The arena impact route can also call the existing
+native standings sort. Verification matched the held icon's visible
+pixels against the original and exercised pickups on Road Circuit,
+Tropical Islands and Floating City, and a Season Race boost.
+
 ## Single Race track picker
 
 `src/track_picker.c` replaces the complete input callback at `$8710ae`.
