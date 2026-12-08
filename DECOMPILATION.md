@@ -341,6 +341,30 @@ The four-race Tortoise Cup matched its previous timeline, lap save and all
 Race save/reload also passed. The bonus-course gate has focused C tests,
 but the separate bonus introduction is not yet playable or qualified.
 
+## Single Race and the shared launch flow
+
+`src/single_opponents.c` replaces the course-name scan at `$885f62`.
+Single Race uses the first matching Cup round's computer driver presets.
+Unlisted courses and linked sessions use the original default table.
+The C Single Race controller at `$873f54` advances from launch through
+results back to course selection.
+
+`src/menu_race.c` owns the shared launch and return sequence at
+`$8740d6` and `$874194`. Registration failure leaves the menu intact.
+Successful starts release the menu buffer before Race. Return releases
+the course, resets the input and restores the menu buffer. The existing
+course loader, weather routine, sound-bank loader and allocation adapters
+still supply these services. The link-specific launch error route is not
+qualified.
+
+Paired 650-field windows matched through the Floating City finish and
+the second Cup launch, including the race frame indices and audio. The
+full Tortoise Cup matched all 43 graphics checks, its race timeline and
+lap save. Floating City finished, reloaded its record and started the
+next course. Road pause, resume and elimination passed. Countdown tests
+covered Three Wheeler and Turbo Nutter starts in both modes and 2.0 Fuel
+Injection in Cup.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

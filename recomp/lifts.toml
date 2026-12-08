@@ -7,6 +7,19 @@ source = "src/track_picker.c"
 spans = [{start = 0x8710ae, end = 0x87118c}]
 
 [[lift]]
+name = "Single Race opponent selection and results handoff"
+source = "src/single_opponents.c"
+spans = [{start = 0x873f54, end = 0x873f92}, {start = 0x885f62, end = 0x8861f8}]
+entries = [0x873f54, 0x873f70, 0x873f7c, 0x885f62]
+
+[[lift]]
+name = "FrontEnd Race launch and return"
+source = "src/menu_race.c"
+spans = [{start = 0x8740d6, end = 0x87413c}, {start = 0x874162, end = 0x874190},
+         {start = 0x874194, end = 0x8742e4}, {start = 0x875d4a, end = 0x875d64}]
+entries = [0x8740d6, 0x874162, 0x874194, 0x874206, 0x874208, 0x8742b2, 0x875d4a]
+
+[[lift]]
 name = "lap record decisions"
 source = "src/lap_record.c"
 spans = [{start = 0x873172, end = 0x87317e}, {start = 0x917816, end = 0x917848}]

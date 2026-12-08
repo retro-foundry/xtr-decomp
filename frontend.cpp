@@ -32,6 +32,8 @@
 #include "race_export.h"
 #include "cup_grid.h"
 #include "cup_flow.h"
+#include "single_opponents.h"
+#include "menu_race.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -313,6 +315,7 @@ private:
         // while a physical VBlank interrupt refreshes their control words.
         return cpu_.pc == dispatcher || cpu_.pc == 0x8701de || cpu_.pc == 0x87070c ||
                cpu_.pc == 0x8730ea || cpu_.pc == 0x873c08 || cpu_.pc == 0x8736e2 || // Result modal Fire polls.
+               cpu_.pc == 0x8742b2 || // Race launch error acknowledgement.
                cpu_.pc == 0x873284 || // Lap record name input.
                (race_started_ && cpu_.pc == xtr::frontend_race_start_stop);
     }
@@ -1288,6 +1291,7 @@ private:
     static constexpr u32 menu_preferences = 0x8785f2, menu_roster = 0x882d6c, menu_grid = 0x883d9c;
     static constexpr u32 cup_rounds_left = 0x87854c, cup_next_course = 0x878556, cup_round = 0x87855a;
     static constexpr u32 cup_opening_grid = 0x878565, menu_cancelled = 0x87856a;
+    static constexpr u32 menu_display_buffer = 0x876408, menu_display_bytes = 320u * 256u;
 
     static constexpr u32 menu_driver(u16 seat) {
         return menu_roster + u32(seat) * 0x22u;
@@ -1316,6 +1320,195 @@ private:
         // SDL fields. Leave their continuations on the existing menu stack.
         runtime_.push32(cpu_, resume);
         cpu_.pc = target;
+    }
+
+    void call_racing_service(u32 offset) {
+        cpu_.a[6] = runtime_.read32(0x8785d0);
+        call(cpu_.a[6] - offset);
+    }
+
+    void call_menu_allocator(u32 offset) {
+        cpu_.a[6] = runtime_.read32(4);
+        call(cpu_.a[6] - offset);
+    }
+
+    void clear_race_frontend_keys() {
+        for (u32 address = 0x876272; address <= 0x876276; address += 2)
+            runtime_.write16(address, 0);
+        sem::logic_flags16(cpu_, 0);
+    }
+
+    static bool menu_race_service(void* context, XtrMenuRaceOperation op) {
+        return static_cast<Frontend*>(context)->apply_menu_race_service(op);
+    }
+
+    bool apply_menu_race_service(XtrMenuRaceOperation op) {
+        switch (op) {
+        case XTR_MENU_REGISTER_COURSE: {
+            cpu_.a[0] = menu_preferences;
+            cpu_.a[1] = 0x86d3f8; // Existing course allocator callbacks.
+            cpu_.a[2] = 0x86d4f6;
+            runtime_.write16(menu_preferences + 0x60, 0);
+            call_racing_service(0x42);
+            cpu_.a[6] = 0xdff000;
+            cpu_.a[0] = menu_preferences;
+            const auto course = runtime_.read32(menu_preferences + 0x38);
+            sem::logic_flags32(cpu_, course);
+            return course != 0;
+        }
+        case XTR_MENU_CHOOSE_WEATHER:
+            call(0x86ce24);
+            break;
+        case XTR_MENU_RELEASE_DISPLAY:
+            call(0x86c65a);
+            call(0x86f4ea);
+            cpu_.d[0] = menu_display_bytes;
+            cpu_.a[1] = runtime_.read32(menu_display_buffer);
+            call_menu_allocator(0xd2);
+            break;
+        case XTR_MENU_MARK_RACE_PENDING:
+            cpu_.a[0] = menu_preferences;
+            runtime_.write16(menu_preferences + 0x60, 3);
+            sem::logic_flags16(cpu_, 3);
+            break;
+        case XTR_MENU_RESET_RACE_INPUT:
+            call(0x86d396);
+            cpu_.a[6] = 0xdff000;
+            clear_race_frontend_keys();
+            break;
+        case XTR_MENU_RELEASE_COURSE: {
+            cpu_.a[0] = menu_preferences;
+            const auto course = runtime_.read32(menu_preferences + 0x38);
+            sem::logic_flags32(cpu_, course);
+            if (course) {
+                cpu_.a[0] = course;
+                call_racing_service(0x24);
+            }
+            break;
+        }
+        case XTR_MENU_ALLOCATE_DISPLAY:
+            cpu_.d[0] = menu_display_bytes;
+            cpu_.d[1] = 0x10002; // Original cleared menu arena allocation.
+            call_menu_allocator(0xc6);
+            runtime_.write32(menu_display_buffer, cpu_.d[0]);
+            sem::logic_flags32(cpu_, cpu_.d[0]);
+            return cpu_.d[0] != 0;
+        case XTR_MENU_RESTORE_DISPLAY:
+            call(0x86c674);
+            call(0x86c728); // Retain the menu buffer references for translated draws.
+            break;
+        case XTR_MENU_RACE_REPORTED_ERROR: {
+            cpu_.a[0] = menu_preferences;
+            const auto status = runtime_.read16(menu_preferences + 0x60);
+            sem::logic_flags16(cpu_, status);
+            return status != 0;
+        }
+        case XTR_MENU_NOTIFY_LINK_ERROR:
+            if (runtime_.read8(menu_preferences + 0x4a))
+                call(0x876142); // Original notification on the link-only error route.
+            break;
+        }
+        return true;
+    }
+
+    void start_prepared_menu_race() {
+        cpu_.d[0] = u32(runtime_.read16(0x876a7e)) * 0x20u;
+        cpu_.a[0] = 0x88400cu + static_cast<std::int16_t>(cpu_.d[0]);
+        call_racing_service(0x5a);
+        cpu_.d[1] = 0x87856c;
+        cpu_.d[2] = cpu_.d[3] = 0;
+        sem::logic_flags32(cpu_, 0);
+        menu_call_then(0x9fb2dc, 0x874190); // RunSeg consumes the displaced sound-release call.
+    }
+
+    void show_race_launch_error() {
+        // The original uses the stock menu background and two text rows.
+        // The beam waits and copper installs are unnecessary in the SDL view.
+        runtime_.write32(0x876418, 0xa918);
+        call(0x86c65a);
+        cpu_.a[0] = runtime_.read32(0x8765da);
+        cpu_.a[1] = runtime_.read32(menu_display_buffer);
+        call_racing_service(0x4e);
+        call(0x86c674);
+        call(0x87b6e2);
+        runtime_.write32(0x876418, 0xcd74);
+        for (const auto& row : std::array<std::array<u32, 3>, 2>{{{0x878588, 12, 2}, {0x8785a2, 14, 4}}}) {
+            cpu_.a[0] = row[0];
+            call(0x87b546);
+            cpu_.d[1] = row[1];
+            cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | row[2];
+            call(0x87b570);
+        }
+        runtime_.write8(0x877a52, 0xff);
+        runtime_.write8(0x877a51, 0);
+        cpu_.pc = 0x8742b2;
+    }
+
+    void restore_menu_after_race() {
+        switch (xtr_menu_restore_after_race(menu_race_service, this)) {
+        case XTR_MENU_RACE_RETURNED:
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            break;
+        case XTR_MENU_RACE_ERROR_NOTICE:
+            menu_call_then(0x874208, 0x874206);
+            break;
+        case XTR_MENU_RACE_NO_DISPLAY:
+            cpu_.pc = 0x86c64c; // Original out-of-memory exit.
+            break;
+        }
+    }
+
+    XtrCourseName read_course_name(u32 entry) {
+        XtrCourseName name{};
+        for (u32 i = 0; i < XTR_COURSE_NAME_BYTES; ++i)
+            if (!(name.title[i] = static_cast<char>(runtime_.read8(entry + i)))) break;
+        return name;
+    }
+
+    void set_single_opponents() {
+        constexpr u32 schedule_base = 0x87e614, standalone_courses = 0x88096c;
+        const auto selected = static_cast<u16>(cpu_.d[0]);
+        const auto preset = static_cast<u16>(cpu_.d[1]);
+        const auto linked = static_cast<u8>(cpu_.d[2]) != 0;
+        std::array<XtrCupSchedule, XTR_SCHEDULE_CUPS> cups{};
+        XtrCourseName name{};
+        if (!linked) {
+            name = read_course_name(standalone_courses + u32(selected) * 0x24u);
+            for (u16 cup = 0; cup < cups.size(); ++cup) {
+                const auto entry = schedule_base + xtr_cup_record_offset(cup);
+                cups[cup].count = runtime_.read16(entry + 0x20);
+                if (cups[cup].count > XTR_CUP_MAX_ROUNDS)
+                    throw FatalError{"invalid XTR Cup round count", entry};
+                for (unsigned round = 0; round < cups[cup].count; ++round)
+                    cups[cup].course[round] = read_course_name(entry + 0x22 + round * 0x24u);
+            }
+        }
+        const auto pick = xtr_single_opponent_set(&name, cups.data(), linked);
+        for (unsigned i = 0; i < XTR_CUP_FIELD_SIZE; ++i) {
+            const auto driver = menu_driver(i);
+            if (runtime_.read16(driver)) continue;
+            const auto seat = runtime_.read16(driver + 2);
+            const auto source = pick.from_cup
+                ? schedule_base + xtr_cup_variant_offset(pick.cup, pick.round, preset, seat)
+                : 0x8844de + xtr_single_default_variant_offset(preset, seat);
+            const auto copy = xtr_cup_driver_copy(seat, runtime_.read8(source));
+            for (u32 byte = 0; byte < 44; ++byte)
+                runtime_.write8(0x883c3c + copy.target_offset + byte,
+                                runtime_.read8(0x882e7c + copy.source_offset + byte));
+        }
+        cpu_.d[0] = XTR_CUP_FIELD_SIZE;
+        cpu_.d[1] = XTR_CUP_FIELD_SIZE;
+        sem::cmp32(cpu_, XTR_CUP_FIELD_SIZE, XTR_CUP_FIELD_SIZE);
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void start_single_race() {
+        cpu_.a[0] = menu_preferences;
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | runtime_.read16(cup_round);
+        cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | runtime_.read16(menu_preferences + 2);
+        cpu_.d[2] = (cpu_.d[2] & 0xffffff00u) | runtime_.read8(menu_preferences + 0x4a);
+        call(0x885f62);
+        menu_call_then(0x8740d6, 0x873f70);
     }
 
     void prepare_cup_round() {
@@ -2257,6 +2450,42 @@ private:
         case 0x873ae8: finish_cup_round(); return true;
         case 0x873b28:
         case 0x873b4a: cpu_.pc = pop_ram32_68020(runtime_, cpu_); return true;
+        case 0x885f62: set_single_opponents(); return true;
+        case 0x873f54: start_single_race(); return true;
+        case 0x873f70:
+            if (runtime_.read8(menu_cancelled))
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            else
+                menu_call_then(0x8729b2, 0x873f7c);
+            return true;
+        case 0x873f7c:
+            runtime_.write32(0x878544, 0x87852a); // Advance the Single Race screen sequence.
+            call(0x8740c2);
+            runtime_.write8(0x87856b, 0xff);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x8740d6:
+            if (xtr_menu_prepare_race(menu_race_service, this))
+                start_prepared_menu_race();
+            else
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x874162: start_prepared_menu_race(); return true;
+        case 0x874194: restore_menu_after_race(); return true;
+        case 0x874206: cpu_.pc = pop_ram32_68020(runtime_, cpu_); return true;
+        case 0x874208: show_race_launch_error(); return true;
+        case 0x8742b2:
+            call(0x86f788);
+            if (runtime_.read8(0x877a51)) {
+                runtime_.write32(0x876418, 0xa918);
+                runtime_.write8(menu_cancelled, 0xff);
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            }
+            return true;
+        case 0x875d4a:
+            clear_race_frontend_keys();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x91c942:
             launch_input();
             return true;
