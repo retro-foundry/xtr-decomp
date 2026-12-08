@@ -102,7 +102,7 @@ def build_native(args):
     run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
     tests = ['xtr_launch_input_test', 'xtr_race_clock_test', 'xtr_lap_record_test',
              'xtr_track_picker_test', 'xtr_cup_grid_test', 'xtr_cup_flow_test',
-             'xtr_single_opponents_test', 'xtr_menu_race_test',
+             'xtr_single_opponents_test', 'xtr_menu_race_test', 'xtr_track_chunks_test',
              'xtr_race_sfx_test', 'xtr_race_steering_test',
              'xtr_race_throttle_test', 'xtr_race_surface_test', 'xtr_race_motion_test',
              'xtr_race_ground_test', 'xtr_race_wall_test', 'xtr_race_car_contact_test',

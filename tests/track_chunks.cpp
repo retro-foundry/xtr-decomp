@@ -1,0 +1,131 @@
+#include "track_chunks.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+namespace fs = std::filesystem;
+using Bytes = std::vector<std::uint8_t>;
+
+std::string lower(std::string s) {
+    for (auto& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return s;
+}
+
+Bytes read(const fs::path& path) {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    const auto length = input.tellg();
+    if (length <= 0) throw std::runtime_error("Could not size " + path.string());
+    Bytes data(static_cast<std::size_t>(length));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(data.data()), length))
+        throw std::runtime_error("Could not read " + path.string());
+    return data;
+}
+
+std::uint32_t be32(const std::uint8_t* p) {
+    return std::uint32_t(p[0]) << 24 | std::uint32_t(p[1]) << 16 | std::uint32_t(p[2]) << 8 | p[3];
+}
+
+struct Track {
+    const std::map<std::string, fs::path>& paths;
+    std::map<std::uint32_t, Bytes> allocations;
+    std::uint32_t next = 8;
+    Bytes asset;
+    std::array<std::uint8_t, XTR_TRACK_DESCRIPTOR_BYTES> descriptor{};
+    std::array<std::uint8_t, XTR_TRACK_HEADER_BYTES> header{};
+    std::array<std::uint8_t, XTR_TRACK_TILES_NAME_BYTES> tiles{};
+    std::array<std::uint8_t, XTR_TRACK_SOUND_NAME_BYTES> sound{};
+
+    XtrTrackDecodeResult decode(const Bytes& data) {
+        XtrTrackStream stream{data.data(), data.size(), 12};
+        XtrTrackDecode decoder{
+            this,
+            [](void* ctx, std::uint32_t size) {
+                auto& self = *static_cast<Track*>(ctx);
+                const auto address = self.next;
+                self.next += (size + 7u) & ~7u;
+                self.allocations.try_emplace(address, size);
+                return address;
+            },
+            [](void* ctx, std::uint32_t address, std::uint32_t size) -> std::uint8_t* {
+                auto& allocation = static_cast<Track*>(ctx)->allocations.at(address);
+                return allocation.size() == size ? allocation.data() : nullptr;
+            },
+            [](void* ctx, const char* relative, XtrTrackAsset* output) {
+                auto& self = *static_cast<Track*>(ctx);
+                const auto member = self.paths.find(lower(relative));
+                if (member == self.paths.end()) return false;
+                self.asset = read(member->second);
+                *output = {self.asset.data(), self.asset.size()};
+                return true;
+            },
+            descriptor.data(), header.data(), tiles.data(), sound.data(), 0x400,
+        };
+        return xtr_decode_track_chunks(&decoder, &stream);
+    }
+
+    void check(const Bytes& data) const {
+        // The bundled courses start with XHDR, TRAK, SURF in that order.
+        constexpr unsigned tile_start = 12 + 8 + XTR_TRACK_HEADER_BYTES + 8;
+        const auto& map = allocations.at(be32(descriptor.data() + 0x5c) - 0x200);
+        const auto filler = std::uint32_t(header[0x20]) << 8 | header[0x21];
+        const auto expanded = XTR_TRACK_TILE_COUNT * 4u;
+        if (be32(map.data()) != filler || be32(map.data() + 0x200 + expanded) != filler)
+            throw std::runtime_error("incorrect tile margin");
+        for (unsigned i = 0; i < XTR_TRACK_TILE_COUNT; ++i)
+            if (be32(map.data() + 0x200 + i * 4u) != data.at(tile_start + i))
+                throw std::runtime_error("incorrect expanded tile");
+        const auto& surface = allocations.at(be32(descriptor.data() + 0x64));
+        if (!std::equal(surface.begin(), surface.end(), data.begin() + tile_start + XTR_TRACK_TILE_COUNT + 8))
+            throw std::runtime_error("incorrect surface map");
+        const auto& raw = allocations.at(be32(descriptor.data() + 0x70));
+        const auto& columns = allocations.at(be32(descriptor.data() + 0x74));
+        for (unsigned x = 0; x < 720; ++x)
+            for (unsigned y = 0; y < 30; ++y)
+                if (raw.at(y * 720 + x) != columns.at(x * 30 + y))
+                    throw std::runtime_error("incorrect background orientation");
+    }
+};
+}
+
+int main(int argc, char** argv) try {
+    if (argc != 2) throw std::runtime_error("Expected the bundled XTR asset root");
+    const fs::path assets(argv[1]);
+    std::map<std::string, fs::path> paths;
+    for (const auto* directory : {"Backgrounds", "Objects"})
+        for (const auto& entry : fs::directory_iterator(assets / directory))
+            if (entry.is_regular_file()) paths.emplace(lower(entry.path().lexically_relative(assets).generic_string()), entry.path());
+
+    unsigned tested = 0;
+    for (const auto& entry : fs::directory_iterator(assets / "Tracks")) {
+        if (!entry.is_regular_file() || lower(entry.path().extension().string()) != ".trk") continue;
+        try {
+            auto data = read(entry.path());
+            Track track{paths};
+            if (const auto result = track.decode(data); result != XTR_TRACK_DECODED)
+                throw std::runtime_error("decode returned " + std::to_string(result));
+            track.check(data);
+            data.resize(12 + 8 + XTR_TRACK_HEADER_BYTES - 1);
+            if (Track{paths}.decode(data) != XTR_TRACK_SHORT_READ)
+                throw std::runtime_error("truncated XHDR was accepted");
+            ++tested;
+        } catch (const std::exception& error) {
+            throw std::runtime_error(entry.path().filename().string() + ": " + error.what());
+        }
+    }
+    if (!tested) throw std::runtime_error("No bundled XTR tracks were tested");
+    std::cout << tested << " bundled tracks decoded and checked\n";
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

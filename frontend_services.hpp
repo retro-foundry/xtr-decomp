@@ -137,6 +137,19 @@ public:
         low_.claim(base, size);
     }
 
+    Word allocate_track_chunk(Word bytes) {
+        Cpu request{};
+        request.pc = 0x9fbe10;
+        request.d[0] = bytes;
+        fast_.allocate(runtime_, request);
+        return request.d[0];
+    }
+
+    std::vector<Byte> read_track_asset(std::string_view name) const {
+        const auto path = relative_asset_path(name, 0x9fbe10);
+        return asset_bytes(member_path(assets_, path), name, true);
+    }
+
     void release_race_program(Cpu& cpu) {
         cpu.a[1] = cpu.d[4];
         cpu.d[0] = cpu.d[7];
@@ -320,15 +333,37 @@ private:
         return path;
     }
 
-    void read_asset(Cpu& cpu, bool size_only) {
-        const auto name = name_at(cpu.a[0]);
-        if (name.find_first_of(":\\") != std::string::npos)
-            throw Fatal{"unsupported FrontEnd file request", cpu.a[0]};
+    static std::filesystem::path relative_asset_path(std::string_view name, Word address) {
+        if (name.find_first_of(":\\") != std::string_view::npos)
+            throw Fatal{"unsupported FrontEnd file request", address};
         const std::filesystem::path path(name);
         if (path.is_absolute() || std::ranges::any_of(path, [](const auto& part) {
                 return part == ".." || part == ".";
             }))
-            throw Fatal{"invalid relative FrontEnd asset path", cpu.a[0]};
+            throw Fatal{"invalid relative FrontEnd asset path", address};
+        return path;
+    }
+
+    static std::vector<Byte> asset_bytes(const std::filesystem::path& actual_path, std::string_view name,
+                                         bool unpacked) {
+        std::ifstream input(actual_path, std::ios::binary | std::ios::ate);
+        const auto size = input.tellg();
+        if (size <= 0 || size > 0x800000)
+            throw std::runtime_error("Missing or invalid FrontEnd asset " + std::string(name));
+        input.seekg(0);
+        std::vector<Byte> bytes(static_cast<std::size_t>(size));
+        if (!input.read(reinterpret_cast<char*>(bytes.data()), size))
+            throw std::runtime_error("Could not read FrontEnd asset " + std::string(name));
+        constexpr std::string_view compressed = "XPKZ";
+        if (unpacked && bytes.size() >= compressed.size() &&
+            std::equal(compressed.begin(), compressed.end(), bytes.begin()))
+            throw std::runtime_error("Compressed FrontEnd asset not staged: " + std::string(name));
+        return bytes;
+    }
+
+    void read_asset(Cpu& cpu, bool size_only) {
+        const auto name = name_at(cpu.a[0]);
+        const auto path = relative_asset_path(name, cpu.a[0]);
         const auto packed = cpu.d[1] == 1 ? member_path(assets_.parent_path() / "packed", path)
                                          : std::filesystem::path{};
         const bool has_packed_asset = cpu.d[1] == 1 && std::filesystem::is_regular_file(packed);
@@ -350,18 +385,7 @@ private:
                 return;
             }
         }
-        std::ifstream input(actual_path, std::ios::binary | std::ios::ate);
-        const auto size = input.tellg();
-        if (size <= 0 || size > 0x800000)
-            throw std::runtime_error("Missing or invalid FrontEnd asset " + name);
-        input.seekg(0);
-        std::vector<Byte> bytes(static_cast<std::size_t>(size));
-        if (!input.read(reinterpret_cast<char*>(bytes.data()), size))
-            throw std::runtime_error("Could not read FrontEnd asset " + name);
-        constexpr std::string_view compressed = "XPKZ";
-        if (cpu.d[1] != 1 && bytes.size() >= compressed.size() &&
-            std::equal(compressed.begin(), compressed.end(), bytes.begin()))
-            throw std::runtime_error("Compressed FrontEnd asset not staged: " + name);
+        const auto bytes = asset_bytes(actual_path, name, cpu.d[1] != 1);
         if (size_only) {
             result(cpu, static_cast<Word>(bytes.size()));
         } else {

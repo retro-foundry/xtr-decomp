@@ -1,0 +1,57 @@
+#ifndef XTR_TRACK_CHUNKS_H
+#define XTR_TRACK_CHUNKS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum {
+    XTR_TRACK_DESCRIPTOR_BYTES = 0x1d2,
+    XTR_TRACK_HEADER_BYTES = 0x112,
+    XTR_TRACK_TILE_COUNT = 128 * 96,
+    XTR_TRACK_SURFACE_BYTES = 0x20000,
+    XTR_TRACK_TILES_NAME_BYTES = 7 * 32,
+    XTR_TRACK_SOUND_NAME_BYTES = 32
+};
+
+typedef struct {
+    const uint8_t *bytes;
+    size_t size, offset;
+} XtrTrackStream;
+
+typedef struct {
+    const uint8_t *bytes;
+    size_t size;
+} XtrTrackAsset;
+
+typedef struct {
+    void *context;
+    uint32_t (*allocate)(void *context, uint32_t bytes);
+    uint8_t *(*memory)(void *context, uint32_t address, uint32_t size);
+    /* The returned bytes remain valid until the next asset request. */
+    bool (*read_asset)(void *context, const char *relative_path, XtrTrackAsset *asset);
+    uint8_t *descriptor;
+    uint8_t *header;
+    uint8_t *tile_names;
+    uint8_t *sound_name;
+    uint32_t tile_margin_bytes;
+} XtrTrackDecode;
+
+typedef enum {
+    XTR_TRACK_DECODED, XTR_TRACK_SHORT_READ, XTR_TRACK_ALLOCATION_FAILED, XTR_TRACK_NAMED_FAILED,
+    XTR_TRACK_NO_BACKGROUND
+} XtrTrackDecodeResult;
+
+/* Input starts at the first chunk after FORM/XTRK. The original loader
+ * keeps reading to physical EOF, even past the FORM's stated length. */
+XtrTrackDecodeResult xtr_decode_track_chunks(XtrTrackDecode *decode, XtrTrackStream *stream);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

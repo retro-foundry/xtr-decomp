@@ -399,6 +399,23 @@ Both season openings and the Silltunna first-to-second-race handoff passed.
 This restores missing paths from the original program and is not a C lift
 of the Season controller.
 
+## Course chunk decoder
+
+`src/track_chunks.c` replaces the original XTRK dispatch at `$9fbe10`
+and its chunk readers. It expands the track tiles, loads surface and
+course tables, retains the original map padding and names, and reads
+the named object and background files. The background reader transposes
+the original 720×30 pixel buffer into the column order used by Race.
+The C decoder writes the existing big-endian course descriptor through
+the native arena so translated callers can still consume it.
+
+The decoder test covers all 143 bundled track files. Road Circuit and
+Floating City matched the previous build over 837 fields including
+track descriptors, published frames and PCM. The four-race Tortoise Cup,
+three Single Race picker launch cases and both Season openings passed.
+The outer course-file lifecycle, reference fix-ups and wall lookup
+construction are separate translated code.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

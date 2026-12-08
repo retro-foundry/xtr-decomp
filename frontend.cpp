@@ -34,6 +34,7 @@
 #include "cup_flow.h"
 #include "single_opponents.h"
 #include "menu_race.h"
+#include "track_chunks.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -765,6 +766,54 @@ private:
         const auto caller = runtime_.read32(cpu_.a[7]);
         cpu_.pc = function;
         until(caller, 12000000);
+    }
+
+    struct TrackChunkBridge {
+        Frontend& frontend;
+        std::vector<u8> named_asset;
+    };
+
+    u8* track_memory(u32 address, u32 bytes) {
+        for (const auto& region : ram_.regions())
+            if (!region.device && (region.perms & PERM_RW) == PERM_RW &&
+                address >= region.start && address - region.start < region.size &&
+                bytes <= region.size - (address - region.start))
+                return ram_.host_ptr(address);
+        throw FatalError{"track loader buffer is outside RAM", address};
+    }
+
+    void decode_track_chunks() {
+        const auto file = runtime_.read32(cpu_.a[7] + 4);
+        const auto header = runtime_.read32(cpu_.a[7] + 8);
+        const auto library = cpu_.a[4];
+        const auto descriptor = runtime_.read32(library + 0x518);
+        const auto length = runtime_.read32(file + 8);
+        TrackChunkBridge bridge{*this, {}};
+        XtrTrackStream stream{track_memory(runtime_.read32(file + 4), length), length, runtime_.read32(file)};
+        XtrTrackDecode decode{
+            &bridge,
+            [](void* context, u32 bytes) {
+                return static_cast<TrackChunkBridge*>(context)->frontend.services_->allocate_track_chunk(bytes);
+            },
+            [](void* context, u32 address, u32 bytes) {
+                return static_cast<TrackChunkBridge*>(context)->frontend.track_memory(address, bytes);
+            },
+            [](void* context, const char* name, XtrTrackAsset* asset) {
+                auto& bridge = *static_cast<TrackChunkBridge*>(context);
+                bridge.named_asset = bridge.frontend.services_->read_track_asset(name);
+                *asset = {bridge.named_asset.data(), bridge.named_asset.size()};
+                return true;
+            },
+            track_memory(descriptor, XTR_TRACK_DESCRIPTOR_BYTES), track_memory(header, XTR_TRACK_HEADER_BYTES),
+            track_memory(library + 0x418, XTR_TRACK_TILES_NAME_BYTES),
+            track_memory(library + 0x4f8, XTR_TRACK_SOUND_NAME_BYTES), runtime_.read32(library + 0x51c),
+        };
+        const auto result = xtr_decode_track_chunks(&decode, &stream);
+        runtime_.write32(file, static_cast<u32>(stream.offset));
+        if (result == XTR_TRACK_SHORT_READ) runtime_.write32(library + 0x35c, 3);
+        else if (result == XTR_TRACK_NAMED_FAILED) runtime_.write32(library + 0x35c, 2);
+        cpu_.d[0] = result == XTR_TRACK_DECODED;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
     void step() {
@@ -2587,6 +2636,7 @@ private:
             cpu_.d[0] = 4;
             cpu_.pc = runtime_.pop32(cpu_) + 4;
             return true;
+        case 0x9fbe10: decode_track_chunks(); return true;
         case xtr::FrontendServices::racing_library - 0x42: // Track preferences and resource callback registration.
             library_service(0x9fd268);
             return true;
