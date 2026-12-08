@@ -216,6 +216,13 @@ distinct from the callable gameplay RNG. The Road Circuit comparison
 exercised 24 advances over its 650-field window and matched the original
 compiled path's frames and audio. Recovery and item arms have C tests.
 
+`src/race_driver_input.c` replaces the rest of the per-field input routine
+at `$913548`. It assigns local and linked input bytes, updates AI inputs
+on alternate fields, and applies the temporary reversed-steering effect.
+The controller table remains in the original order. Linked byte ordering
+and the steering effect have unit coverage, not an end-to-end multiplayer
+qualification.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

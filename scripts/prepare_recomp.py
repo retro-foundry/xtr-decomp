@@ -46,7 +46,8 @@ def lift_boundaries():
             raise ValueError(f'Missing C source for {lift["name"]}')
         owned = [(span['start'], span['end']) for span in lift['spans']]
         points = lift.get('entries', [start for start, _ in owned])
-        if not points or any(pc & 1 or not in_lifts(pc, owned) for pc in points):
+        # A lift used only by another native routine has no guest entry.
+        if not owned or any(pc & 1 or not in_lifts(pc, owned) for pc in points):
             raise ValueError(f'Invalid native entry point for {lift["name"]}')
         spans.extend(owned)
         entries.update(points)

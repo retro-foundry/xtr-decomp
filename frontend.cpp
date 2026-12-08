@@ -17,6 +17,7 @@
 #include "race_random.h"
 #include "race_ai.h"
 #include "race_ai_route.h"
+#include "race_driver_input.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -168,7 +169,7 @@ public:
     bool race_started() const noexcept { return race_started_; }
     bool race_paused() const { return race_started_ && ram_.peek16(0x8e151c) == 1; }
     unsigned race_frames() const noexcept { return race_frames_; }
-    void report_contacts() const {
+    void report_race_probes() const {
         if (trace_contacts_) {
             std::printf("%u blocking wall contacts\n", wall_contacts_);
             std::printf("%u wall rebounds, %u stops or resets\n", wall_rebounds_, wall_stops_);
@@ -1044,9 +1045,8 @@ private:
         cpu_.pc = 0x914038;
     }
 
-    void update_ai_route() {
+    u16 update_ai_route(u32 car, u16 node_count) {
         constexpr u32 random_seed = 0x91cd88;
-        const auto car = cpu_.a[4];
         const auto seed = runtime_.read32(random_seed);
         struct RouteTables {
             Runtime& ram;
@@ -1066,7 +1066,7 @@ private:
         };
         XtrAiRoute route{
             .car_x = runtime_.read16(car + 0x6c), .car_z = runtime_.read16(car + 0x70),
-            .node = runtime_.read16(car + 0xbe), .node_count = runtime_.read16(0x8e1fa0),
+            .node = runtime_.read16(car + 0xbe), .node_count = node_count,
             .target_x = 0, .target_z = 0,
             .lane = runtime_.read16(car + 0xc4), .lane_range = runtime_.read16(car + 0xc6),
             .route_confidence = runtime_.read16(car + 0xc8),
@@ -1095,25 +1095,78 @@ private:
             runtime_.write16(car + 0xca, route.reverse_ticks);
             runtime_.write32(random_seed, route.seed);
         }
-        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | route.controls;
-        cpu_.pc = 0x9137d6;
+        return route.controls;
     }
 
-    void drive_ai_car() {
+    u8 drive_ai_car(u32 car, u16 controls) {
         auto read_angle_word = [](void *context, int32_t offset) {
             return static_cast<Frontend *>(context)->runtime_.read16(0x8e38bcu + static_cast<u32>(offset));
         };
-        const auto car = cpu_.a[4];
         const auto bearing = xtr_ai_bearing(runtime_.read16(car + 0x6c), runtime_.read16(car + 0x70),
                                             runtime_.read16(car + 0xc0), runtime_.read16(car + 0xc2),
                                             read_angle_word, this);
         const auto drive = xtr_ai_drive(bearing, arecomp::read_ram16_68020(runtime_, car + 0x5d),
                                        runtime_.read16(car + 0x64), runtime_.read16(car + 0x4e),
-                                       runtime_.read16(car + 0xca), static_cast<u16>(cpu_.d[6]));
+                                       runtime_.read16(car + 0xca), controls);
         if (drive.set_steering) runtime_.write16(car + 0x4c, drive.steering);
         if (drive.set_reverse_ticks) runtime_.write16(car + 0xca, drive.reverse_ticks);
-        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | drive.controls;
-        cpu_.pc = 0x9139dc;
+        return static_cast<u8>(drive.controls);
+    }
+
+    void update_race_driver_inputs() {
+        constexpr u32 car_records = 0x8e16da, car_stride = 0xe2, controller_bytes = 0x912c1e;
+        const auto count = runtime_.read16(0x8e1422);
+        const auto first_count = runtime_.read16(0x8e1418);
+        const auto second_count = runtime_.read16(0x8e141a);
+        const bool linked = runtime_.read16(0x8e1414) != 0;
+        const XtrDriverInputs input{
+            .car_count = count, .local_count = runtime_.read16(0x8e141c),
+            .link_first_count = first_count, .link_second_count = second_count,
+            .local_controls = cpu_.d[6], .link_controls = linked ? runtime_.read32(0x90ceda) : 0,
+            .link_active = linked, .link_remote_first = linked && runtime_.read16(0x8e1416) != 0,
+        };
+        const auto write_control = [](void *context, u16 slot, u8 controls) {
+            static_cast<Runtime *>(context)->write8(controller_bytes + sign_extend_16(slot), controls);
+        };
+        auto slots = xtr_route_driver_inputs(&input, write_control, &runtime_);
+        if (!(slots.next_slot & 0x8000u)) {
+            if (const auto nodes = runtime_.read16(0x8e1fa0)) {
+                auto ai_interval = runtime_.read16(0x8e153a);
+                const bool update = xtr_ai_update_due(&ai_interval);
+                runtime_.write16(0x8e153a, ai_interval);
+                if (update) {
+                    auto car = car_records + car_stride * slots.cars_written;
+                    do {
+                        const auto controls = update_ai_route(car, nodes);
+                        write_control(&runtime_, slots.next_slot, drive_ai_car(car, controls));
+                        car += car_stride;
+                    } while (slots.next_slot--);
+                }
+            }
+        }
+
+        constexpr u32 effect_owner = 0x903b1a, effect_timer = 0x903b1c;
+        if (const auto owner = runtime_.read16(effect_owner); !(owner & 0x8000u)) {
+            const auto last_player = static_cast<u16>(first_count + second_count - 1u);
+            auto ticks = runtime_.read16(effect_timer);
+            if (last_player) {
+                auto slot = controller_bytes - 1 + sign_extend_16(count);
+                for (u32 player = 0; player <= last_player; ++player, --slot)
+                    if (player != owner)
+                        runtime_.write8(slot, xtr_reverse_driver_steering(runtime_.read8(slot)));
+            }
+            const bool expired = xtr_steering_effect_expired(last_player, &ticks);
+            if (last_player) runtime_.write16(effect_timer, ticks);
+            if (expired) {
+                runtime_.write16(effect_owner, 0xffffu);
+                const auto car = car_records + sign_extend_16(static_cast<u16>(owner * car_stride));
+                runtime_.write16(car + 0x2c, 0);
+                runtime_.write16(car + 0x20, 0);
+            }
+        }
+        // The field caller loads its next condition from RAM and the car
+        // update reloads its controller byte and car/loop registers.
+        cpu_.pc = arecomp::pop_ram32_68020(runtime_, cpu_);
     }
 
     void draw_race_random() {
@@ -1262,8 +1315,7 @@ private:
         case 0x9162d8: integrate_steering(); return true;
         case 0x916704: follow_race_surface(); return true;
         case 0x916b24: apply_ground_effect(); return true;
-        case 0x9135f6: update_ai_route(); return true;
-        case 0x9137d6: drive_ai_car(); return true;
+        case 0x913548: update_race_driver_inputs(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;
@@ -1721,7 +1773,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         }
     }
     if (view) std::printf("%u Race frames presented through SDL\n", race_presents);
-    frontend.report_contacts();
+    frontend.report_race_probes();
     std::printf("%u Race frames. Executed %llu translated blocks with no interpreter or chipset\n",
                 frontend.race_frames(),
                 static_cast<unsigned long long>(frontend.blocks()));
