@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 
-from prepare_recomp import ROOT, in_lifts, lifted_spans, prepare
+from prepare_recomp import ROOT, in_lifts, lift_boundaries, prepare
 
 
 def run(*command, cwd=ROOT):
@@ -17,6 +17,33 @@ def run(*command, cwd=ROOT):
 
 def git_output(cwd, *args):
     return subprocess.check_output(['git', *args], cwd=cwd, text=True).strip()
+
+
+def verify_lifts(generated):
+    spans, entries = lift_boundaries()
+    table = (generated / 'block_table.cpp').read_text(encoding='utf8')
+    blocks = re.findall(r'\{0x([0-9a-f]+)u,\s*&block_', table)
+    if not blocks or any(in_lifts(int(pc, 16), spans) for pc in blocks):
+        raise RuntimeError('Generated block table does not respect the C lift boundaries')
+
+    # A cut can have more than one caller-facing entry. Check static
+    # successors in the core's emitted C++ before linking. Indirect
+    # dispatch still depends on the captured runtime tests.
+    targets = re.compile(
+        r'\breturn (0x[0-9a-f]+)u;'
+        r'|\btarget = (0x[0-9a-f]+)u & rt\.address_mask\('
+        r'|\bnext = taken \? (0x[0-9a-f]+)u : (0x[0-9a-f]+)u;'
+    )
+    source_list = (generated / 'sources.cmake').read_text(encoding='utf8')
+    sources = sorted(set(re.findall(r'\bblocks_\d+\.cpp\b', source_list)))
+    if not sources:
+        raise RuntimeError('Generated source list has no blocks to check for C lift entries')
+    for stem in sources:
+        for values in targets.findall((generated / stem).read_text(encoding='utf8')):
+            for value in filter(None, values):
+                pc = int(value, 16)
+                if pc not in entries and in_lifts(pc, spans):
+                    raise RuntimeError(f'{stem} jumps to {pc:#x}, inside a C lift without an entry')
 
 
 def framework_source(build, provided):
@@ -65,11 +92,7 @@ def build_native(args):
     manifest = prepare(build / 'contract')
     fragment = build / 'fragment'
     run(arecomp, 'fragment', manifest, '--output', fragment)
-    spans = lifted_spans()
-    table = (fragment / 'generated/block_table.cpp').read_text(encoding='utf8')
-    blocks = re.findall(r'\{0x([0-9a-f]+)u,\s*&block_', table)
-    if not blocks or any(in_lifts(int(pc, 16), spans) for pc in blocks):
-        raise RuntimeError('Generated block table does not respect the C lift boundaries')
+    verify_lifts(fragment / 'generated')
     native = build / 'native'
     options = [f'-DXTR_FRAMEWORK_DIR={framework}', f'-DXTR_FRONTEND_ROUTE_FRAGMENT_DIR={fragment}',
                f'-DXTR_FRONTEND_ROUTE_CONTRACT_DIR={ROOT / "recomp"}',
@@ -78,7 +101,7 @@ def build_native(args):
         options.append(f'-DSDL2_DIR={args.sdl2_dir.resolve()}')
     run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
     tests = ['xtr_launch_input_test', 'xtr_race_clock_test', 'xtr_lap_record_test',
-             'xtr_track_picker_test', 'xtr_race_sfx_test'] if args.test else []
+             'xtr_track_picker_test', 'xtr_race_sfx_test', 'xtr_race_steering_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

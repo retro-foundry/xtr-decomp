@@ -12,6 +12,12 @@ source = "src/lap_record.c"
 spans = [{start = 0x873172, end = 0x87317e}, {start = 0x917816, end = 0x917848}]
 
 [[lift]]
+name = "race steering forces and heading"
+source = "src/race_steering.c"
+spans = [{start = 0x915362, end = 0x91548a}, {start = 0x9162d8, end = 0x91633e}]
+entries = [0x915362, 0x9153fa, 0x9162d8]
+
+[[lift]]
 name = "launch boost expiry"
 source = "src/launch_input.c"
 spans = [{start = 0x9166e8, end = 0x9166f4}]
@@ -25,6 +31,7 @@ spans = [
     {start = 0x91c7b6, end = 0x91c8ae},
     {start = 0x91c8f8, end = 0x91c926},
 ]
+entries = [0x91c726]
 
 [[lift]]
 name = "per-car accelerator edge"

@@ -38,18 +38,23 @@ def hunks(path):
     return [(base, payload) for base, _, payload in entries]
 
 
-def lifted_spans():
+def lift_boundaries():
     spec = tomllib.loads((ROOT / 'recomp/lifts.toml').read_text(encoding='utf8'))
-    spans = []
+    spans, entries = [], set()
     for lift in spec['lift']:
         if not (ROOT / lift['source']).is_file():
             raise ValueError(f'Missing C source for {lift["name"]}')
-        spans.extend((span['start'], span['end']) for span in lift['spans'])
+        owned = [(span['start'], span['end']) for span in lift['spans']]
+        points = lift.get('entries', [start for start, _ in owned])
+        if not points or any(pc & 1 or not in_lifts(pc, owned) for pc in points):
+            raise ValueError(f'Invalid native entry point for {lift["name"]}')
+        spans.extend(owned)
+        entries.update(points)
     spans.sort()
     for index, (start, end) in enumerate(spans):
         if start >= end or (start | end) & 1 or (index and start < spans[index - 1][1]):
             raise ValueError(f'Invalid or overlapping lift span at {start:#x}')
-    return spans
+    return spans, entries
 
 
 def in_lifts(pc, spans):
@@ -106,7 +111,8 @@ def prepare(out):
             raise ValueError(f'XTR translation bank no longer matches its receipt: {name}')
         (out / name).write_bytes(payload)
     manifest = out / 'frontend.toml'
-    manifest.write_text(exclude_lifts(recipe, configuration['code'], lifted_spans()),
+    spans, _ = lift_boundaries()
+    manifest.write_text(exclude_lifts(recipe, configuration['code'], spans),
                         encoding='utf8', newline='\n')
     return manifest
 

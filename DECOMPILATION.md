@@ -6,6 +6,8 @@ The C implementations are authoritative at the addresses in
 emitted as runnable blocks. The original banks remain unchanged as evidence
 and because the game still uses data in those banks. Addresses below are
 from the canonical Road Circuit layout.
+The builder also checks direct branches into lifted ranges against their
+declared entries. Indirect entries remain covered by playback.
 
 ## Race startup and field timing
 
@@ -69,6 +71,20 @@ and both PCM windows. The retained Amiga audio witness independently
 verified the 29 loaded descriptors, four countdown waves and the engine
 loop. The pause regression verified that the engine stays audible while
 the car and clock are paused, then exercised resume and a second race.
+
+## Steering and heading
+
+`src/race_steering.c` handles left and right input at `$915362` and
+`$9153fa`, including the original speed bands, opposite turn flag and
+separate AI turn step. The heading update at `$9162d8` wraps the fixed
+point angle and applies steering drag or recenters the wheel. The
+`$91633e` rotation tail remains translated because the forced-motion
+path can enter it directly.
+
+All 580 fields of the coast, throttle and both-direction Road Circuit
+steering window matched the pre-lift frames, state and PCM. Floating City
+finished five laps, saved and reloaded the same record, and drove the
+next race with matching control tape, state and captured visuals.
 
 ## Still translated
 

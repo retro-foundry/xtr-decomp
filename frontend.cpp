@@ -6,6 +6,7 @@
 #include "race_clock.h"
 #include "track_picker.h"
 #include "lap_record.h"
+#include "race_steering.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -574,6 +575,50 @@ private:
         }
     }
 
+    void turn_car(bool left) {
+        const auto car = cpu_.a[4];
+        XtrTurn turn{runtime_.read16(car + 0x52), runtime_.read16(car + 0x64),
+                     runtime_.read16(car + 0x4c), runtime_.read16(car + 0x4e),
+                     runtime_.read16(car + 2) != 0};
+        const auto boundary = xtr_apply_turn(&turn, left, cpu_.x);
+        runtime_.write16(car + 0x52, turn.rate);
+        runtime_.write16(0x8e150e, boundary.reversing ? 0xffff : 0);
+        if (boundary.steering)
+            runtime_.write16(0x8e1508, 1);
+        auto word = [&](unsigned reg, u16 value) { cpu_.d[reg] = (cpu_.d[reg] & 0xffff0000u) | value; };
+        if (boundary.load_d0) word(0, boundary.d0);
+        if (boundary.load_d1) word(1, boundary.d1);
+        if (boundary.load_d2_d4) {
+            word(2, boundary.d2);
+            word(4, boundary.d4);
+        }
+        // This continuation immediately loads the effect word into D3,
+        // replacing N/Z/V/C before any branch while retaining X.
+        cpu_.x = boundary.extend;
+        cpu_.pc = 0x915646;
+    }
+
+    void integrate_steering() {
+        const auto car = cpu_.a[4];
+        XtrHeading heading{runtime_.read32(car + 0x5c), runtime_.read16(car + 0x64),
+                           runtime_.read16(car + 0x52), runtime_.read16(car + 0x50),
+                           runtime_.read16(0x8e1508) != 0};
+        const auto before = heading.rate;
+        const auto update = xtr_integrate_heading(&heading);
+        if (before) {
+            runtime_.write32(car + 0x5c, heading.heading);
+            cpu_.d[5] = heading.heading;
+            if (heading.steered) {
+                runtime_.write16(car + 0x64, heading.speed);
+                cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | update.drag;
+            } else {
+                runtime_.write16(car + 0x52, heading.rate);
+            }
+        }
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | static_cast<u16>(0u - update.rotation);
+        cpu_.pc = 0x91633e; // Also entered by the forced-motion branch at $91626a.
+    }
+
     bool native() {
         if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
         switch (cpu_.pc) {
@@ -637,6 +682,9 @@ private:
         case 0x9166e8:
             tick_launch_boost();
             return true;
+        case 0x915362: turn_car(true); return true;
+        case 0x9153fa: turn_car(false); return true;
+        case 0x9162d8: integrate_steering(); return true;
         case 0x917816:
             record_completed_lap();
             return true;
