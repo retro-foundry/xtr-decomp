@@ -1,6 +1,6 @@
 # Ultimate XTreme Racing native port
 
-XTR builds and runs as a standalone SDL2 game with bundled race data,
+XTR builds and runs as a standalone SDL3 game with bundled race data,
 art and sounds. No LHA, ADF, Kickstart ROM, emulator or file picker is
 needed to play. This is the native submodule for the Amiga decompilation
 framework, starting from its verified Windows build at `c91177a0`.
@@ -19,18 +19,19 @@ car impacts and the race random streams. See
 ## Build and play
 
 Use Python 3.11 or newer, CMake 3.20 or newer, Ninja, a C/C++20 toolchain,
-and an installed SDL2 development package. Windows builds use a MinGW
-compiler with the matching SDL2 SDK. For example:
+and an installed SDL3 development package (3.2 or newer). Windows builds
+use MinGW with the matching SDL3 SDK. For example:
 
 ```powershell
 git config --local core.hooksPath .githooks
-python scripts/build_native.py --cc gcc --cxx g++ --sdl2-dir C:/SDL2/lib/cmake/SDL2
+python scripts/build_native.py --cc gcc --cxx g++ --sdl3-dir C:/SDL3/lib/cmake/SDL3
 build/native/xtr_frontend.exe
 ```
 
-On Linux with SDL2 installed in the standard location, run
+On Linux with SDL3 installed in the standard location, run
 `python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
-The output keeps the game data beside the executable. Arrow keys steer
+The output keeps the game data and, on Windows with the shared SDK,
+`SDL3.dll` beside the executable. Arrow keys steer
 and accelerate. Space or Enter confirms in menus and uses an equipped
 power-up during a race. Escape pauses during play or backs out of the
 Single Race track picker. Drive over a question-mark square

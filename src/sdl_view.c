@@ -1,6 +1,6 @@
 #include "sdl_view.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 struct XtrSdlView {
     SDL_Window *window;
@@ -16,34 +16,30 @@ void xtr_sdl_view_destroy(XtrSdlView *view)
     if (view->renderer) SDL_DestroyRenderer(view->renderer);
     if (view->window) SDL_DestroyWindow(view->window);
     SDL_free(view);
-    SDL_Quit();
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
 
-XtrSdlView *xtr_sdl_view_create(int width, int height)
+XtrSdlView *xtr_sdl_view_create(const char *title, int width, int height)
 {
-    SDL_SetMainReady();
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) return NULL;
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return NULL;
     XtrSdlView *view = SDL_calloc(1, sizeof *view);
     if (!view) {
-        SDL_Quit();
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
         SDL_OutOfMemory();
         return NULL;
     }
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
-    view->window = SDL_CreateWindow("Ultimate XTreme Racing | Arrows and Space", SDL_WINDOWPOS_CENTERED,
-                                   SDL_WINDOWPOS_CENTERED, width * 3, height * 3,
-                                   SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    view->window = SDL_CreateWindow(title, width * 3, height * 3, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!view->window) goto fail;
-    SDL_SetWindowMinimumSize(view->window, width, height);
-    view->renderer = SDL_CreateRenderer(view->window, -1, SDL_RENDERER_ACCELERATED);
-    if (!view->renderer) view->renderer = SDL_CreateRenderer(view->window, -1, SDL_RENDERER_SOFTWARE);
-    if (!view->renderer || SDL_RenderSetLogicalSize(view->renderer, width, height) != 0 ||
-        SDL_RenderSetIntegerScale(view->renderer, SDL_TRUE) != 0) goto fail;
+    if (!SDL_SetWindowMinimumSize(view->window, width, height)) goto fail;
+    view->renderer = SDL_CreateRenderer(view->window, NULL);
+    if (!view->renderer || !SDL_SetRenderLogicalPresentation(view->renderer, width, height,
+                                                             SDL_LOGICAL_PRESENTATION_INTEGER_SCALE))
+        goto fail;
     view->texture = SDL_CreateTexture(view->renderer, SDL_PIXELFORMAT_ARGB8888,
                                       SDL_TEXTUREACCESS_STREAMING, width, height);
-    if (!view->texture) goto fail;
+    if (!view->texture || !SDL_SetTextureScaleMode(view->texture, SDL_SCALEMODE_NEAREST) ||
+        !SDL_SetRenderDrawColor(view->renderer, 0, 0, 0, 255)) goto fail;
     view->pitch = width * (int)sizeof(uint32_t);
-    SDL_SetRenderDrawColor(view->renderer, 0, 0, 0, 255);
     return view;
 
 fail: {
@@ -57,16 +53,15 @@ fail: {
 
 bool xtr_sdl_view_present(const XtrSdlView *view, const uint32_t *pixels)
 {
-    if (SDL_UpdateTexture(view->texture, NULL, pixels, view->pitch) != 0 ||
-        SDL_RenderClear(view->renderer) != 0 ||
-        SDL_RenderCopy(view->renderer, view->texture, NULL, NULL) != 0) return false;
-    SDL_RenderPresent(view->renderer);
-    return true;
+    return SDL_UpdateTexture(view->texture, NULL, pixels, view->pitch) &&
+           SDL_RenderClear(view->renderer) &&
+           SDL_RenderTexture(view->renderer, view->texture, NULL, NULL) &&
+           SDL_RenderPresent(view->renderer);
 }
 
 uint8_t xtr_sdl_game_keys(void)
 {
-    const Uint8 *keys = SDL_GetKeyboardState(NULL);
+    const bool *keys = SDL_GetKeyboardState(NULL);
     return (uint8_t)((keys[SDL_SCANCODE_UP] ? 1 : 0) | (keys[SDL_SCANCODE_DOWN] ? 2 : 0) |
                      (keys[SDL_SCANCODE_LEFT] ? 4 : 0) | (keys[SDL_SCANCODE_RIGHT] ? 8 : 0) |
                      ((keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_RETURN]) ? 16 : 0) |

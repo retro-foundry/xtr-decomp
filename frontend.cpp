@@ -43,7 +43,9 @@
 #include "sdl_view.h"
 
 #include <amiga_recomp/fragment_68020.hpp>
-#include <SDL.h>
+#include <SDL3/SDL.h>
+#define SDL_MAIN_HANDLED
+#include <SDL3/SDL_main.h>
 
 #include <algorithm>
 #include <array>
@@ -2853,7 +2855,8 @@ fs::path persistent_save_dir() {
 
 class SdlView {
 public:
-    SdlView() : view_(xtr_sdl_view_create(xtr::width, xtr::screen_height), xtr_sdl_view_destroy) {
+    SdlView() : view_(xtr_sdl_view_create("Ultimate XTreme Racing | Arrows and Space",
+                                        xtr::width, xtr::screen_height), xtr_sdl_view_destroy) {
         if (!view_) throw sdl_error("Create XTR display");
     }
 
@@ -2869,44 +2872,50 @@ private:
 class SdlAudio {
 public:
     SdlAudio() {
-        if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
-            SDL_AudioSpec wanted{};
-            wanted.freq = xtr::RaceAudio::sample_rate;
-            wanted.format = AUDIO_S16SYS;
-            wanted.channels = 2;
-            wanted.samples = 512;
-            device_ = SDL_OpenAudioDevice(nullptr, 0, &wanted, nullptr, 0);
+        initialized_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
+        if (initialized_) {
+            SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
+            const SDL_AudioSpec wanted{SDL_AUDIO_S16, 2, xtr::RaceAudio::sample_rate};
+            stream_.reset(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &wanted, nullptr, nullptr));
         }
-        if (device_) {
-            queue({}); // Start with one field of headroom for the device clock.
-            if (device_) SDL_PauseAudioDevice(device_, 0);
-        } else {
+        const xtr::RaceAudio::Field silence{};
+        // The convenience stream opens paused. Keep the original one-field lead.
+        if (!stream_ || !SDL_PutAudioStreamData(stream_.get(), silence.data(), sizeof(silence)) ||
+            !SDL_ResumeAudioStreamDevice(stream_.get())) {
             std::fprintf(stderr, "XTR audio device unavailable - %s\n", SDL_GetError());
+            stream_.reset();
         }
     }
-    ~SdlAudio() { if (device_) SDL_CloseAudioDevice(device_); }
+    ~SdlAudio() {
+        stream_.reset(); // Also closes the device owned by the convenience stream.
+        if (initialized_) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    }
     SdlAudio(const SdlAudio&) = delete;
     SdlAudio& operator=(const SdlAudio&) = delete;
 
     void tick(Frontend& frontend) {
-        if (!device_) return;
+        if (!stream_) return;
         const bool playing = frontend.race_started();
-        if (playing_ && !playing) SDL_ClearQueuedAudio(device_);
+        if (playing_ && !playing && !SDL_ClearAudioStream(stream_.get())) {
+            stop();
+            return;
+        }
         playing_ = playing;
-        queue(frontend.mix_audio());
+        const auto field = frontend.mix_audio();
+        const int queued = SDL_GetAudioStreamQueued(stream_.get());
+        // Bound latency even when the render loop catches up after a delay.
+        if (queued < 0 || (queued <= static_cast<int>(2 * sizeof(field)) &&
+                          !SDL_PutAudioStreamData(stream_.get(), field.data(), sizeof(field))))
+            stop();
     }
 
 private:
-    void queue(const xtr::RaceAudio::Field& field) {
-        // Bound latency even when the render loop catches up after a delay.
-        if (SDL_GetQueuedAudioSize(device_) <= 2 * sizeof(field) &&
-            SDL_QueueAudio(device_, field.data(), sizeof(field)) != 0) {
-            std::fprintf(stderr, "XTR audio output stopped - %s\n", SDL_GetError());
-            SDL_CloseAudioDevice(device_);
-            device_ = 0;
-        }
+    void stop() {
+        std::fprintf(stderr, "XTR audio output stopped - %s\n", SDL_GetError());
+        stream_.reset();
     }
-    SDL_AudioDeviceID device_{};
+    std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)> stream_{nullptr, SDL_DestroyAudioStream};
+    bool initialized_{};
     bool playing_{};
 };
 
@@ -2978,7 +2987,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             if (field >= audio_from) {
                 std::array<u16, pcm.size()> bytes;
                 std::transform(pcm.begin(), pcm.end(), bytes.begin(), [](auto sample) {
-                    return SDL_SwapLE16(static_cast<u16>(sample));
+                    return SDL_Swap16LE(static_cast<u16>(sample));
                 });
                 audio.write(reinterpret_cast<const char*>(bytes.data()), sizeof(bytes));
                 if (!audio) throw std::runtime_error("Could not write XTR PCM capture");
@@ -3015,13 +3024,13 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
 void play(Frontend& frontend, unsigned limit) {
     SdlView view;
     SdlAudio audio;
-    auto deadline = SDL_GetTicks64();
+    auto deadline = SDL_GetTicks();
     xtr::Screen screen;
     for (unsigned frames = 0; !limit || frames < limit;) {
         SDL_Event event;
         while (SDL_PollEvent(&event))
-            if (event.type == SDL_QUIT) return;
-        const auto now = SDL_GetTicks64();
+            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return;
+        const auto now = SDL_GetTicks();
         if (now < deadline) {
             SDL_Delay(static_cast<Uint32>(std::min<Uint64>(deadline - now, 2)));
             continue;
@@ -3065,6 +3074,7 @@ void probe_controller(Frontend& frontend, unsigned start, unsigned end, bool pre
 }
 
 int main(int argc, char** argv) {
+    SDL_SetMainReady(); // Keep the console entry point used by the replay tools.
     const bool present = argc > 1 && std::string_view(argv[argc - 1]) == "--present";
     if (present) --argc;
     const bool bundled = argc == 1 || (argc == 3 && std::string_view(argv[1]) == "--window-frames");
@@ -3079,9 +3089,9 @@ int main(int argc, char** argv) {
     }
     try {
         if (bundled) {
-            const std::unique_ptr<char, decltype(&SDL_free)> base(SDL_GetBasePath(), SDL_free);
+            const char* base = SDL_GetBasePath();
             if (!base) throw sdl_error("Find bundled XTR data");
-            const fs::path data = fs::path(base.get()) / "data";
+            const fs::path data = utf8_path(base) / "data";
             auto frontend = std::make_unique<Frontend>(data / "FrontEnd.xtrp", data / "assets",
                                                        data / "art", false, argc == 1 ? persistent_save_dir() : fs::path{});
             play(*frontend, argc == 3 ? number(argv[2]) : 0);

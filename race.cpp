@@ -15,7 +15,10 @@
 #include <vector>
 
 #if XTR_WITH_SDL
-#include <SDL.h>
+#include "src/sdl_view.h"
+#include <SDL3/SDL.h>
+#define SDL_MAIN_HANDLED
+#include <SDL3/SDL_main.h>
 #endif
 
 namespace {
@@ -166,44 +169,22 @@ std::runtime_error sdl_error(const char* message) {
 }
 
 unsigned play(Race& race, unsigned limit) {
-    SDL_SetMainReady();
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) throw sdl_error("SDL init");
-    struct Quit { ~Quit() { SDL_Quit(); } } quit;
-    using Window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
-    using Renderer = std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)>;
-    using Texture = std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>;
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
-    Window window(SDL_CreateWindow("XTR Road Circuit 1 | Arrows to drive | Esc to quit",
-                                  SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                  xtr::width * 3, xtr::screen_height * 3,
-                                  SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI),
-                  SDL_DestroyWindow);
-    if (!window) throw sdl_error("Create race window");
-    SDL_SetWindowMinimumSize(window.get(), xtr::width, xtr::screen_height);
-    Renderer renderer(SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_ACCELERATED),
-                      SDL_DestroyRenderer);
-    if (!renderer) renderer.reset(SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_SOFTWARE));
-    if (!renderer ||
-        SDL_RenderSetLogicalSize(renderer.get(), xtr::width, xtr::screen_height) != 0 ||
-        SDL_RenderSetIntegerScale(renderer.get(), SDL_TRUE) != 0)
-        throw sdl_error("Create pixel-perfect renderer");
-    Texture texture(SDL_CreateTexture(renderer.get(), SDL_PIXELFORMAT_ARGB8888,
-                                      SDL_TEXTUREACCESS_STREAMING, xtr::width, xtr::screen_height),
-                    SDL_DestroyTexture);
-    if (!texture) throw sdl_error("Create chunky texture");
+    const std::unique_ptr<XtrSdlView, decltype(&xtr_sdl_view_destroy)> view(
+        xtr_sdl_view_create("XTR Road Circuit 1 | Arrows to drive | Esc to quit",
+                            xtr::width, xtr::screen_height), xtr_sdl_view_destroy);
+    if (!view) throw sdl_error("Create race display");
     unsigned frames = 0;
-    auto deadline = SDL_GetTicks64();
-    SDL_SetRenderDrawColor(renderer.get(), 0, 0, 0, 255);
+    auto deadline = SDL_GetTicks();
     bool playing = true;
     while (playing && (!limit || frames < limit)) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_QUIT ||
-                (event.type == SDL_KEYDOWN && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE))
+            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
+                (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE))
                 playing = false;
         }
         if (!playing) break;
-        const auto now = SDL_GetTicks64();
+        const auto now = SDL_GetTicks();
         if (now < deadline) {
             SDL_Delay(static_cast<Uint32>(std::min<Uint64>(deadline - now, 2)));
             continue;
@@ -213,12 +194,8 @@ unsigned play(Race& race, unsigned limit) {
                    keys[SDL_SCANCODE_UP], keys[SDL_SCANCODE_DOWN], keys[SDL_SCANCODE_SPACE]);
         if (frames) race.next_frame();
         race.finish_frame();
-        if (SDL_UpdateTexture(texture.get(), nullptr, race.screen.data(),
-                              xtr::width * sizeof(u32)) != 0 ||
-            SDL_RenderClear(renderer.get()) != 0 ||
-            SDL_RenderCopy(renderer.get(), texture.get(), nullptr, nullptr) != 0)
+        if (!xtr_sdl_view_present(view.get(), race.screen.data()))
             throw sdl_error("Present chunky race frame");
-        SDL_RenderPresent(renderer.get());
         ++frames;
         deadline = std::max(deadline + 20 * race.cadence(), now);
     }
@@ -244,6 +221,9 @@ void check_program(const fs::path& path) {
 }
 
 int main(int argc, char** argv) {
+#if XTR_WITH_SDL
+    SDL_SetMainReady();
+#endif
     try {
         if (argc == 3 && std::string_view(argv[1]) == "--check-program") {
             check_program(argv[2]);
@@ -259,9 +239,9 @@ int main(int argc, char** argv) {
             if (argc >= 3 && std::string_view(argv[2]) != "-") {
                 data = argv[2];
             } else {
-                const std::unique_ptr<char, decltype(&SDL_free)> base(SDL_GetBasePath(), SDL_free);
+                const char* base = SDL_GetBasePath();
                 if (!base) throw sdl_error("Locate race assets");
-                data = fs::path(base.get()) / "data";
+                data = fs::u8path(base) / "data";
             }
 #else
             throw std::runtime_error("This executable was built without SDL");

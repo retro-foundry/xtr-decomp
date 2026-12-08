@@ -97,8 +97,8 @@ def build_native(args):
     options = [f'-DXTR_FRAMEWORK_DIR={framework}', f'-DXTR_FRONTEND_ROUTE_FRAGMENT_DIR={fragment}',
                f'-DXTR_FRONTEND_ROUTE_CONTRACT_DIR={ROOT / "recomp"}',
                f'-DXTR_BUILD_TESTS={"ON" if args.test else "OFF"}']
-    if args.sdl2_dir:
-        options.append(f'-DSDL2_DIR={args.sdl2_dir.resolve()}')
+    if args.sdl3_dir:
+        options.append(f'-DSDL3_DIR={args.sdl3_dir.resolve()}')
     run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
     tests = ['xtr_launch_input_test', 'xtr_race_clock_test', 'xtr_lap_record_test',
              'xtr_track_picker_test', 'xtr_cup_grid_test', 'xtr_cup_flow_test',
@@ -129,7 +129,7 @@ def main():
     parser.add_argument('--build-dir', type=Path, default=ROOT / 'build')
     parser.add_argument('--framework-dir', type=Path)
     parser.add_argument('--arecomp', type=Path, help='Use a compatible prebuilt recompiler')
-    parser.add_argument('--sdl2-dir', type=Path, help='Directory containing SDL2Config.cmake or sdl2-config.cmake')
+    parser.add_argument('--sdl3-dir', type=Path, help='Directory containing SDL3Config.cmake')
     parser.add_argument('--cc', help='C compiler passed to CMake')
     parser.add_argument('--cxx', help='C++ compiler passed to CMake')
     parser.add_argument('--test', action='store_true', help='Also run the lifted C unit tests')
