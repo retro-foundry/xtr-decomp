@@ -23,5 +23,16 @@ int main(void)
         if (p.x != 50 || p.z != 100 || p.height != cases[i].drawn)
             return EXIT_FAILURE;
     }
+    XtrViewportCursor views = xtr_first_viewport(2, 1, true);
+    if (views.slot != (uint16_t)-1 || views.last_slot != (uint16_t)-3 ||
+        views.camera_offset != 0xe2 || !xtr_next_viewport(&views) ||
+        views.slot != (uint16_t)-2 || views.camera_offset != 2 * 0xe2 ||
+        !xtr_next_viewport(&views) || views.slot != (uint16_t)-3 || views.camera_offset != 8 * 0xe2 ||
+        xtr_next_viewport(&views) || views.camera_offset != 9 * 0xe2)
+        return EXIT_FAILURE;
+    views = xtr_first_viewport(1, 0, false);
+    if (views.slot != views.last_slot || xtr_next_viewport(&views) ||
+        xtr_viewport_dirty_extent(30, 10) != 30 || xtr_viewport_dirty_extent(UINT16_MAX, 10) != 10)
+        return EXIT_FAILURE;
     return EXIT_SUCCESS;
 }

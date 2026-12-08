@@ -22,8 +22,17 @@ typedef struct {
     uint16_t x, z, height;
 } XtrDrawPosition;
 
+typedef struct {
+    uint16_t slot, last_slot;
+    uint32_t camera_offset;
+    bool extra_view;
+} XtrViewportCursor;
+
 XtrDrawPose xtr_draw_pose(XtrViewPose view);
 XtrDrawPosition xtr_draw_position(uint16_t x, uint16_t z, uint16_t height, bool tall_view);
+XtrViewportCursor xtr_first_viewport(uint16_t local_views, uint16_t first_camera, bool extra_view);
+bool xtr_next_viewport(XtrViewportCursor *cursor);
+uint16_t xtr_viewport_dirty_extent(uint16_t old_rows, uint16_t new_rows);
 
 #ifdef __cplusplus
 }

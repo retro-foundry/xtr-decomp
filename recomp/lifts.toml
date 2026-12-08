@@ -124,15 +124,21 @@ spans = [{start = 0x9137d6, end = 0x913936}, {start = 0x913952, end = 0x9139dc}]
 entries = []
 
 [[lift]]
+name = "race camera and dirty-band viewport dispatch"
+source = "src/race_view_pose.c"
+spans = [{start = 0x90fd08, end = 0x90fdee}]
+
+[[lift]]
 name = "chunky sky clear and scrolling race panorama"
 source = "src/race_backdrop.c"
 spans = [{start = 0x90fe80, end = 0x910042}]
+entries = []
 
 [[lift]]
 name = "floor camera and fixed-point scanline projection"
 source = "src/race_projection.c"
 spans = [{start = 0x910042, end = 0x910192}]
-entries = [0x910042]
+entries = []
 
 [[lift]]
 name = "chunky race floor texture spans"
@@ -144,6 +150,7 @@ entries = []
 name = "race scene object selection, projection and ordering"
 source = "src/race_scene.c"
 spans = [{start = 0x911008, end = 0x911318}]
+entries = []
 
 [[lift]]
 name = "selection of race object and car graphics"

@@ -377,11 +377,43 @@ private:
         throw FatalError{"XTR render data is outside its mapped RAM", cpu_.pc};
     }
 
-    void render_backdrop() {
+    void render_race_viewports() {
+        constexpr u32 first_car = 0x8e16da;
+        const auto frame = runtime_.read32(0x902344);
+        auto viewport = frame;
+        const auto first_camera = runtime_.read16(0x8e1416) ? runtime_.read16(0x8e1418) : u16(0);
+        auto views = xtr_first_viewport(runtime_.read16(0x8e141c), first_camera, runtime_.read16(0x8e1ecc) != 0);
+        runtime_.write32(0x8e1510, viewport);
+        runtime_.write16(0x8e14d4, views.last_slot);
+        runtime_.write32(0x8e14d6, first_car + views.camera_offset);
+        for (;;) {
+            runtime_.write16(0x8e141e, views.slot);
+            const auto camera = first_car + views.camera_offset;
+            const auto band = frame + 4u * sign_extend_16(views.slot);
+            const auto previous_rows = runtime_.read16(band + 2);
+            runtime_.write16(band, previous_rows);
+            runtime_.write16(0x8e14e2, static_cast<u16>(runtime_.read16(0x8e14da) - 1u));
+
+            render_backdrop(viewport, camera, previous_rows);
+            render_ground(viewport, camera);
+            render_race_scene(viewport, camera);
+            const auto bottom = runtime_.read16(0x8e14e2);
+            runtime_.write16(band + 2, bottom);
+            runtime_.write16(band, xtr_viewport_dirty_extent(previous_rows, bottom));
+
+            viewport += runtime_.read32(0x8e1514);
+            runtime_.write32(0x8e1510, viewport);
+            const bool next = xtr_next_viewport(&views);
+            runtime_.write32(0x8e14d6, first_car + views.camera_offset);
+            if (!next) break;
+        }
+        // The still-compiled display callback expects the device base.
+        cpu_.a[6] = 0xdff000;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void render_backdrop(u32 viewport, u32 camera, u16 previous) {
         const auto width = runtime_.read16(0x8e1428), height = runtime_.read16(0x8e142a);
-        const auto viewport = runtime_.read32(0x8e1510);
-        const auto view_slot = sign_extend_16(static_cast<u16>(cpu_.d[0]));
-        const auto previous = runtime_.read16(cpu_.a[0] + view_slot * 4u);
         const bool panorama = !(runtime_.read16(0x8e143a) & 0x8000u);
         const bool tall = runtime_.read16(0x8e1432) != 0;
         const auto band = xtr_backdrop_band(width, height, previous, runtime_.read16(0x8e14e2),
@@ -394,8 +426,7 @@ private:
         }
         if (panorama) {
             const bool dense = runtime_.read16(0x8e1430) != 0;
-            const auto view = runtime_.read32(0x8e14d6);
-            const auto plot = xtr_panorama_plan(width, runtime_.read16(0x8e14dc), runtime_.read16(view + 0x8c),
+            const auto plot = xtr_panorama_plan(width, runtime_.read16(0x8e14dc), runtime_.read16(camera + 0x8c),
                                                 dense, tall);
             const auto dst = render_bytes(viewport, u32(width) * height, PERM_W);
             const auto src = render_bytes(runtime_.read32(0x8e1fc6), xtr_panorama_source_size(plot), PERM_R);
@@ -408,11 +439,9 @@ private:
                 dense_panoramas_ += dense;
             }
         }
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
-    void render_ground() {
-        const auto camera = runtime_.read32(0x8e14d6);
+    void render_ground(u32 viewport, u32 camera) {
         const auto heading = runtime_.read16(camera + 0x8c);
         const auto angle = 0x8e2d7cu + 2u * sign_extend_16(static_cast<u16>(720u - heading));
         const auto pose = xtr_road_view(runtime_.read16(camera + 0x96), runtime_.read16(camera + 0x98),
@@ -424,7 +453,7 @@ private:
         runtime_.write32(0x911000, pose.direction_x);
         runtime_.write32(0x911004, pose.direction_z);
         const auto width = runtime_.read16(0x8e1428);
-        const auto last_row = runtime_.read32(0x8e1510) + u32(width) * runtime_.read16(0x8e142a) - width;
+        const auto last_row = viewport + u32(width) * runtime_.read16(0x8e142a) - width;
         runtime_.write16(0x8e1f5e, width);
         const auto row_stride = runtime_.read32(0x8e1f5c);
         const bool half_step = runtime_.read16(0x8e1430) != 0;
@@ -468,12 +497,10 @@ private:
             if (trace_renderer_) ++ground_rows_;
         }
         runtime_.write32(0x8e1f58, output);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
-    void render_race_scene() {
+    void render_race_scene(u32 viewport, u32 view) {
         constexpr u32 vectors = 0x8e2d7c, marker_owner = 0x911a86;
-        const auto view = runtime_.read32(0x8e14d6);
         const XtrScenePoint camera{runtime_.read16(view + 0x96), runtime_.read16(view + 0x98)};
         const XtrScenePoint car_origin{runtime_.read16(view + 0x74), runtime_.read16(view + 0x76)};
         const auto angles = xtr_scene_marker_angles(runtime_.read16(view + 0x60));
@@ -573,12 +600,10 @@ private:
             scene_objects_ += static_cast<unsigned>(race_scene_.size() - cars_and_effects);
         }
         xtr_scene_sort(race_scene_.data(), race_scene_.size());
-        draw_race_scene(view);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        draw_race_scene(viewport, view);
     }
 
-    void draw_race_scene(u32 camera) {
-        const auto viewport = runtime_.read32(0x8e1510);
+    void draw_race_scene(u32 viewport, u32 camera) {
         XtrSpriteView view{
             runtime_.read16(0x8e1428), runtime_.read16(0x8e142a), runtime_.read16(0x8e1436),
             runtime_.read16(0x8e1438), runtime_.read16(0x8e14e2),
@@ -1646,9 +1671,7 @@ private:
         case 0x916b24: apply_ground_effect(); return true;
         case 0x913548: update_race_driver_inputs(); return true;
         case 0x91cfae: snapshot_race_view(); return true;
-        case 0x90fe80: render_backdrop(); return true;
-        case 0x910042: render_ground(); return true;
-        case 0x911008: render_race_scene(); return true;
+        case 0x90fd08: render_race_viewports(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;

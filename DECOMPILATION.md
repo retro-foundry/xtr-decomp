@@ -277,6 +277,16 @@ orientation, car-camera overrides, finish animations and blink flags.
 The scene pass at `$911008` now draws the sorted C queue without returning
 to the old sprite dispatcher or writing a second queue for it.
 
+The primary race viewport loop at `$90fd08` now calls the C backdrop,
+ground and sprite passes in order without returning to generated rendering
+code between them. Its camera and framebuffer dirty-band metadata still
+feed the existing display callback. The one-player Road Circuit and
+Space Port replays matched across 650 fields each. The full Tortoise Cup
+matched its controls, race timeline, lap save and 43 graphics artifacts.
+Floating City Single Race finished, reloaded its lap record, and started
+the next course. Split and extra camera ordering are tested independently,
+not qualified for display.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
