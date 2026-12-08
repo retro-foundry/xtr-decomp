@@ -16,7 +16,7 @@ typedef struct {
 typedef struct {
     uint32_t step_x, step_z;
     uint32_t local_x, local_z;
-    uint32_t column, tile_slot, pixel_counter;
+    uint16_t tile_slot;
 } XtrRoadLine;
 
 XtrRoadView xtr_road_view(uint16_t x, uint16_t z, uint16_t basis_x, uint16_t basis_z);

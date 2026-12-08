@@ -1,0 +1,82 @@
+#include "race_raster.h"
+
+unsigned xtr_road_pair_gap(uint32_t walker)
+{
+    switch (walker) {
+    case 0x9102eau: case 0x91066eu: case 0x910a0au: case 0x910dbeu: return 2;
+    case 0x9101c6u: case 0x910556u: case 0x9108d8u: case 0x910c9eu: return 4;
+    case 0x91040au: case 0x91077eu: case 0x910b3au: case 0x910edeu: return 8;
+    default: return 0;
+    }
+}
+
+static uint32_t read_step(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+bool xtr_road_column_order(uint16_t width, unsigned gap, const uint8_t *pair_steps, uint16_t *order)
+{
+    uint32_t column = 0;
+    for (unsigned x = 0; x < width; ++x) {
+        const uint32_t at = column + ((x & 1u) ? gap : 0);
+        if (at >= width) return false;
+        order[x] = (uint16_t)at;
+        if (x & 1u) {
+            column += read_step(pair_steps);
+            pair_steps += 4;
+        }
+    }
+    return true;
+}
+
+static int32_t signed_word(uint16_t word)
+{
+    return word & 0x8000u ? (int32_t)word - 65536 : word;
+}
+
+static int32_t signed_long(uint32_t value)
+{
+    return (int32_t)((value & UINT32_C(0x80000000)) ? (int64_t)value - INT64_C(0x100000000) : value);
+}
+
+static uint32_t in_tile(int32_t fraction, int32_t step, int32_t last)
+{
+    if (step > 0) return (uint32_t)((last - fraction) / step) + 1u;
+    if (step < 0) return (uint32_t)(fraction / -step) + 1u;
+    return UINT32_MAX;
+}
+
+bool xtr_road_draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order,
+                        uint8_t *output, XtrRoadTexture texture, void *context)
+{
+    /* X uses two extra fraction bits to address four-byte texture entries.
+     * The scan walks against the X component of the view vector in Z. */
+    const int32_t step_x = signed_word((uint16_t)(line.step_z << 2));
+    const int32_t view_step = signed_long(line.step_x);
+    if (view_step < -16384 || view_step > 16384) return false;
+    const int32_t step_z = -view_step;
+    int32_t x = (int32_t)line.local_x, z = (int32_t)line.local_z;
+    int32_t tile = signed_word(line.tile_slot);
+    for (unsigned pixel = 0; pixel < width;) {
+        const uint8_t *texels = texture(context, tile);
+        if (!texels) return false;
+        const uint32_t across_x = in_tile(x, step_x, 65532);
+        const uint32_t across_z = in_tile(z, step_z, 16383);
+        uint32_t count = width - pixel;
+        if (count > across_x) count = across_x;
+        if (count > across_z) count = across_z;
+        const unsigned stop = pixel + count;
+        for (; pixel < stop; ++pixel) {
+            const unsigned offset = ((unsigned)z & 0x3f00u) | (((unsigned)x >> 8) & 0xfcu);
+            output[order[pixel]] = texels[offset];
+            x += step_x;
+            z += step_z;
+        }
+        if (x < 0) { --tile; x += 65536; }
+        if (x >= 65536) { ++tile; x -= 65536; }
+        if (z < 0) { tile -= 128; z += 16384; }
+        if (z >= 16384) { tile += 128; z -= 16384; }
+    }
+    return true;
+}

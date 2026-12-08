@@ -1,0 +1,72 @@
+#include "race_raster.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint8_t origin[0x4000], after[0x4000], before[0x4000];
+
+typedef struct { unsigned reads; int32_t tile[2]; } Visit;
+
+static const uint8_t *texture(void *context, int32_t tile)
+{
+    Visit *visit = context;
+    if (visit->reads >= 2) return NULL;
+    visit->tile[visit->reads++] = tile;
+    if (tile == -129) return before;
+    if (tile == 129) return after;
+    if (!tile) return origin;
+    return NULL;
+}
+
+static void expect(bool passed, const char *label)
+{
+    if (!passed) {
+        fprintf(stderr, "road raster %s differs\n", label);
+        exit(EXIT_FAILURE);
+    }
+}
+
+int main(void)
+{
+    static const uint8_t steps[] = {0, 0, 0, 1, 0, 0, 0, 0};
+    static const uint16_t expected_order[] = {0, 2, 1, 3};
+    uint16_t order[4];
+    expect(xtr_road_pair_gap(0x9102ea) == 2 && xtr_road_pair_gap(0x910c9e) == 4 &&
+           xtr_road_pair_gap(0x91077e) == 8 && !xtr_road_pair_gap(0), "layout selectors");
+    expect(xtr_road_column_order(4, 2, steps, order) &&
+           !memcmp(order, expected_order, sizeof order), "lane order");
+    static const uint8_t grouped_steps[] = {
+        0,0,0,8, 255,255,255,249, 0,0,0,8, 255,255,255,249,
+        0,0,0,8, 255,255,255,249, 0,0,0,8, 0,0,0,5
+    };
+    static const uint16_t grouped_order[] = {0,4,8,12,1,5,9,13,2,6,10,14,3,7,11,15};
+    uint16_t grouped[16];
+    expect(xtr_road_column_order(16, 4, grouped_steps, grouped) &&
+           !memcmp(grouped, grouped_order, sizeof grouped), "signed pair steps");
+
+    origin[0] = 9;
+    origin[0x3ffc] = 11;
+    after[0] = 22;
+    before[0x3ffc] = 24;
+    uint8_t output[4];
+    Visit visit = {0};
+    const XtrRoadLine rising = {.step_x = (uint32_t)-2, .step_z = 2,
+                                  .local_x = 65528, .local_z = 16382};
+    expect(xtr_road_draw_line(rising, 4, order, output, texture, &visit) &&
+           !memcmp(output, (uint8_t[]){11,22,22,22}, sizeof output) &&
+           visit.reads == 2 && visit.tile[0] == 0 && visit.tile[1] == 129, "forward corner");
+
+    visit = (Visit){0};
+    const XtrRoadLine falling = {.step_x = 1, .step_z = (uint32_t)-1};
+    expect(xtr_road_draw_line(falling, 4, order, output, texture, &visit) &&
+           !memcmp(output, (uint8_t[]){9,24,24,24}, sizeof output) &&
+           visit.reads == 2 && visit.tile[1] == -129, "backward corner");
+
+    visit = (Visit){0};
+    const XtrRoadLine flat = {0};
+    expect(xtr_road_draw_line(flat, 4, order, output, texture, &visit) &&
+           !memcmp(output, (uint8_t[]){9,9,9,9}, sizeof output) && visit.reads == 1,
+           "stationary sample");
+    return EXIT_SUCCESS;
+}

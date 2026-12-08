@@ -240,14 +240,22 @@ alternate column layout have C tests.
 
 `src/race_projection.c` replaces the ground-camera and perspective
 setup at `$910042`. Each row uses the original depth and scale table,
-word-sized tile coordinates and signed division. The 650-field Road
-Circuit replay matched through all 61,755 projected rows. The packed
-texture walkers still consume those rows.
+word-sized tile coordinates and signed division. `src/race_raster.c`
+then walks the tiles in C, splitting a row at the same fixed-point
+tile boundaries. The layout table controls where each pair of
+indexed pixels lands. There is no bitplane conversion.
+
+The ground pass matched every artifact in 650-field replays on Road
+Circuit and Space Port. The Road replay exercised 61,755 projected
+rows and executed 23.6 million translated blocks, down from 220.4
+million in the pre-renderer build. These are block counts for the same
+playback, not wall-clock measurements. The four-race Tortoise Cup also
+matched its previous race timeline, lap save and 43 visual artifacts.
 
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
-obstacle and special crash effects, renderer, lap and cup progression,
+obstacle and special crash effects, object and car drawing, lap and cup progression,
 and music logic still use original recompiled blocks. Each can move independently
 as its data and call boundaries are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run

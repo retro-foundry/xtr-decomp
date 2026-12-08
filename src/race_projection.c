@@ -64,9 +64,7 @@ bool xtr_road_project_line(XtrRoadView view, uint32_t distance, uint32_t scale,
     *line = (XtrRoadLine){
         .step_x = step_x, .step_z = step_z,
         .local_x = (left_x & 0x3fffu) << 2, .local_z = left_z & 0x3fffu,
-        .column = (pixel_x & 0xffff0000u) | tile_x,
-        .tile_slot = (pixel_z & 0xffff0000u) | tile_slot,
-        .pixel_counter = (distance & 0xffff0000u) | (uint16_t)(width - 1u),
+        .tile_slot = tile_slot,
     };
     return true;
 }

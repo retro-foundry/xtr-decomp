@@ -21,6 +21,7 @@
 #include "race_view_pose.h"
 #include "race_backdrop.h"
 #include "race_projection.h"
+#include "race_raster.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -32,6 +33,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -400,7 +402,7 @@ private:
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
-    void setup_ground_view() {
+    void render_ground() {
         const auto camera = runtime_.read32(0x8e14d6);
         const auto heading = runtime_.read16(camera + 0x8c);
         const auto angle = 0x8e2d7cu + 2u * sign_extend_16(static_cast<u16>(720u - heading));
@@ -415,52 +417,49 @@ private:
         const auto width = runtime_.read16(0x8e1428);
         const auto last_row = runtime_.read32(0x8e1510) + u32(width) * runtime_.read16(0x8e142a) - width;
         runtime_.write16(0x8e1f5e, width);
-        runtime_.write32(0x8e1f58, last_row);
-        cpu_.a[4] = 0x8e4170; // Pairs of depth and perspective divisor.
-        setup_ground_row();
-    }
-
-    void setup_ground_row() {
-        const XtrRoadView view{
-            runtime_.read16(0x8e1f3e), runtime_.read16(0x8e1f40),
-            runtime_.read16(0x8e1f54), runtime_.read16(0x8e1f56),
-            runtime_.read32(0x911000), runtime_.read32(0x911004),
+        const auto row_stride = runtime_.read32(0x8e1f5c);
+        const bool half_step = runtime_.read16(0x8e1430) != 0;
+        const auto lanes = render_bytes(runtime_.read32(0x91089e), u32(width / 2u) * 4u, PERM_R);
+        const std::array gaps{
+            xtr_road_pair_gap(runtime_.read32(0x910896)), xtr_road_pair_gap(runtime_.read32(0x91089a)),
+            xtr_road_pair_gap(runtime_.read32(0x91088e)), xtr_road_pair_gap(runtime_.read32(0x910892)),
         };
-        const auto distance = runtime_.read32(cpu_.a[4]);
-        cpu_.a[4] += 4;
-        cpu_.a[0] = runtime_.read32(0x8e1f58);
-        if (!xtr_road_has_line(distance)) {
-            cpu_.d[2] = view.center_x;
-            cpu_.d[3] = view.center_z;
-            cpu_.d[5] = view.direction_x;
-            cpu_.d[6] = view.direction_z;
-            cpu_.d[7] = distance;
-            sem::cmp<32>(cpu_, distance, 0x37000);
-            cpu_.pc = 0x910ffe; // End of the original depth table.
-            return;
+        struct TrackTextures { Frontend& frontend; u32 tiles; };
+        TrackTextures textures{*this, runtime_.read32(0x8e1fa6)};
+        const auto get_texture = [](void *context, int32_t tile) -> const uint8_t* {
+            const auto& track = *static_cast<TrackTextures *>(context);
+            auto& draw = track.frontend;
+            const auto address = draw.runtime_.read32(track.tiles + static_cast<u32>(tile) * 4u);
+            return draw.render_bytes(address, 0x4000, PERM_R).data();
+        };
+        std::array<bool, 3> ready{};
+        auto output = last_row;
+        for (u32 depth = 0x8e4170;; depth += 8) {
+            const auto distance = runtime_.read32(depth);
+            if (!xtr_road_has_line(distance)) break;
+            XtrRoadLine line;
+            if (!xtr_road_project_line(pose, distance, runtime_.read32(depth + 4), width, half_step, &line))
+                throw FatalError{"XTR ground perspective divisor is zero", cpu_.pc};
+            const unsigned quadrant = ((line.step_z << 2) & 0x8000u ? 2u : 0u) |
+                                      (line.step_x >> 31);
+            const auto gap = gaps[quadrant];
+            if (!gap) throw FatalError{"Unknown XTR ground byte layout", cpu_.pc};
+            const size_t layout = gap == 2 ? 0 : gap == 4 ? 1 : 2;
+            auto& order = ground_order_[layout];
+            if (!ready[layout]) {
+                order.resize(width);
+                if (!xtr_road_column_order(width, gap, lanes.data(), order.data()))
+                    throw FatalError{"XTR ground columns exceed the viewport", cpu_.pc};
+                ready[layout] = true;
+            }
+            const auto row = render_bytes(output, width, PERM_W);
+            if (!xtr_road_draw_line(line, width, order.data(), row.data(), get_texture, &textures))
+                throw FatalError{"XTR ground step exceeds one texture tile", cpu_.pc};
+            output -= row_stride;
+            if (trace_renderer_) ++ground_rows_;
         }
-        const auto scale = runtime_.read32(cpu_.a[4]);
-        cpu_.a[4] += 4;
-        XtrRoadLine line;
-        if (!xtr_road_project_line(view, distance, scale, runtime_.read16(0x8e1428),
-                                   runtime_.read16(0x8e1430) != 0, &line))
-            throw FatalError{"XTR ground perspective divisor is zero", cpu_.pc};
-        if (trace_renderer_) ++ground_rows_;
-        // The original four signed texture walkers still consume this
-        // fixed-point row and restore the depth cursor at the end.
-        push_ram32_68020(runtime_, cpu_, cpu_.a[4]);
-        cpu_.a[1] = runtime_.read32(0x8e1fa6) + 4u * sign_extend_16(static_cast<u16>(line.tile_slot));
-        cpu_.a[2] = runtime_.read32(cpu_.a[1]);
-        cpu_.d[0] = line.column;
-        cpu_.d[1] = line.tile_slot;
-        cpu_.d[2] = line.local_x;
-        cpu_.d[3] = line.local_z;
-        cpu_.d[4] = scale;
-        cpu_.d[5] = line.step_x;
-        cpu_.d[6] = (line.step_z & 0xffff0000u) | sem::asl<16>(cpu_, line.step_z, 2);
-        cpu_.d[7] = line.pixel_counter;
-        cpu_.a[6] = cpu_.d[6];
-        cpu_.pc = 0x910192;
+        runtime_.write32(0x8e1f58, output);
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
     void finish_race_publication() {
@@ -1471,8 +1470,7 @@ private:
         case 0x913548: update_race_driver_inputs(); return true;
         case 0x91cfae: snapshot_race_view(); return true;
         case 0x90fe80: render_backdrop(); return true;
-        case 0x910042: setup_ground_view(); return true;
-        case 0x9100e2: setup_ground_row(); return true;
+        case 0x910042: render_ground(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;
@@ -1739,6 +1737,7 @@ private:
     bool trace_renderer_ = false;
     unsigned backdrop_clears_ = 0, panorama_draws_ = 0, tall_panoramas_ = 0, dense_panoramas_ = 0;
     unsigned ground_rows_ = 0;
+    std::array<std::vector<u16>, 3> ground_order_;
 };
 
 void screenshot(const fs::path& out, const xtr::Screen& screen) {
