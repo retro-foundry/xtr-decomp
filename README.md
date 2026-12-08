@@ -34,7 +34,11 @@ The output keeps the game data and, on Windows with the shared SDK,
 `SDL3.dll` beside the executable. Arrow keys steer
 and accelerate. Space or Enter confirms in menus and uses an equipped
 power-up during a race. Escape pauses during play or backs out of the
-Single Race track picker. Drive over a question-mark square
+Single Race track picker. In the pause menu, Up and Down select an
+option, Left and Right change its value or turn pages at the top,
+and Space or Enter confirms. Original Amiga screen modes and the
+second camera are not selectable in the SDL renderer.
+Drive over a question-mark square
 and let the icon at the upper left settle before using the pickup. Season
 coins are cash, not power-ups.
 Pass `--test` to build and run the C unit tests as well.

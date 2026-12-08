@@ -38,6 +38,7 @@
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
+#include "race_pause.hpp"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -316,7 +317,17 @@ public:
             << ",\"time\":" << static_cast<std::int16_t>(ram_.peek16(player + 0x9a))
             << ",\"paused\":" << (race_paused() ? "true" : "false")
             << ",\"option\":" << ram_.peek16(0x90cee6)
-            << ",\"countdown\":" << static_cast<std::int16_t>(ram_.peek16(0x90ecc4)) << "}\n";
+            << ",\"countdown\":" << static_cast<std::int16_t>(ram_.peek16(0x90ecc4));
+        if (std::getenv("XTR_TEST_PAUSE_TRACE")) {
+            out << ",\"page\":" << ram_.peek16(xtr::pause::page)
+                << ",\"camera_height\":" << ram_.peek16(0x8e1436)
+                << ",\"horizon\":" << ram_.peek16(0x8e1438)
+                << ",\"frame_cap\":" << ram_.peek16(0x8e14b4)
+                << ",\"panorama\":" << static_cast<std::int16_t>(ram_.peek16(0x8e143a))
+                << ",\"dust\":" << static_cast<std::int16_t>(ram_.peek16(0x8dfa70))
+                << ",\"lap_times\":" << static_cast<std::int16_t>(ram_.peek16(xtr::pause::lap_times));
+        }
+        out << "}\n";
         if (!out) throw std::runtime_error("Could not write native Race telemetry " + path.string());
     }
 
@@ -761,6 +772,125 @@ private:
             step();
         }
         acquire_race_frame();
+    }
+
+    void return_from_pause_action() {
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    bool pause_action_available(u32 action) {
+        return xtr::pause::available(action) &&
+               !(action == xtr::pause::lap_time_action && (runtime_.read16(xtr::pause::race_type) & 0x8000u));
+    }
+
+    void move_pause_selection(int step) {
+        if (runtime_.read16(0x912c16)) {
+            const int current = runtime_.read16(xtr::pause::row);
+            const int next = current + (current + step == 2 ? 2 * step : step);
+            if (next >= 1 && next <= 6 &&
+                pause_action_available(runtime_.read32(runtime_.read32(xtr::pause::fire) + 4u * next)))
+                runtime_.write16(xtr::pause::row, static_cast<u16>(next));
+        }
+        return_from_pause_action();
+    }
+
+    void choose_pause_page(int step) {
+        if (!runtime_.read16(0x912c16)) return;
+        const unsigned next = (runtime_.read16(xtr::pause::page) + step + 8) % 8;
+        runtime_.write16(xtr::pause::page, static_cast<u16>(next));
+        runtime_.write32(xtr::pause::text, runtime_.read32(0x90d70e + next * 4));
+        for (unsigned button = 0; button < 3; ++button)
+            runtime_.write32(xtr::pause::left + button * 4, runtime_.read32(0x912bb4 + next * 12 + button * 4));
+    }
+
+    void adjust_pause_projection(u32 action) {
+        const bool height = action <= 0x91214e;
+        const u32 setting = height ? 0x8e1436 : 0x8e1438;
+        const auto profile = runtime_.read32(0x8df6e4);
+        const bool tall = runtime_.read16(0x8e1432) != 0;
+        const u32 offset = height ? 2 : 0;
+        int value = runtime_.read16(setting);
+        if (action == 0x91214e || action == 0x912232) {
+            const unsigned players = runtime_.read16(0x8e141c);
+            const unsigned layout = runtime_.read16(0x8e1ecc) ? players : players - 1;
+            const auto defaults = runtime_.read16(0x8e143e) ? 0x8df364 : 0x8df524;
+            const auto preset = runtime_.read16(0x8dfa68 + layout * 2);
+            value = runtime_.read16(defaults + layout * 0x70 + preset * 0x0e + offset);
+            if (!height && tall) value *= 2;
+        } else {
+            if (runtime_.read16(0x912c14) != 5) return;
+            value += action == 0x9120e2 || action == 0x9121ac ? -1 : 1;
+            if (value < 10 || (height ? value > 90 : value >= runtime_.read16(0x8e142a) - 2)) return;
+        }
+        runtime_.write16(setting, static_cast<u16>(value));
+        runtime_.write16(profile + offset, static_cast<u16>(!height && tall ? value / 2 : value));
+        call(0x918ba0); // Rebuild the original projection tables, without refreshing Amiga copper.
+    }
+
+    void dispatch_pause_option(u32 table) {
+        const auto index = runtime_.read16(xtr::pause::row);
+        const u32 handler = index >= 1 && index <= 6 ? runtime_.read32(runtime_.read32(table) + index * 4) : 0;
+        if (!pause_action_available(handler)) {
+            return_from_pause_action();
+            return;
+        }
+        if (handler == xtr::pause::resume || handler == xtr::pause::exit) {
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | index;
+            cpu_.a[0] = handler;
+            sem::logic_flags32(cpu_, handler);
+            cpu_.pc = handler; // Preserve the original resume and exit actions.
+            return;
+        }
+        if (handler == xtr::pause::previous_page || handler == xtr::pause::next_page) {
+            choose_pause_page(handler == xtr::pause::previous_page ? -1 : 1);
+        } else if (handler >= 0x9120e2 && handler <= 0x912232) {
+            adjust_pause_projection(handler);
+        } else if (runtime_.read16(0x912c16)) {
+            switch (handler) {
+            case 0x911e86: {
+                const auto mode = static_cast<u16>(0u - runtime_.read16(0x8e143a));
+                runtime_.write16(0x8e143a, mode);
+                runtime_.write16(runtime_.read32(0x8df6e4) + 6, mode);
+                const auto last_row = static_cast<u16>(runtime_.read16(0x8e142a) - 1);
+                for (u32 bank = 0x902230; bank <= 0x902238; bank += 4) {
+                    const auto buffer = runtime_.read32(bank);
+                    for (unsigned offset = 2; offset <= 8; offset += 2)
+                        runtime_.write16(buffer - offset, last_row);
+                }
+                break;
+            }
+            case 0x911ed4: case 0x911f02: case 0x911f2e: {
+                const int before = runtime_.read16(0x8e14b4);
+                const int mode = handler == 0x911f2e ? 1 :
+                    std::clamp(before + (handler == 0x911ed4 ? 1 : -1), 1, 5);
+                runtime_.write16(0x8e14b4, static_cast<u16>(mode));
+                runtime_.write16(runtime_.read32(0x8df6e4) + 12, static_cast<u16>(mode));
+                break;
+            }
+            case xtr::pause::lap_time_action: {
+                const auto mode = static_cast<std::int16_t>(runtime_.read16(xtr::pause::lap_times));
+                runtime_.write16(xtr::pause::lap_times, static_cast<u16>(mode <= -1 ? 1 : mode - 1));
+                break;
+            }
+            case 0x9124de: {
+                const auto before = static_cast<std::int16_t>(runtime_.read16(0x8dfa70));
+                const int mode = before > 0 ? -1 : before + 1;
+                runtime_.write16(0x8dfa70, static_cast<u16>(mode));
+                if (mode < 0) call(0x919e9e);
+                // Mode zero assigns dust only to the original human slots.
+                const unsigned first = runtime_.read16(0x8e1416) ? runtime_.read16(0x8e1418) : 0;
+                const unsigned players = runtime_.read16(0x8e141c);
+                for (unsigned i = 0; i < 8; ++i) {
+                    const auto car = 0x8e16da + i * 0xe2;
+                    const bool dust = mode > 0 || (mode == 0 && i >= first && i < first + players);
+                    runtime_.write32(car + 0x16, dust ? 0x902372 + i * 0x1e8 : 0);
+                }
+                break;
+            }
+            default: break;
+            }
+        }
+        return_from_pause_action();
     }
 
     std::string world_filename() {
@@ -2584,15 +2714,11 @@ private:
             cpu_.z = race_input_.fire;
             cpu_.pc = 0x911e00;
             return true;
-        case 0x9127bc:
-        case 0x912984: {
-            const auto address = runtime_.read32(0x912bb0) + 4 * static_cast<std::int16_t>(cpu_.d[0]);
-            const auto item = runtime_.read32(address);
-            if (cpu_.pc == 0x9127bc) sem::logic_flags32(cpu_, item);
-            else cpu_.a[0] = item;
-            cpu_.pc += 8;
-            return true;
-        }
+        case 0x912732: move_pause_selection(-1); return true;
+        case 0x9127a0: move_pause_selection(1); return true;
+        case 0x912952: dispatch_pause_option(xtr::pause::left); return true;
+        case 0x912968: dispatch_pause_option(xtr::pause::right); return true;
+        case 0x91297e: dispatch_pause_option(xtr::pause::fire); return true;
         case 0x91d4c4: // Pause box's native overlay replaces the sprite initialization.
             for (u32 i = 0; i < 3; ++i)
                 runtime_.write16(0x90cef0 + i * 2, runtime_.read16(0x91f574 + i * 4));
@@ -2600,7 +2726,6 @@ private:
             runtime_.write16(0x90cee6, 1);
             cpu_.pc = runtime_.pop32(cpu_);
             return true;
-        case 0x9127cc: cpu_.pc = 0x912814; return true; // The selected row is drawn from $90cee6.
         case 0x911f8e: cpu_.pc = 0x911f94; return true; // Resume without enabling hardware interrupts.
         case 0x911f9e: cpu_.pc = 0x91d5a0; return true; // Resume's original palette/HUD state path.
         case 0x91aef6: cpu_.pc = 0x91aefe; return true;
@@ -2772,7 +2897,6 @@ private:
         case 0x86f790: // Results fire poll returns early during the FrontEnd input cooldown.
         case 0x911f5a: // Debounced pause toggle returns without a change.
         case 0x911fbe: // Debounced race exit.
-        case 0x9127a8: // Debounced pause menu move down.
         case 0x90fcfa: // Legacy POT input port setup.
         case 0x9203c0: // Stop module DMA.
         case 0x87452e: // Original module DMA start and stop, silent standalone preview.

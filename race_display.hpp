@@ -1,7 +1,10 @@
 #pragma once
 
 #include "frontend_art.hpp"
+#include "race_pause.hpp"
 #include "race_view.hpp"
+
+#include <string_view>
 
 namespace xtr {
 // Direct RGB rendering uses the track's live CMAP, horizon and optional
@@ -55,9 +58,11 @@ public:
                         screen[(64 + y) * width + left + x] = 0xff000000 | light_palette_[colour];
         }
         constexpr u32 player = 0x8e16da;
+        const bool arena = (ram.peek16(pause::race_type) & 0x8000u) != 0;
         compose_hud(screen, hud_, {static_cast<std::int16_t>(ram.peek16(player + 0x9a)),
                                   static_cast<std::int16_t>(ram.peek16(player + 0x9c)),
-                                  ram.peek16(player + 0xaa), ram.peek16(player + 0xa2)});
+                                  ram.peek16(player + 0xaa), ram.peek16(player + 0xa2)},
+                    arena ? 1 : static_cast<std::int16_t>(ram.peek16(pause::lap_times)));
         if (phase <= -2 && static_cast<std::int16_t>(ram.peek16(player + 0xb2)) >= 0)
             draw_item(screen, palette, ram, player);
         if (ram.peek16(0x8e151c) == 1) draw_options(screen, ram);
@@ -94,12 +99,50 @@ private:
                 screen[(top + y) * width + left + x] = border ? light : dark;
             }
         }
-        const auto text = ram.peek32(0x90d70a);
-        const int selection = ram.peek16(0x90cee6);
+        const auto text = ram.peek32(pause::text);
+        const int selection = ram.peek16(pause::row);
         if (!text) return;
+        const auto page = ram.peek16(pause::page);
+        const auto mode = [&](arecomp::u32 address) {
+            return std::clamp(int(static_cast<std::int16_t>(ram.peek16(address))), -1, 1);
+        };
         for (int row = 0; row < rows; ++row) {
+            // Use the original option text tables without the Amiga sprite redraw.
+            auto line = text + row * columns;
+            std::string_view replacement;
+            if (page == 1 && row == 6) replacement = "       SCREEN MODE : SDL3";
+            if (page == 2 && row >= 3 && row <= 6) {
+                constexpr std::string_view lines[]{"     INTEGER PIXEL SCALING",
+                                                   "     RESIZE THE SDL WINDOW", " ", " "};
+                replacement = lines[row - 3];
+            }
+            if (page == 3) {
+                switch (row) {
+                case 3: line = 0x91d814 + (mode(0x8e143a) < 0 ? 32 : 0); break;
+                case 4: line = 0x91d8b4 + 32 * mode(0x8dfa70); break;
+                case 5:
+                    if (ram.peek16(pause::race_type) & 0x8000u)
+                        replacement = "     KILL DISPLAY UNAVAILABLE";
+                    else
+                        line = 0x91d914 + 32 * mode(pause::lap_times);
+                    break;
+                case 6: replacement = "      DITHERING: AMIGA ONLY"; break;
+                }
+            }
+            if (page == 4 && row >= 3 && row <= 6)
+                replacement = row == 3 ? "   SECOND CAMERA UNAVAILABLE" : " ";
             for (int column = 0; column < columns; ++column) {
-                const int ch = ram.peek8(text + row * columns + column);
+                int ch = replacement.empty() ? ram.peek8(line + column) :
+                    (column < static_cast<int>(replacement.size()) ? replacement[column] : ' ');
+                if (page == 1 && row == 5) {
+                    if (column == 19 || column == 20) {
+                        const unsigned fps = std::min<unsigned>(ram.peek16(0x8e14a8), 99);
+                        ch = '0' + (column == 19 ? fps / 10 : fps % 10);
+                    } else if (column == 25 || column == 26) {
+                        const auto cap = std::clamp<unsigned>(ram.peek16(0x8e14b4), 1, 5);
+                        ch = ram.peek8(0x91d808 + 2 * cap + column - 25);
+                    }
+                }
                 if (!ch) return;
                 if (ch < 32 || ch >= 106) continue;
                 for (int y = 0; y < 6; ++y) {

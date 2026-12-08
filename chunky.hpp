@@ -41,7 +41,7 @@ inline IndexedRoad read_road(std::span<const std::uint8_t, width * road_height> 
     return frame;
 }
 
-inline void compose_hud(Screen& screen, HudArt art, Hud hud) {
+inline void compose_hud(Screen& screen, HudArt art, Hud hud, int lap_times = 1) {
     constexpr std::array<std::uint32_t, 4> text_colours{0, 0, 0xffaa00, 0xf9f9f9};
     constexpr std::array<std::uint32_t, 4> best_colours{0, 0, 0xffaa00, 0xffaa00};
     constexpr auto lap_colours = [] {
@@ -74,8 +74,8 @@ inline void compose_hud(Screen& screen, HudArt art, Hud hud) {
         for (int i = 0; i < 8; ++i)
             stamp(digits + chars[i] * 64, 256 + i * 8, y, 8, 8, colours);
     };
-    timer(hud.elapsed, 1, text_colours);
-    timer(hud.best, 10, best_colours);
+    if (lap_times >= 0) timer(hud.elapsed, 1, text_colours);
+    if (lap_times > 0) timer(hud.best, 10, best_colours);
     if (hud.lap) {
         stamp(label, 8, 231, 16, 6, text_colours);
         if (hud.lap < 10) stamp(laps + hud.lap * 256, 8, 238, 16, 16, lap_colours);
