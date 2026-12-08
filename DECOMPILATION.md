@@ -144,14 +144,21 @@ timeline, lap save and final trophy screen.
 
 `src/race_wall.c` replaces `$913b3a–$913c16`. It does the original
 coarse bounding checks and integer segment intersection, with inclusive
-endpoints and no hit for parallel or collinear lines. Wall list traversal,
-checkpoint tags, car-to-car contact and the response to a blocking wall
-still use their original code. The replay can count detected blocking
-wall contacts with `XTR_TEST_WALL_TRACE=1`.
+endpoints and no hit for parallel or collinear lines. Wall list traversal
+and car-to-car contact are separate. The replay can count detected
+blocking wall contacts with `XTR_TEST_WALL_TRACE=1`.
 
 The steering sweep observed two blocking contacts in its 651-field
 comparison window. Both builds produced the same composed frames,
 indexed buffers, recorded state and PCM through that window.
+
+The C response at `$913c26` advances signed checkpoint tags and handles
+physical impacts. It halves the forward speed, calculates the impulse
+along the wall's stored direction, and retries from the last position
+without damping that impulse a second time. A repeated hit retains the
+original stop/reset choices. The wall sweep exercised two rebounds
+with 651 exactly matching fields and PCM. The five-lap Single Race
+also matched its previous finish, saved record and second start.
 
 ## Still translated
 

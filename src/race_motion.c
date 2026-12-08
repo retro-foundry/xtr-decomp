@@ -39,12 +39,23 @@ XtrRaceMotion xtr_race_motion(XtrRacePosition origin,
                               XtrRaceDirection travel, XtrRaceDirection recoil,
                               uint16_t speed, uint16_t residual)
 {
-    XtrRaceMotion motion = {.position = origin};
+    /* As on the original path, a nonzero residual still reads and uses
+     * its direction when damping reduces its magnitude to zero. */
+    XtrRaceMotion motion = {.position = origin, .residual = damp_residual(residual)};
     add_motion(&motion, travel, step_speed(speed));
-    if (residual) {
-        motion.residual = damp_residual(residual);
+    if (residual)
         add_motion(&motion, recoil, step_speed(motion.residual));
-    }
+    return motion;
+}
+
+XtrRaceMotion xtr_race_retry_motion(XtrRacePosition origin,
+                                    XtrRaceDirection travel, XtrRaceDirection recoil,
+                                    uint16_t speed, uint16_t residual)
+{
+    XtrRaceMotion motion = {.position = origin, .residual = residual};
+    add_motion(&motion, travel, step_speed(speed));
+    if (residual)
+        add_motion(&motion, recoil, step_speed(residual));
     return motion;
 }
 

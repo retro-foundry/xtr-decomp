@@ -161,7 +161,10 @@ public:
     bool race_paused() const { return race_started_ && ram_.peek16(0x8e151c) == 1; }
     unsigned race_frames() const noexcept { return race_frames_; }
     void report_wall_contacts() const {
-        if (trace_wall_) std::printf("%u blocking wall contacts\n", wall_contacts_);
+        if (trace_wall_) {
+            std::printf("%u blocking wall contacts\n", wall_contacts_);
+            std::printf("%u wall rebounds, %u stops or resets\n", wall_rebounds_, wall_stops_);
+        }
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -767,7 +770,65 @@ private:
         cpu_.d[6] = result.wall_fraction_product;
         cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | result.x_from_wall;
         cpu_.x = result.extend;
-        cpu_.pc = 0x913c26; // Original checkpoint gate or physical wall response.
+        cpu_.pc = 0x913c26;
+    }
+
+    void respond_to_wall_contact() {
+        const auto wall = cpu_.a[5];
+        const auto car = cpu_.a[4];
+        const auto first = runtime_.read8(wall + 0x0e);
+        cpu_.d[0] = (cpu_.d[0] & 0xffffff00u) | first;
+        sem::logic_flags<8>(cpu_, first);
+        if (first) {
+            const auto checkpoint = runtime_.read16(car + 0xae);
+            const auto end = runtime_.read8(wall + 0x0f);
+            const auto gate = xtr_wall_gate(static_cast<u8>(checkpoint), first, end);
+            cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | checkpoint;
+            sem::cmp<8>(cpu_, checkpoint, first);
+            if (gate != XTR_WALL_GATE_BEFORE) {
+                cpu_.d[1] = (cpu_.d[1] & 0xffffff00u) | end;
+                sem::cmp<8>(cpu_, checkpoint, end);
+                if (gate == XTR_WALL_GATE_ADVANCE) {
+                    runtime_.write8(car + 0xaf, end);
+                    sem::logic_flags<8>(cpu_, end);
+                }
+            }
+            cpu_.pc = 0x913b28;
+            return;
+        }
+
+        // The sweep saved the proposed X/Z below its caller's return.
+        // On a physical hit discard both longs before retrying or exiting.
+        cpu_.a[7] += 8;
+        const auto response = xtr_wall_response(cpu_.a[6]);
+        if (response != XTR_WALL_REBOUND) {
+            if (trace_wall_) ++wall_stops_;
+            if (response == XTR_WALL_RESET) call(0x9151f0);
+            cpu_.pc = 0x915210; // Original restoration of the last accepted position.
+            return;
+        }
+        if (trace_wall_) ++wall_rebounds_;
+
+        const auto rebound = xtr_wall_rebound(runtime_.read16(car + 0x64), runtime_.read16(car + 0xc8));
+        const auto heading = runtime_.read16(car + 0x5a);
+        const auto normal = runtime_.read16(wall + 8);
+        const auto move = xtr_race_retry_motion({runtime_.read32(car + 0x6c), runtime_.read32(car + 0x70)},
+                                               race_direction(cpu_.a[0], heading),
+                                               race_direction(cpu_.a[0], normal), rebound.speed, rebound.residual);
+        runtime_.write16(car + 0xc8, rebound.contact_counter);
+        runtime_.write16(car + 0x64, rebound.speed);
+        runtime_.write16(car + 0x66, rebound.residual);
+        runtime_.write16(car + 0x68, normal);
+        runtime_.write8(car + 0xb4, 3);
+        cpu_.a[6] = 0xfffffffeu;
+        cpu_.d[0] = move.position.x;
+        cpu_.d[1] = move.position.z;
+        cpu_.d[2] = move.vector.z;
+        cpu_.d[3] = move.vector.x;
+        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | (rebound.residual ? move.last_step : 0);
+        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | (rebound.residual ? normal : heading);
+        cpu_.x = move.z_carry;
+        cpu_.pc = 0x913a62; // Sweep the new path once, with the retry context set.
     }
 
     void propose_race_position() {
@@ -892,6 +953,7 @@ private:
         case 0x916704: follow_race_surface(); return true;
         case 0x916b24: apply_ground_effect(); return true;
         case 0x913b3a: test_wall_contact(); return true;
+        case 0x913c26: respond_to_wall_contact(); return true;
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x917816:
@@ -1128,6 +1190,8 @@ private:
     std::vector<u8> race_frame_;
     unsigned race_frames_ = 0;
     unsigned wall_contacts_ = 0;
+    unsigned wall_rebounds_ = 0;
+    unsigned wall_stops_ = 0;
     bool trace_wall_ = false;
 };
 

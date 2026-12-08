@@ -17,6 +17,11 @@ source = "src/race_wall.c"
 spans = [{start = 0x913b3a, end = 0x913c16}]
 
 [[lift]]
+name = "wall rebound, retry and checkpoint tag"
+source = "src/race_wall.c"
+spans = [{start = 0x913c26, end = 0x913cde}]
+
+[[lift]]
 name = "race power, brake and reverse input"
 source = "src/race_throttle.c"
 spans = [{start = 0x9152a4, end = 0x915362}, {start = 0x91548a, end = 0x915606}]

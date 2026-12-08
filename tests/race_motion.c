@@ -20,6 +20,9 @@ int main(void)
     movement = xtr_race_motion(origin, travel, recoil, (uint16_t)-1, 1);
     CHECK(movement.position.x == 744 && movement.position.z == 1744 && !movement.residual);
     CHECK(movement.last_step == 0);
+    movement = xtr_race_retry_motion(origin, travel, recoil, 0, 1024);
+    CHECK(movement.position.x == 5096 && movement.position.z == (uint32_t)(2000 - 4096));
+    CHECK(movement.residual == 1024 && movement.last_step == 16);
     const XtrRacePosition axle = xtr_race_rear_point(origin, travel).position;
     CHECK(axle.x == (uint32_t)(1000 - 256 * 664) && axle.z == (uint32_t)(2000 - 256 * 664));
     return EXIT_SUCCESS;

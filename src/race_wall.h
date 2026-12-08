@@ -25,6 +25,28 @@ typedef struct {
 
 XtrWallContact xtr_wall_contact(XtrWallPoint proposed, XtrWallPoint previous, XtrWall wall);
 
+typedef enum {
+    XTR_WALL_GATE_BEFORE,
+    XTR_WALL_GATE_AFTER,
+    XTR_WALL_GATE_ADVANCE
+} XtrWallGate;
+
+typedef enum {
+    XTR_WALL_REBOUND,
+    XTR_WALL_STOP,
+    XTR_WALL_RESET
+} XtrWallResponse;
+
+typedef struct {
+    uint16_t speed;
+    uint16_t residual;
+    uint16_t contact_counter;
+} XtrWallRebound;
+
+XtrWallGate xtr_wall_gate(uint8_t checkpoint, uint8_t first, uint8_t end);
+XtrWallResponse xtr_wall_response(uint32_t context);
+XtrWallRebound xtr_wall_rebound(uint16_t speed, uint16_t contact_counter);
+
 #ifdef __cplusplus
 }
 #endif

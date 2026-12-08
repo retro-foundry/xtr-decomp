@@ -49,3 +49,36 @@ XtrWallContact xtr_wall_contact(XtrWallPoint proposed, XtrWallPoint previous, Xt
         return (XtrWallContact){0};
     return (XtrWallContact){true, lhs < rhs, wall_fraction, denominator, rhs, (uint16_t)x};
 }
+
+XtrWallGate xtr_wall_gate(uint8_t checkpoint, uint8_t first, uint8_t end)
+{
+    /* Tagged segments advance only a checkpoint in [first, end). The
+     * original compares bytes even though the car field is a word. */
+    if ((checkpoint ^ 0x80u) < (first ^ 0x80u))
+        return XTR_WALL_GATE_BEFORE;
+    return (checkpoint ^ 0x80u) < (end ^ 0x80u) ? XTR_WALL_GATE_ADVANCE : XTR_WALL_GATE_AFTER;
+}
+
+XtrWallResponse xtr_wall_response(uint32_t context)
+{
+    if (!(context & UINT32_C(0x80000000)))
+        return XTR_WALL_REBOUND;
+    return context == UINT32_MAX ? XTR_WALL_STOP : XTR_WALL_RESET;
+}
+
+static int halve(int speed)
+{
+    return speed < 0 ? -((-speed + 1) / 2) : speed / 2;
+}
+
+/* A wall halves the forward speed. The normal-aligned rebound is
+ * max(signed abs(speed), 512) minus one more arithmetic half. */
+XtrWallRebound xtr_wall_rebound(uint16_t speed, uint16_t contact_counter)
+{
+    const int current = signed_word(speed);
+    int magnitude = current < 0 ? signed_word((uint16_t)(-current)) : current;
+    if (magnitude < 512) magnitude = 512;
+    const int forward = halve(current);
+    return (XtrWallRebound){(uint16_t)forward, (uint16_t)(magnitude - halve(forward)),
+                           (uint16_t)(contact_counter - 3u)};
+}

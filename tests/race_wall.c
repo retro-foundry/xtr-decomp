@@ -24,5 +24,23 @@ int main(void)
     CHECK(xtr_wall_contact(POINT(4, -4), POINT(-4, 4), diagonal).hit);
     CHECK(!xtr_wall_contact(POINT(0, 1), POINT(2, 4), diagonal).hit);
     CHECK(!xtr_wall_contact(POINT(-2, 0), POINT(-2, -1), diagonal).hit);
+
+    CHECK(xtr_wall_gate(4, 5, 8) == XTR_WALL_GATE_BEFORE);
+    CHECK(xtr_wall_gate(5, 5, 8) == XTR_WALL_GATE_ADVANCE);
+    CHECK(xtr_wall_gate(7, 5, 8) == XTR_WALL_GATE_ADVANCE);
+    CHECK(xtr_wall_gate(8, 5, 8) == XTR_WALL_GATE_AFTER);
+    CHECK(xtr_wall_gate(0xff, 0xfd, 5) == XTR_WALL_GATE_ADVANCE);
+    CHECK(xtr_wall_response(0) == XTR_WALL_REBOUND);
+    CHECK(xtr_wall_response(UINT32_MAX) == XTR_WALL_STOP);
+    CHECK(xtr_wall_response(UINT32_MAX - 1) == XTR_WALL_RESET);
+
+    XtrWallRebound rebound = xtr_wall_rebound(2049, 15);
+    CHECK(rebound.speed == 1024 && rebound.residual == 1537 && rebound.contact_counter == 12);
+    rebound = xtr_wall_rebound((uint16_t)-2049, 5);
+    CHECK(rebound.speed == (uint16_t)-1025 && rebound.residual == 2562 && rebound.contact_counter == 2);
+    rebound = xtr_wall_rebound(1, 1);
+    CHECK(!rebound.speed && rebound.residual == 512 && rebound.contact_counter == 0xfffeu);
+    rebound = xtr_wall_rebound(0x8000u, 3);
+    CHECK(rebound.speed == (uint16_t)-16384 && rebound.residual == 8704 && !rebound.contact_counter);
     return EXIT_SUCCESS;
 }

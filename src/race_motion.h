@@ -23,6 +23,10 @@ typedef struct {
 XtrRaceMotion xtr_race_motion(XtrRacePosition origin,
                               XtrRaceDirection travel, XtrRaceDirection recoil,
                               uint16_t speed, uint16_t residual);
+/* A retry within the same tick keeps its new rebound magnitude. */
+XtrRaceMotion xtr_race_retry_motion(XtrRacePosition origin,
+                                    XtrRaceDirection travel, XtrRaceDirection recoil,
+                                    uint16_t speed, uint16_t residual);
 XtrRaceMotion xtr_race_rear_point(XtrRacePosition origin, XtrRaceDirection body);
 
 #ifdef __cplusplus
