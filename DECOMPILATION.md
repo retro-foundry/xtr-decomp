@@ -296,6 +296,17 @@ the computer-controlled cars' power shift. A 650-field replay across
 the Road Circuit finish matched the prior build's frame, state and PCM
 artifacts.
 
+`src/race_checkpoints.c` replaces the full race-progress tick at
+`$91758a`. It tests directed gates, advances or reverses checkpoints,
+records laps, and sets the original finish states and progress keys.
+First-place notices, last-lap audio, and lap-record cues still call
+their existing presentation routines. The Road Circuit finish replay
+matched through 766 forward crossings, seven backward crossings,
+45 car laps and one human finish from boot. The complete Tortoise Cup
+also matched the previous results, saves and 43 visual artifacts.
+The alternate arena score update is reconstructed from the original
+bytes, with unit coverage for the score key and no arena-play parity claim.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

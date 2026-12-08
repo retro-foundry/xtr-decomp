@@ -10,6 +10,7 @@ spans = [{start = 0x8710ae, end = 0x87118c}]
 name = "lap record decisions"
 source = "src/lap_record.c"
 spans = [{start = 0x873172, end = 0x87317e}, {start = 0x917816, end = 0x917848}]
+entries = [0x873172]
 
 [[lift]]
 name = "wall grid traversal and collision sweep handoff"
@@ -178,7 +179,13 @@ entries = []
 name = "stable race standings and computer power selection"
 source = "src/race_standings.c"
 spans = [{start = 0x9179e4, end = 0x917b24}, {start = 0x917b48, end = 0x917c0c}]
-entries = [0x9179e4, 0x917a04]
+entries = []
+
+[[lift]]
+name = "checkpoint, lap, finish and standings tick"
+source = "src/race_checkpoints.c"
+spans = [{start = 0x91758a, end = 0x917816}, {start = 0x917848, end = 0x9179e4}]
+entries = [0x91758a]
 
 [[lift]]
 name = "per-frame race vehicle and camera pose snapshot"

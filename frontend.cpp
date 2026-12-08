@@ -27,6 +27,7 @@
 #include "race_sprite_art.h"
 #include "race_sprite_view.h"
 #include "race_standings.h"
+#include "race_checkpoints.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -205,6 +206,9 @@ public:
             std::printf("%u chunky sprites drawn (%u mirrored)\n", sprites_drawn_, sprites_mirrored_);
         if (trace_standings_)
             std::printf("%u race standings updates\n", standings_updates_);
+        if (trace_standings_)
+            std::printf("%u forward gates, %u backward gates, %u laps, %u human finishes\n",
+                        forward_gates_, backward_gates_, completed_laps_, human_finishes_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -973,33 +977,204 @@ private:
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
-    void record_completed_lap() {
-        const auto car = cpu_.a[4];
-        const auto time = runtime_.read16(car + 0x9a);
-        const auto previous_best = runtime_.read16(car + 0x9c);
-        const auto race_best = runtime_.read16(0x8e1520);
-        const auto controller = runtime_.read16(car + 2);
-        const auto lap = xtr_lap_record(time, previous_best, race_best, controller != 0);
+    template<class Function>
+    void with_race_notice_registers(Function notice) {
+        const auto saved = cpu_;
+        notice();
+        cpu_ = saved;
+    }
 
-        cpu_.pc = 0x9178e0; // The original continuation advances the lap.
-        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | time;
-        sem::logic_flags16(cpu_, time);
-        if (lap.decision == XTR_LAP_UNTIMED) return;
-        cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | previous_best;
-        sem::logic_flags16(cpu_, previous_best);
-        if (!cpu_.n) sem::cmp16(cpu_, previous_best, time);
-        if (lap.decision == XTR_LAP_NO_RECORD) return;
+    u16 race_notice_player(u32 car) {
+        const auto rank = runtime_.read16(car + 0x32);
+        return runtime_.read16(0x8e1416) ? static_cast<u16>(rank - runtime_.read16(0x8e1418)) : rank;
+    }
 
-        sem::sub<16>(cpu_, time, 2);
-        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | lap.recorded_ticks;
-        runtime_.write16(car + 0x9c, lap.recorded_ticks);
-        sem::logic_flags16(cpu_, controller);
-        if (controller) sem::cmp16(cpu_, lap.recorded_ticks, race_best);
-        if (lap.decision == XTR_LAP_RACE_BEST) {
-            runtime_.write16(0x8e1520, lap.recorded_ticks);
-            sem::logic_flags16(cpu_, lap.recorded_ticks);
-            cpu_.pc = 0x917848; // Original fastest-lap sound and message.
+    void race_sound_for_all_cars(u8 effect) {
+        for (u32 car = 0x8e16da; car < 0x8e1dea; car += 0xe2)
+            runtime_.write8(car + 0xb4, effect);
+    }
+
+    void show_race_finish(u32 car) {
+        const auto cue = xtr_finish_cue(runtime_.read16(car + 0xaa), runtime_.read16(0x8e1540) == 1);
+        const auto player = race_notice_player(car);
+        with_race_notice_registers([&] {
+            cpu_.d[4] = cue.icon;
+            cpu_.d[5] = cue.text;
+            cpu_.d[6] = cue.style;
+            cpu_.d[7] = player;
+            call(0x91cb38);
+            runtime_.write8(0x91b722 + sign_extend_16(player), 0x80);
+            call(0x91ca64);
+            call(0x91b634);
+        });
+    }
+
+    void show_race_lap_record(u32 car) {
+        if (runtime_.read8(0x9202b0) != 0x1c) {
+            runtime_.write8(0x9202b0, 0x13);
+            race_sound_for_all_cars(0x13);
         }
+        with_race_notice_registers([&] { call(0x917fde); });
+        if (!runtime_.read16(car + 0x1a) || runtime_.read16(car + 0xb2)) return;
+        const auto player = race_notice_player(car);
+        with_race_notice_registers([&] {
+            if (runtime_.read16(0x90fa0a)) {
+                cpu_.d[7] = runtime_.read16(0x90fa08);
+                call(0x91cad0);
+            }
+            runtime_.write16(0x90fa08, player);
+            runtime_.write16(0x90fa0a, 0x180);
+            cpu_.d[4] = 6;
+            cpu_.d[5] = 9;
+            cpu_.d[6] = 1;
+            cpu_.d[7] = player;
+            call(0x91ca64);
+        });
+    }
+
+    void complete_course_lap(u32 car, bool alone, u16 next_timer_if_first_lap) {
+        const auto limit = runtime_.read16(0x8e1522);
+        const bool human = runtime_.read16(car + 2) != 0;
+        const auto advance = xtr_advance_lap(runtime_.read16(car + 0xa2), limit, alone, human);
+        if (trace_standings_) ++completed_laps_;
+        if (advance.finish == XTR_OPPONENT_FINISH) {
+            runtime_.write16(car + 0xb2, 1);
+        } else if (advance.finish == XTR_HUMAN_FINISH) {
+            if (trace_standings_) ++human_finishes_;
+            runtime_.write16(car + 0xb2, 0xffff);
+            const auto finished = static_cast<u16>(runtime_.read16(0x90fa0c) + 1u);
+            runtime_.write16(0x90fa0c, finished);
+            next_timer_if_first_lap = static_cast<u16>(runtime_.read16(0x8e1418) + runtime_.read16(0x8e141a));
+            if (finished == next_timer_if_first_lap) {
+                runtime_.write16(0x90fa0e, 200);
+                runtime_.write16(0x90fa10, 1);
+            }
+            if (runtime_.read16(car + 0x1a))
+                show_race_finish(car);
+        }
+        if (runtime_.read16(0x90fb22) && human && !runtime_.read16(car + 0x2c)) {
+            runtime_.write16(car + 0x20, 6);
+            runtime_.write16(car + 0x2c, 6);
+        }
+        auto next_timer = next_timer_if_first_lap;
+        if (advance.lap != 1) {
+            if (advance.lap == limit && human && !(runtime_.read16(0x90fa16) & 0x8000u)) {
+                runtime_.write16(0x90fa16, 0xffff);
+                runtime_.write8(0x9202b0, 0x1c);
+                with_race_notice_registers([&] { call(0x91fd88); });
+                race_sound_for_all_cars(0x1c);
+            }
+            const auto elapsed = runtime_.read16(car + 0x9a);
+            const auto record = xtr_lap_record(elapsed, runtime_.read16(car + 0x9c), runtime_.read16(0x8e1520), human);
+            next_timer = record.recorded_ticks;
+            if (record.decision == XTR_LAP_PERSONAL_BEST || record.decision == XTR_LAP_RACE_BEST)
+                runtime_.write16(car + 0x9c, record.recorded_ticks);
+            if (record.decision == XTR_LAP_RACE_BEST) {
+                runtime_.write16(0x8e1520, record.recorded_ticks);
+                show_race_lap_record(car);
+            }
+        }
+        runtime_.write16(car + 0xa2, advance.lap);
+        runtime_.write16(car + 0x9a, runtime_.read16(car + 0xb2) ? next_timer : 0);
+    }
+
+    XtrCheckpointGate read_course_checkpoint(u32 gates, u16 index) {
+        const auto address = gates + 8u * sign_extend_16(static_cast<u16>(index * 2u));
+        return {
+            {runtime_.read16(address), runtime_.read16(address + 2)},
+            {runtime_.read16(address + 6), runtime_.read16(address + 8)},
+            {runtime_.read16(address + 0xa), runtime_.read16(address + 0xc)},
+            runtime_.read16(address + 0xe),
+        };
+    }
+
+    void write_car_progress(u32 car, u16 id, u16 progress) {
+        const auto place = static_cast<u16>(runtime_.read16(car + 0xaa) - 1u);
+        runtime_.write32(0x8e1efa + 4u * sign_extend_16(place), u32(id) << 16 | progress);
+    }
+
+    void update_course_progress(u32 car, u16 id, u32 gates, u16 count, bool alone) {
+        if (runtime_.read16(car + 4) == 21 || (runtime_.read16(car + 0xb2) & 0x8000u))
+            return;
+        const XtrCoursePoint position{static_cast<u16>(runtime_.read16(car + 0x6c) >> 1),
+                                     static_cast<u16>(runtime_.read16(car + 0x70) >> 1)};
+        auto checkpoint = runtime_.read16(car + 0xae);
+        auto reversing = (runtime_.read16(car + 0xb0) & 0x8000u) != 0;
+        const auto gate = read_course_checkpoint(gates, checkpoint);
+        if (xtr_passes_checkpoint(gate, position, false)) {
+            if (trace_standings_) ++forward_gates_;
+            const auto step = xtr_next_checkpoint(checkpoint, count, reversing);
+            if (step.clear_reverse) {
+                runtime_.write16(car + 0xb0, 0);
+                reversing = false;
+            } else if (step.lap) {
+                const auto untimed = !gate.direction || (gate.direction & 0x8000u) ?
+                                     static_cast<u16>(position.x - gate.anchor.x) : position.x;
+                complete_course_lap(car, alone, untimed);
+            }
+            checkpoint = step.checkpoint;
+            runtime_.write16(car + 0xae, checkpoint);
+        }
+        const auto previous = xtr_previous_checkpoint(checkpoint, count);
+        if (xtr_passes_checkpoint(read_course_checkpoint(gates, previous), position, true)) {
+            if (trace_standings_) ++backward_gates_;
+            checkpoint = previous;
+            runtime_.write16(car + 0xae, checkpoint);
+            if (static_cast<u16>(checkpoint + 1u) == count) {
+                runtime_.write16(car + 0xb0, 0xffff);
+                reversing = true;
+            }
+        }
+        const auto progress = xtr_car_progress(read_course_checkpoint(gates, checkpoint).reference, position,
+                                              checkpoint, count, runtime_.read16(car + 0xa2),
+                                              runtime_.read16(car + 0xaa), runtime_.read16(car + 0xb2) != 0,
+                                              reversing);
+        runtime_.write32(0x8e1f1a + u32(id) * 4u, progress.distance);
+        write_car_progress(car, id, progress.word);
+    }
+
+    void update_race_progress() {
+        constexpr u32 car_base = 0x8e16da, car_stride = 0xe2, interval_address = 0x8e1536;
+        const bool arena = (runtime_.read16(0x8e1540) & 0x8000u) != 0;
+        const auto cars = runtime_.read16(0x8e1422);
+        if (arena && runtime_.read16(0x90fa10)) {
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return;
+        }
+        const auto interval = static_cast<u16>(runtime_.read16(interval_address) - 1u);
+        runtime_.write16(interval_address, interval);
+        if (arena) {
+            if (!(interval & 0x8000u)) {
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                return;
+            }
+            runtime_.write16(interval_address, 4);
+            for (u16 i = 0; i < cars; ++i) {
+                const auto car = car_base + u32(i) * car_stride;
+                write_car_progress(car, static_cast<u16>(i + 1u), xtr_arena_progress(runtime_.read16(car + 0xe0)));
+            }
+            return_from_standings(false);
+            return;
+        }
+        const auto count = runtime_.read16(0x8e1f9e);
+        bool due = (interval & 0x8000u) != 0;
+        if (!due) {
+            const auto final_gate = static_cast<u16>(count - 1u);
+            for (u32 i = 0; i < cars; ++i)
+                if (runtime_.read16(car_base + i * car_stride + 0xae) == final_gate) {
+                    due = true;
+                    break;
+                }
+        }
+        if (!due) {
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return;
+        }
+        runtime_.write16(interval_address, 3);
+        const auto gates = runtime_.read32(0x8e1fb6);
+        for (u16 i = 0; i < cars; ++i)
+            update_course_progress(car_base + u32(i) * car_stride, static_cast<u16>(i + 1u), gates, count, cars == 1);
+        return_from_standings(true);
     }
 
     void turn_car(bool left) {
@@ -1731,11 +1906,7 @@ private:
         case 0x91d1ce: draw_race_effect_slot(); return true;
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
-        case 0x917816:
-            record_completed_lap();
-            return true;
-        case 0x9179e4: return_from_standings(true); return true;
-        case 0x917a04: return_from_standings(false); return true;
+        case 0x91758a: update_race_progress(); return true;
         case 0x91c942:
             launch_input();
             return true;
@@ -1989,6 +2160,7 @@ private:
     unsigned sprites_drawn_ = 0, sprites_mirrored_ = 0;
     bool trace_standings_ = false;
     unsigned standings_updates_ = 0;
+    unsigned forward_gates_ = 0, backward_gates_ = 0, completed_laps_ = 0, human_finishes_ = 0;
     std::array<std::vector<u16>, 3> ground_order_;
 };
 
