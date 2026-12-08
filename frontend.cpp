@@ -18,6 +18,7 @@
 #include "race_ai.h"
 #include "race_ai_route.h"
 #include "race_driver_input.h"
+#include "race_view_pose.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -308,6 +309,43 @@ private:
         race_frame_.resize(source.size());
         xtr::read_index_pixels(race_frame_, source);
         ++race_frames_;
+    }
+
+    void snapshot_race_view() {
+        runtime_.write32(0x8e14be, runtime_.read32(0x8e14be) + 1u);
+        const auto snapshot_pose = [&](u32 car) {
+            const auto pose = xtr_draw_pose({
+                runtime_.read16(car + 0x8e), runtime_.read16(car + 0x92), runtime_.read16(car + 0x8a),
+                read_ram16_68020(runtime_, car + 0x5d), read_ram16_68020(runtime_, car + 0x57),
+                runtime_.read16(car + 0x52),
+            });
+            runtime_.write16(car + 0x96, pose.x);
+            runtime_.write16(car + 0x98, pose.z);
+            runtime_.write16(car + 0x8c, pose.yaw);
+            runtime_.write16(car + 0x60, pose.body_direction);
+            runtime_.write16(car + 0x62, pose.slip);
+            runtime_.write16(car + 0x54, pose.lean);
+        };
+        const bool tall = runtime_.read16(0x8e1432) != 0;
+        auto car = 0x8e16dau;
+        auto remaining = static_cast<u16>(runtime_.read16(0x8e1422) - 1u);
+        do {
+            snapshot_pose(car);
+            const auto position = xtr_draw_position(
+                runtime_.read16(car + 0x6c), runtime_.read16(car + 0x70), runtime_.read16(car + 0x78), tall);
+            runtime_.write16(car + 0x74, position.x);
+            runtime_.write16(car + 0x76, position.z);
+            runtime_.write16(car + 0x7a, position.height);
+            runtime_.write16(car + 0x1e, runtime_.read16(car + 0x1c));
+            runtime_.write32(car + 0x12, runtime_.read32(car + 4));
+            car += 0xe2;
+        } while (remaining--);
+        if (runtime_.read16(0x8e1ecc)) snapshot_pose(0x8e1dea);
+        runtime_.write32(0x8e14ba, runtime_.read32(0x8e14b6));
+        // The remaining foreground code still uses A6 as its device base.
+        // SDL owns publication, so there is no display interrupt to mask.
+        cpu_.a[6] = 0xdff000;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
     void finish_race_publication() {
@@ -1316,6 +1354,7 @@ private:
         case 0x916704: follow_race_surface(); return true;
         case 0x916b24: apply_ground_effect(); return true;
         case 0x913548: update_race_driver_inputs(); return true;
+        case 0x91cfae: snapshot_race_view(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;

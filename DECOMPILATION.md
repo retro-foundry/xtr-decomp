@@ -223,6 +223,14 @@ The controller table remains in the original order. Linked byte ordering
 and the steering effect have unit coverage, not an end-to-end multiplayer
 qualification.
 
+## Race picture preparation
+
+`src/race_view_pose.c` replaces the per-frame vehicle and camera snapshot
+at `$91cfae`. It preserves half-grid coordinates, short-view height and
+signed steering lean, and copies activity and field state into the draw
+records. The 650-field Road Circuit replay matched the pre-lift index
+buffers, composed frames, recorded state and PCM.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

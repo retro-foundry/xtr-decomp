@@ -124,6 +124,11 @@ spans = [{start = 0x9137d6, end = 0x913936}, {start = 0x913952, end = 0x9139dc}]
 entries = []
 
 [[lift]]
+name = "per-frame race vehicle and camera pose snapshot"
+source = "src/race_view_pose.c"
+spans = [{start = 0x91cfae, end = 0x91d0a4}]
+
+[[lift]]
 name = "original race RNG and independent field effect draw"
 source = "src/race_random.c"
 spans = [{start = 0x91cd50, end = 0x91cd88}, {start = 0x91d1ce, end = 0x91d20c}]
