@@ -114,6 +114,18 @@ The Road Circuit steering and brake/reverse tapes matched all 1,211
 compared raster fields, telemetry, indexed frames and both PCM windows
 against `2963621`.
 
+## Fixed-point movement
+
+`src/race_motion.c` proposes the next position at `$916e5e` from the
+original direction table, speed and damped residual motion. The
+collision dispatch still decides which position is accepted. At
+`$916ecc` C stores the accepted point and computes the rear reference
+point from the current body direction.
+
+Both Road Circuit input windows matched 1,211 consecutive fields and
+their PCM windows against `90a78e3`. The full Floating City Single Race
+finished and saved a record, then reloaded it and started the next course.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

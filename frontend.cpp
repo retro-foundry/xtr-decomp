@@ -9,6 +9,7 @@
 #include "race_steering.h"
 #include "race_throttle.h"
 #include "race_surface.h"
+#include "race_motion.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -689,6 +690,58 @@ private:
         cpu_.pc = 0x9168ea;
     }
 
+    XtrRaceDirection race_direction(u32 table, u16 heading) {
+        const auto index = 2 * static_cast<std::int16_t>(heading);
+        return {runtime_.read16(table + index), runtime_.read16(table + 0x168 + index)};
+    }
+
+    void propose_race_position() {
+        const auto car = cpu_.a[4];
+        constexpr u32 vector_table = 0x8e2d7c;
+        const auto speed = static_cast<u16>(cpu_.d[4]);
+        const auto residual = runtime_.read16(car + 0x66);
+        const auto heading = static_cast<u16>(cpu_.d[5]);
+        const auto rear_force_heading = residual ? runtime_.read16(car + 0x68) : 0;
+        const auto travel = race_direction(vector_table, heading);
+        const auto recoil = residual ? race_direction(vector_table, rear_force_heading) : XtrRaceDirection{};
+        const auto result = xtr_race_motion({cpu_.d[0], cpu_.d[1]}, travel, recoil, speed, residual);
+
+        runtime_.write16(car + 0x64, speed);
+        if (residual) {
+            runtime_.write16(car + 0x66, result.residual);
+            cpu_.d[4] = result.last_step; // MULU cleared the upper word.
+            cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | rear_force_heading;
+        } else {
+            cpu_.d[4] &= 0xffff0000u; // Original residual read was zero.
+        }
+        cpu_.a[0] = vector_table;
+        cpu_.d[0] = result.position.x;
+        cpu_.d[1] = result.position.z;
+        cpu_.d[2] = result.vector.z;
+        cpu_.d[3] = result.vector.x;
+        cpu_.x = result.z_carry;
+        cpu_.pc = 0x916eb6; // Existing collision or forced-stop dispatch.
+    }
+
+    void commit_race_position() {
+        const auto car = cpu_.a[4];
+        const XtrRacePosition position{cpu_.d[0], cpu_.d[1]};
+        const auto heading = runtime_.read16(car + 0x8a);
+        const auto rear = xtr_race_rear_point(position, race_direction(cpu_.a[0], heading));
+        runtime_.write32(car + 0x6c, position.x);
+        runtime_.write32(car + 0x70, position.z);
+        runtime_.write32(car + 0x8e, rear.position.x);
+        runtime_.write32(car + 0x92, rear.position.z);
+        cpu_.d[0] = rear.position.x;
+        cpu_.d[1] = rear.position.z;
+        cpu_.d[2] = rear.vector.z;
+        cpu_.d[3] = rear.vector.x;
+        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | heading;
+        sem::logic_flags32(cpu_, rear.position.z);
+        cpu_.x = rear.z_carry;
+        cpu_.pc = 0x916ef6;
+    }
+
     bool native() {
         if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
         switch (cpu_.pc) {
@@ -762,6 +815,8 @@ private:
         case 0x9153fa: turn_car(false); return true;
         case 0x9162d8: integrate_steering(); return true;
         case 0x916704: follow_race_surface(); return true;
+        case 0x916e5e: propose_race_position(); return true;
+        case 0x916ecc: commit_race_position(); return true;
         case 0x917816:
             record_completed_lap();
             return true;

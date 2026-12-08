@@ -34,6 +34,11 @@ source = "src/race_surface.c"
 spans = [{start = 0x916704, end = 0x9168ea}]
 
 [[lift]]
+name = "fixed-point car movement and accepted position"
+source = "src/race_motion.c"
+spans = [{start = 0x916e5e, end = 0x916eb6}, {start = 0x916ecc, end = 0x916ef6}]
+
+[[lift]]
 name = "countdown phase and signal scheduler"
 source = "src/race_clock.c"
 spans = [
