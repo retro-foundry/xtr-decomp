@@ -10,6 +10,7 @@
 #include "race_throttle.h"
 #include "race_surface.h"
 #include "race_motion.h"
+#include "race_ground.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -695,6 +696,55 @@ private:
         return {runtime_.read16(table + index), runtime_.read16(table + 0x168 + index)};
     }
 
+    void apply_ground_effect() {
+        const auto car = cpu_.a[4];
+        const auto surface = runtime_.read16(cpu_.a[1] + 4);
+        const auto previous = runtime_.read16(car + 0x34);
+        runtime_.write16(car + 0x36, previous);
+        runtime_.write16(car + 0x34, surface);
+        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | surface;
+        sem::logic_flags16(cpu_, surface);
+        cpu_.pc = 0x916e5e;
+        if (!surface) return;
+
+        const XtrGroundCar before{previous, runtime_.read16(car + 4), static_cast<u16>(cpu_.d[4]),
+                                  runtime_.read16(car + 0x66), runtime_.read16(car + 0x6a),
+                                  runtime_.read16(car + 0x78), runtime_.read16(car + 6),
+                                  runtime_.read16(car + 0x0e), runtime_.read16(car + 0x52),
+                                  runtime_.read32(car + 8), runtime_.read32(car + 0x56),
+                                  runtime_.read8(car + 0xb4), runtime_.read8(car + 0xb5)};
+        auto after = before;
+        const auto result = xtr_ground_effect(&after, surface, runtime_.read16(0x8e14c4));
+        if (result == XTR_GROUND_UNLIFTED) {
+            cpu_.pc = 0x916b36; // Original pickup and indirect dispatch.
+            return;
+        }
+        cpu_.a[2] = runtime_.read32(0x9170ba + 4u * surface);
+        auto word = [&](u32 offset, u16 old_value, u16 value) {
+            if (old_value != value) runtime_.write16(car + offset, value);
+        };
+        word(4, before.mode, after.mode);
+        word(6, before.height, after.height);
+        word(0x0e, before.animation_tag, after.animation_tag);
+        word(0x66, before.residual, after.residual);
+        word(0x6a, before.slip, after.slip);
+        word(0x78, before.motion_hint, after.motion_hint);
+        if (before.vertical_state != after.vertical_state)
+            runtime_.write32(car + 8, after.vertical_state);
+        if (before.travel != after.travel)
+            runtime_.write32(car + 0x56, after.travel);
+        if (before.cue != after.cue)
+            runtime_.write8(car + 0xb4, after.cue);
+        if (before.sound_stop != after.sound_stop)
+            runtime_.write8(car + 0xb5, after.sound_stop);
+        if (result == XTR_GROUND_STOPPED) {
+            runtime_.write16(car + 0x64, 0);
+            cpu_.d[4] = 0;
+        } else {
+            cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | after.speed;
+        }
+    }
+
     void propose_race_position() {
         const auto car = cpu_.a[4];
         constexpr u32 vector_table = 0x8e2d7c;
@@ -815,6 +865,7 @@ private:
         case 0x9153fa: turn_car(false); return true;
         case 0x9162d8: integrate_steering(); return true;
         case 0x916704: follow_race_surface(); return true;
+        case 0x916b24: apply_ground_effect(); return true;
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x917816:

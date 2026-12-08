@@ -126,6 +126,19 @@ Both Road Circuit input windows matched 1,211 consecutive fields and
 their PCM windows against `90a78e3`. The full Floating City Single Race
 finished and saved a record, then reloaded it and started the next course.
 
+## Track material effects
+
+`src/race_ground.c` implements material dispatch at `$916b24`, including
+one-shot boost pads, the three ramp rules, surface motion hints and
+scripted hazard stops. It preserves the original surface IDs and launch
+parameters. Material 3 still enters the original pickup and slot logic
+at `$916b36`.
+
+The unit test covers every material dispatch code. The Road Circuit
+comparison matched the pre-lift frames and PCM through 580 consecutive
+fields, and the Floating City Single Race still finished, saved and
+reloaded.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
