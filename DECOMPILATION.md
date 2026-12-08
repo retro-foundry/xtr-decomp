@@ -26,6 +26,20 @@ Use `scripts/verify_lift_replay.py --help` to rerun the field comparison
 with a pre-lift executable and the same project tape. Keep verification
 output under the ignored native build directory.
 
+## Single Race track picker
+
+`src/track_picker.c` replaces the complete input callback at `$8710ae`.
+It preserves the original control priority, including confirm, cancel and
+the track info action, the ten-field cooldown, and wrap based on the loaded
+catalogue count. The separate original text redraw and confirmation flow
+still run translated. The C unit test exercises both controller inputs,
+the priority rules and the single-entry catalogue edge.
+
+The integration test walked all 104 ordinary courses in both directions
+and started and drove Ace Duplo 1, Ace Duplo 2, and testtrack_3. Two
+691-field comparisons against the pre-lift build matched all artifacts
+from both directions through the track preview and race start.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

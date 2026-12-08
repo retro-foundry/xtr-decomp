@@ -4,6 +4,7 @@
 #include "frontend_services.hpp"
 #include "launch_input.h"
 #include "race_clock.h"
+#include "track_picker.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -494,6 +495,55 @@ private:
         }
     }
 
+    void tick_track_picker() {
+        constexpr u32 selected = 0x877c32;
+        constexpr u32 cooldown = 0x878b30;
+        XtrTrackPicker picker{runtime_.read16(selected), runtime_.read16(0x87c8ae),
+                              runtime_.read16(cooldown), runtime_.read32(0x878b32),
+                              runtime_.read32(0x878b36)};
+        const auto old_selection = picker.selected;
+        sem::logic_flags16(cpu_, picker.cooldown);
+        const auto action = xtr_track_picker_tick(&picker);
+        if (action == XTR_PICKER_LOCKED) return;
+
+        cpu_.d[0] = picker.primary;
+        sem::logic_flags32(cpu_, cpu_.d[0]);
+        if (action == XTR_PICKER_INFO) {
+            cpu_.z = false;
+            call(0x8712e8);
+            return;
+        }
+        if (action == XTR_PICKER_NONE || action == XTR_PICKER_CONFIRM_SECONDARY) {
+            cpu_.d[0] = picker.secondary;
+            sem::logic_flags32(cpu_, cpu_.d[0]);
+            if (action == XTR_PICKER_NONE) {
+                cpu_.z = true;
+                return;
+            }
+        }
+        runtime_.write16(cooldown, picker.cooldown);
+        sem::logic_flags16(cpu_, picker.cooldown);
+        if (action == XTR_PICKER_CANCEL)
+            runtime_.write8(0x87856a, 0xff);
+        if (action == XTR_PICKER_CANCEL || action == XTR_PICKER_CONFIRM_PRIMARY ||
+            action == XTR_PICKER_CONFIRM_SECONDARY) {
+            runtime_.write8(0x877c38, 0xff);
+            return;
+        }
+        // The UI redraw still runs through the original bridge. Match the
+        // word register and flag values its old caller would have left.
+        if (action == XTR_PICKER_WRAP_LEFT || action == XTR_PICKER_RIGHT || action == XTR_PICKER_WRAP_RIGHT) {
+            const auto last = sem::sub<16>(cpu_, picker.count, 1);
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | last;
+            if (action != XTR_PICKER_WRAP_LEFT) sem::cmp16(cpu_, last, old_selection);
+        }
+        if (action == XTR_PICKER_LEFT) sem::sub<16>(cpu_, old_selection, 1);
+        else if (action == XTR_PICKER_RIGHT) sem::add<16>(cpu_, old_selection, 1);
+        else sem::logic_flags16(cpu_, picker.selected);
+        runtime_.write16(selected, picker.selected);
+        call(0x87118c);
+    }
+
     bool native() {
         if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
         switch (cpu_.pc) {
@@ -515,6 +565,7 @@ private:
         case 0x87409e: cpu_.pc = 0x8740b2; return true; // Confirm the track picker selection.
         case 0x870ff8: cpu_.pc = 0x87100c; return true; // Activate the track picker text and input state.
         case 0x871068: cpu_.pc = 0x87107c; return true; // Leave the picker for the normal track preview.
+        case 0x8710ae: tick_track_picker(); break;
         case 0x870166: cpu_.pc = 0x87017a; return true;
         case 0x870194: cpu_.pc = 0x8701a8; return true;
         case 0x870a06: cpu_.pc = 0x870a1a; return true;

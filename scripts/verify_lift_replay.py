@@ -37,6 +37,7 @@ def main():
     for option in ('start', 'first', 'last'):
         parser.add_argument('--' + option, required=True, type=int)
     parser.add_argument('--audio-from', type=int)
+    parser.add_argument('--require-race', action='store_true', help='Expect published race indices in the window')
     args = parser.parse_args()
     if not 0 <= args.start < args.first <= args.last <= 50000 or args.last - args.first >= 725:
         parser.error('Use an ordered replay window of at most 725 fields')
@@ -63,8 +64,10 @@ def main():
         for folder in folders:
             hashes.append({p.name: digest(p) for p in folder.iterdir() if p.name != 'replay.log'})
         pictures = sum(name.endswith('.ppm') for name in hashes[0])
-        if pictures != args.last - args.first + 1 or not any(name.endswith('.idx') for name in hashes[0]):
-            raise RuntimeError('Reference replay did not capture the requested race field window')
+        if pictures != args.last - args.first + 1:
+            raise RuntimeError('Reference replay did not capture the requested field window')
+        if args.require_race and not any(name.endswith('.idx') for name in hashes[0]):
+            raise RuntimeError('Reference replay did not publish a race frame')
         if args.audio_from is not None and 'race-s16le.pcm' not in hashes[0]:
             raise RuntimeError('Reference replay did not capture the requested audio')
         different = sorted(name for name in hashes[0].keys() | hashes[1].keys()

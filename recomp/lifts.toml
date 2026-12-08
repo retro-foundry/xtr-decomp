@@ -2,6 +2,11 @@
 # immutable canonical Road Circuit layout checked by baseline.json.
 
 [[lift]]
+name = "Single Race track picker input"
+source = "src/track_picker.c"
+spans = [{start = 0x8710ae, end = 0x87118c}]
+
+[[lift]]
 name = "launch boost expiry"
 source = "src/launch_input.c"
 spans = [{start = 0x9166e8, end = 0x9166f4}]
