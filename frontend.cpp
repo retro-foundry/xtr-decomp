@@ -22,6 +22,7 @@
 #include "race_backdrop.h"
 #include "race_projection.h"
 #include "race_raster.h"
+#include "race_scene.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -192,6 +193,9 @@ public:
         if (trace_renderer_)
             std::printf("%u backdrop clears, %u panorama draws (%u tall, %u dense), %u projected ground rows\n",
                         backdrop_clears_, panorama_draws_, tall_panoramas_, dense_panoramas_, ground_rows_);
+        if (trace_renderer_)
+            std::printf("%u car, %u effect and %u trackside scene entries\n",
+                        scene_cars_, scene_effects_, scene_objects_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -460,6 +464,128 @@ private:
         }
         runtime_.write32(0x8e1f58, output);
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void collect_race_scene() {
+        constexpr u32 vectors = 0x8e2d7c, draw_queue = 0x8e4970, marker_owner = 0x911a86;
+        const auto view = runtime_.read32(0x8e14d6);
+        const XtrScenePoint camera{runtime_.read16(view + 0x96), runtime_.read16(view + 0x98)};
+        const XtrScenePoint car_origin{runtime_.read16(view + 0x74), runtime_.read16(view + 0x76)};
+        const auto angles = xtr_scene_marker_angles(runtime_.read16(view + 0x60));
+        const auto write_marker = [&](u32 target, u16 direction) {
+            const auto angle = vectors + sign_extend_16(direction) * 2u;
+            const auto marker = xtr_scene_marker(car_origin, {
+                runtime_.read16(angle + 0x2d0), runtime_.read16(angle + 0x168),
+            });
+            runtime_.write16(target, marker.x);
+            runtime_.write16(target + 2, marker.z);
+        };
+        write_marker(0x911a82, angles.second);
+        write_marker(0x911a7e, angles.first);
+        const auto orientation = vectors + sign_extend_16(static_cast<u16>(720u - runtime_.read16(view + 0x8c))) * 2u;
+        const XtrSceneBasis basis{runtime_.read16(orientation), runtime_.read16(orientation + 0x168)};
+        race_scene_.clear();
+        const auto project = [&](u32 object, XtrScenePoint pos, bool car) {
+            XtrSceneProjection projected;
+            if (xtr_scene_project(camera, basis, pos, car, &projected))
+                race_scene_.push_back({object, projected});
+        };
+        auto car = 0x8e16dau;
+        auto car_counter = static_cast<u16>(runtime_.read16(0x8e1422) - 1u);
+        do {
+            project(car, {runtime_.read16(car + 0x74), runtime_.read16(car + 0x76)}, true);
+            car += 0xe2;
+        } while (car_counter--);
+        const auto cars = race_scene_.size();
+
+        if (auto last = runtime_.read16(0x9047e8); !(last & 0x8000u)) {
+            auto effect = runtime_.read32(0x902352);
+            do {
+                u16 x;
+                while (!(x = runtime_.read16(effect + 2)) || (x & 0x8000u)) effect += 16;
+                const auto graphic = runtime_.read32(effect + 8);
+                project(effect, xtr_scene_effect_position({x, runtime_.read16(effect + 4)}, {
+                    runtime_.read16(graphic), runtime_.read16(graphic + 8),
+                }), false);
+                effect += 16;
+            } while (last--);
+        }
+        const auto cars_and_effects = race_scene_.size();
+
+        const auto walk_objects = [&](u32 object, u16 last) {
+            if (last & 0x8000u) return;
+            for (;;) {
+                const auto x = runtime_.read16(object + 2);
+                const auto owner = x == 0xfffeu ? runtime_.read32(marker_owner) : 0;
+                const auto field = x & 0x8000u ? runtime_.read32(0x8e14ba) : 0;
+                const auto due = x & 0x8000u ? runtime_.read32(object + 0xc) : 0;
+                switch (xtr_scene_slot(x, x == 0xfffeu && owner == runtime_.read32(view + 0x16), field, due)) {
+                case XTR_SCENE_END: return;
+                case XTR_SCENE_GAP: object += 16; continue;
+                case XTR_SCENE_PLACE_MARKER: {
+                    const auto marker = runtime_.read16(object + 8) ? 0x911a82u : 0x911a7eu;
+                    const auto pos = runtime_.read32(marker);
+                    runtime_.write32(object + 2, pos);
+                    if (!pos) {
+                        runtime_.write16(owner, static_cast<u16>(runtime_.read16(owner) - 1u));
+                        break;
+                    }
+                    runtime_.write32(object + 0xc, runtime_.read32(0x8e14b6));
+                    runtime_.write16(object + 8, runtime_.read16(object + 6));
+                    runtime_.write16(object + 6, 1);
+                    runtime_.write32(marker, 0);
+                    continue;
+                }
+                case XTR_SCENE_WAKE_OBJECT:
+                    runtime_.write32(object + 0xc, field);
+                    runtime_.write16(object + 2, runtime_.read16(object + 8));
+                    runtime_.write16(object + 8, runtime_.read16(object + 6));
+                    runtime_.write16(object + 6, 1);
+                    continue;
+                case XTR_SCENE_PROJECT: project(object, {x, runtime_.read16(object + 4)}, false); break;
+                case XTR_SCENE_KEEP: break;
+                }
+                object += 16;
+                if (!last--) return;
+            }
+        };
+        walk_objects(runtime_.read32(0x9047ee), runtime_.read16(0x9047e6));
+        walk_objects(runtime_.read32(0x9047ea), runtime_.read16(0x9047e4));
+        if (const auto mode = runtime_.read16(0x8dfa70); !(mode & 0x8000u)) {
+            const auto owned_list = [&](u32 list) {
+                runtime_.write32(marker_owner, list);
+                walk_objects(list + 2, runtime_.read16(list));
+            };
+            if (!mode)
+                owned_list(runtime_.read32(view + 0x16));
+            else
+                for (u32 i = 1; i <= 8; ++i)
+                    owned_list(runtime_.read32(0x9032d4 - i * 4u));
+        }
+        if (trace_renderer_) {
+            scene_cars_ += static_cast<unsigned>(cars);
+            scene_effects_ += static_cast<unsigned>(cars_and_effects - cars);
+            scene_objects_ += static_cast<unsigned>(race_scene_.size() - cars_and_effects);
+        }
+        xtr_scene_sort(race_scene_.data(), race_scene_.size());
+        auto cursor = draw_queue;
+        for (const auto& entry : race_scene_) {
+            runtime_.write32(cursor, entry.object);
+            runtime_.write16(cursor + 4, entry.projection.depth);
+            runtime_.write16(cursor + 6, entry.projection.side);
+            cursor += 8;
+        }
+        runtime_.write32(cursor, 0xffffffffu);
+        if (race_scene_.empty()) {
+            cpu_.pc = 0x911a78;
+            return;
+        }
+        cpu_.a[4] = view;
+        cpu_.d[4] = 14;
+        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | basis.x;
+        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | basis.z;
+        push_ram32_68020(runtime_, cpu_, draw_queue);
+        cpu_.pc = 0x911318;
     }
 
     void finish_race_publication() {
@@ -1471,6 +1597,7 @@ private:
         case 0x91cfae: snapshot_race_view(); return true;
         case 0x90fe80: render_backdrop(); return true;
         case 0x910042: render_ground(); return true;
+        case 0x911008: collect_race_scene(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;
@@ -1737,6 +1864,8 @@ private:
     bool trace_renderer_ = false;
     unsigned backdrop_clears_ = 0, panorama_draws_ = 0, tall_panoramas_ = 0, dense_panoramas_ = 0;
     unsigned ground_rows_ = 0;
+    unsigned scene_cars_ = 0, scene_effects_ = 0, scene_objects_ = 0;
+    std::vector<XtrSceneEntry> race_scene_;
     std::array<std::vector<u16>, 3> ground_order_;
 };
 

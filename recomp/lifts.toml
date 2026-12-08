@@ -141,6 +141,11 @@ spans = [{start = 0x910192, end = 0x911000}]
 entries = []
 
 [[lift]]
+name = "race scene object selection, projection and ordering"
+source = "src/race_scene.c"
+spans = [{start = 0x911008, end = 0x911318}]
+
+[[lift]]
 name = "per-frame race vehicle and camera pose snapshot"
 source = "src/race_view_pose.c"
 spans = [{start = 0x91cfae, end = 0x91d0a4}]

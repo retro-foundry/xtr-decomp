@@ -252,6 +252,12 @@ million in the pre-renderer build. These are block counts for the same
 playback, not wall-clock measurements. The four-race Tortoise Cup also
 matched its previous race timeline, lap save and 43 visual artifacts.
 
+`src/race_scene.c` prepares the sprite queue at `$911008`. It keeps
+the separate car and object depth limits, placement and timed activation
+of track objects, and the original stable back-to-front order. The
+650-field Road Circuit comparison matched every artifact. The replay
+queued 2,416 cars, 3,988 effects and 3,425 trackside objects.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
