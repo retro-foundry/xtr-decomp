@@ -42,6 +42,14 @@ native standings sort. Verification matched the held icon's visible
 pixels against the original and exercised pickups on Road Circuit,
 Tropical Islands and Floating City, and a Season Race boost.
 
+## Rare race branches
+
+The static recipe includes the original car mode-19 transition from
+`$916ebc`, the negative collision-object route at `$914378` and `$9144cc`,
+and the negative-motion effect update at `$918350`. None replaces or
+changes the surrounding C physics. The framework has a regression tape
+for each former crash on Road Circuit or Floating City.
+
 ## Single Race track picker
 
 `src/track_picker.c` replaces the complete input callback at `$8710ae`.
