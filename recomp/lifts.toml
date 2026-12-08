@@ -22,6 +22,11 @@ source = "src/race_wall.c"
 spans = [{start = 0x913c26, end = 0x913cde}]
 
 [[lift]]
+name = "car footprint and vertical contact selection"
+source = "src/race_car_contact.c"
+spans = [{start = 0x913cf6, end = 0x913d98}]
+
+[[lift]]
 name = "race power, brake and reverse input"
 source = "src/race_throttle.c"
 spans = [{start = 0x9152a4, end = 0x915362}, {start = 0x91548a, end = 0x915606}]

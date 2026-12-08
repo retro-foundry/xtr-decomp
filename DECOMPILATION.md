@@ -160,6 +160,16 @@ original stop/reset choices. The wall sweep exercised two rebounds
 with 651 exactly matching fields and PCM. The five-lap Single Race
 also matched its previous finish, saved record and second start.
 
+## Car contact selection
+
+`src/race_car_contact.c` replaces `$913cf6–$913d98`. It tests the
+two half-grid radii, excludes exact tangent contact, and selects the
+reaction from the original height, mode and vertical-motion fields.
+The existing loop still enumerates the cars and runs the selected
+response. A Road Circuit Cup-opening replay matched all 650 fields
+and their recorded PCM. It dispatched 17 contacts in that window,
+after a zero-contact prefix.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

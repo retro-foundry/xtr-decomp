@@ -12,6 +12,7 @@
 #include "race_motion.h"
 #include "race_ground.h"
 #include "race_wall.h"
+#include "race_car_contact.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -52,7 +53,8 @@ public:
              bool deterministic_replay, fs::path save_dir = {})
         : ram_(0xffffffff), runtime_(ram_, RuntimeConfig{.unknown_target = UnknownTargetPolicy::Fatal}),
           art_(art), art_path_(art) {
-        trace_wall_ = deterministic_replay && std::getenv("XTR_TEST_WALL_TRACE");
+        trace_contacts_ = deterministic_replay &&
+            (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"));
         ram_.set_strict_unmapped(true);
         ram_.add_ram(0, 0x200000, RegionKind::Fast);
         ram_.add_ram(0x200000, 0x800000, RegionKind::Fast);
@@ -160,10 +162,11 @@ public:
     bool race_started() const noexcept { return race_started_; }
     bool race_paused() const { return race_started_ && ram_.peek16(0x8e151c) == 1; }
     unsigned race_frames() const noexcept { return race_frames_; }
-    void report_wall_contacts() const {
-        if (trace_wall_) {
+    void report_contacts() const {
+        if (trace_contacts_) {
             std::printf("%u blocking wall contacts\n", wall_contacts_);
             std::printf("%u wall rebounds, %u stops or resets\n", wall_rebounds_, wall_stops_);
+            std::printf("%u car-to-car contact dispatches\n", car_contacts_);
         }
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
@@ -764,7 +767,7 @@ private:
             cpu_.pc = 0x913b28; // Advance the same wall list, including its terminator.
             return;
         }
-        if (trace_wall_ && !runtime_.read8(wall + 0x0e)) ++wall_contacts_;
+        if (trace_contacts_ && !runtime_.read8(wall + 0x0e)) ++wall_contacts_;
         cpu_.d[0] = result.wall_fraction;
         cpu_.d[1] = result.denominator;
         cpu_.d[6] = result.wall_fraction_product;
@@ -802,12 +805,12 @@ private:
         cpu_.a[7] += 8;
         const auto response = xtr_wall_response(cpu_.a[6]);
         if (response != XTR_WALL_REBOUND) {
-            if (trace_wall_) ++wall_stops_;
+            if (trace_contacts_) ++wall_stops_;
             if (response == XTR_WALL_RESET) call(0x9151f0);
             cpu_.pc = 0x915210; // Original restoration of the last accepted position.
             return;
         }
-        if (trace_wall_) ++wall_rebounds_;
+        if (trace_contacts_) ++wall_rebounds_;
 
         const auto rebound = xtr_wall_rebound(runtime_.read16(car + 0x64), runtime_.read16(car + 0xc8));
         const auto heading = runtime_.read16(car + 0x5a);
@@ -829,6 +832,36 @@ private:
         cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | (rebound.residual ? normal : heading);
         cpu_.x = move.z_carry;
         cpu_.pc = 0x913a62; // Sweep the new path once, with the retry context set.
+    }
+
+    void test_car_contact() {
+        const auto car = cpu_.a[4], other = cpu_.a[1];
+        cpu_.pc = 0x9141a4; // The original car loop still selects the next peer.
+        if (car == other) return;
+        const auto contact = xtr_car_contact({cpu_.d[0], cpu_.d[1]},
+                                             {runtime_.read32(other + 0x6c), runtime_.read32(other + 0x70)},
+                                             static_cast<u16>(cpu_.d[4]), runtime_.read16(other + 0x7c));
+        if (!contact.overlap) return;
+
+        cpu_.d[5] = contact.distance_squared;
+        cpu_.d[2] = contact.z_squared;
+        cpu_.d[3] = contact.radius_squared;
+        const auto height = xtr_car_height_contact(
+            runtime_.read16(car + 0x78), runtime_.read16(car + 0x80),
+            runtime_.read16(other + 0x78), runtime_.read16(other + 4),
+            runtime_.read16(other + 8), contact.extend);
+        if (height.changed_difference)
+            cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | height.difference;
+        cpu_.x = height.extend;
+        if (trace_contacts_ && height.action != XTR_CARS_PASS) ++car_contacts_;
+        switch (height.action) {
+        case XTR_CARS_PASS: break;
+        case XTR_CARS_SAME_LEVEL: cpu_.pc = 0x913fac; break;
+        case XTR_CARS_SELF_HIGHER: cpu_.pc = 0x913e94; break;
+        case XTR_CARS_HOLD_POSITION: cpu_.pc = 0x915210; break;
+        case XTR_CARS_OTHER_DESCENDING: cpu_.pc = 0x913db4; break;
+        case XTR_CARS_OTHER_RISING: cpu_.pc = 0x913d98; break;
+        }
     }
 
     void propose_race_position() {
@@ -954,6 +987,7 @@ private:
         case 0x916b24: apply_ground_effect(); return true;
         case 0x913b3a: test_wall_contact(); return true;
         case 0x913c26: respond_to_wall_contact(); return true;
+        case 0x913cf6: test_car_contact(); return true;
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x917816:
@@ -1192,7 +1226,8 @@ private:
     unsigned wall_contacts_ = 0;
     unsigned wall_rebounds_ = 0;
     unsigned wall_stops_ = 0;
-    bool trace_wall_ = false;
+    unsigned car_contacts_ = 0;
+    bool trace_contacts_ = false;
 };
 
 void screenshot(const fs::path& out, const xtr::Screen& screen) {
@@ -1387,7 +1422,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         }
     }
     if (view) std::printf("%u Race frames presented through SDL\n", race_presents);
-    frontend.report_wall_contacts();
+    frontend.report_contacts();
     std::printf("%u Race frames. Executed %llu translated blocks with no interpreter or chipset\n",
                 frontend.race_frames(),
                 static_cast<unsigned long long>(frontend.blocks()));
