@@ -137,7 +137,21 @@ at `$916b36`.
 The unit test covers every material dispatch code. The Road Circuit
 comparison matched the pre-lift frames and PCM through 580 consecutive
 fields, and the Floating City Single Race still finished, saved and
-reloaded.
+reloaded. The full Tortoise Cup matched its pre-lift controls, event
+timeline, lap save and final trophy screen.
+
+## Swept wall contact
+
+`src/race_wall.c` replaces `$913b3a–$913c16`. It does the original
+coarse bounding checks and integer segment intersection, with inclusive
+endpoints and no hit for parallel or collinear lines. Wall list traversal,
+checkpoint tags, car-to-car contact and the response to a blocking wall
+still use their original code. The replay can count detected blocking
+wall contacts with `XTR_TEST_WALL_TRACE=1`.
+
+The steering sweep observed two blocking contacts in its 651-field
+comparison window. Both builds produced the same composed frames,
+indexed buffers, recorded state and PCM through that window.
 
 ## Still translated
 

@@ -11,7 +11,8 @@ the not-yet-lifted original menu and race logic. The app does not run a
 CPU interpreter or Amiga chipset. The SDL window, direct chunky
 presentation and keyboard mapping live in C, as do the starting lights,
 launch boost, race field clock, input cooldown, Single Race picker,
-lap-record decisions, sound effects scheduling, steering and throttle. See
+lap-record decisions, sound effects scheduling, steering, throttle,
+traction, position integration, surface effects and wall intersection. See
 [decompilation status](DECOMPILATION.md) for the C boundaries and checks.
 
 ## Build and play

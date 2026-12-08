@@ -11,6 +11,7 @@
 #include "race_surface.h"
 #include "race_motion.h"
 #include "race_ground.h"
+#include "race_wall.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -51,6 +52,7 @@ public:
              bool deterministic_replay, fs::path save_dir = {})
         : ram_(0xffffffff), runtime_(ram_, RuntimeConfig{.unknown_target = UnknownTargetPolicy::Fatal}),
           art_(art), art_path_(art) {
+        trace_wall_ = deterministic_replay && std::getenv("XTR_TEST_WALL_TRACE");
         ram_.set_strict_unmapped(true);
         ram_.add_ram(0, 0x200000, RegionKind::Fast);
         ram_.add_ram(0x200000, 0x800000, RegionKind::Fast);
@@ -158,6 +160,9 @@ public:
     bool race_started() const noexcept { return race_started_; }
     bool race_paused() const { return race_started_ && ram_.peek16(0x8e151c) == 1; }
     unsigned race_frames() const noexcept { return race_frames_; }
+    void report_wall_contacts() const {
+        if (trace_wall_) std::printf("%u blocking wall contacts\n", wall_contacts_);
+    }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
     void controller_probe(unsigned field) const {
@@ -745,6 +750,26 @@ private:
         }
     }
 
+    void test_wall_contact() {
+        const auto wall = cpu_.a[5];
+        const XtrWall segment{{runtime_.read16(wall), runtime_.read16(wall + 2)},
+                              {runtime_.read16(wall + 4), runtime_.read16(wall + 6)},
+                              runtime_.read16(wall + 0x0a), runtime_.read16(wall + 0x0c)};
+        const auto result = xtr_wall_contact({static_cast<u16>(cpu_.d[2]), static_cast<u16>(cpu_.d[3])},
+                                             {static_cast<u16>(cpu_.d[4]), static_cast<u16>(cpu_.d[5])}, segment);
+        if (!result.hit) {
+            cpu_.pc = 0x913b28; // Advance the same wall list, including its terminator.
+            return;
+        }
+        if (trace_wall_ && !runtime_.read8(wall + 0x0e)) ++wall_contacts_;
+        cpu_.d[0] = result.wall_fraction;
+        cpu_.d[1] = result.denominator;
+        cpu_.d[6] = result.wall_fraction_product;
+        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | result.x_from_wall;
+        cpu_.x = result.extend;
+        cpu_.pc = 0x913c26; // Original checkpoint gate or physical wall response.
+    }
+
     void propose_race_position() {
         const auto car = cpu_.a[4];
         constexpr u32 vector_table = 0x8e2d7c;
@@ -866,6 +891,7 @@ private:
         case 0x9162d8: integrate_steering(); return true;
         case 0x916704: follow_race_surface(); return true;
         case 0x916b24: apply_ground_effect(); return true;
+        case 0x913b3a: test_wall_contact(); return true;
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x917816:
@@ -1101,6 +1127,8 @@ private:
     std::optional<xtr::LiveRaceDisplay> race_display_;
     std::vector<u8> race_frame_;
     unsigned race_frames_ = 0;
+    unsigned wall_contacts_ = 0;
+    bool trace_wall_ = false;
 };
 
 void screenshot(const fs::path& out, const xtr::Screen& screen) {
@@ -1295,6 +1323,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         }
     }
     if (view) std::printf("%u Race frames presented through SDL\n", race_presents);
+    frontend.report_wall_contacts();
     std::printf("%u Race frames. Executed %llu translated blocks with no interpreter or chipset\n",
                 frontend.race_frames(),
                 static_cast<unsigned long long>(frontend.blocks()));
