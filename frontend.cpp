@@ -710,6 +710,16 @@ private:
             }
             break;
         }
+        case 0x91fdb6:
+            // Both IRQ callers treat the scheduler registers as scratch.
+            // The active IRQ runs the field clock next; the paused IRQ
+            // restores its saved registers immediately after this call.
+            cpu_.z = !(runtime_.read8(0x920300) & 2);
+            if (!cpu_.z) {
+                race_audio_.update(runtime_);
+                cpu_.a[6] = 0xdff000;
+            }
+            break;
         case 0x92010e: // Publish the original sound-effect voices without DMA or a CIA timer.
             race_audio_.commit(runtime_);
             cpu_.a[6] = 0xdff000;

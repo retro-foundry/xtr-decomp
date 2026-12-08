@@ -55,6 +55,21 @@ record, reloaded it from disk in a new process and started Floating City 2.
 Its checkpoint states, composed images, indexed buffers and saved lap table
 matched the pre-lift build byte for byte.
 
+## Race effects scheduler
+
+`src/race_sfx.c` replaces the complete effects tick at `$91fdb6` through
+`$92010a`. It keeps the original ordering of free-channel sampling,
+one-shot expiry, engine pitch and restart, per-car effects and the global
+cue. The C++ bridge retains the loaded bank and original RAM records while
+the native mixer uses the resulting voices directly. Sample loading,
+tracker music and the background track-audio toggle are separate.
+
+Two comparisons against `a2394f0` matched all 1,231 sampled fields
+and both PCM windows. The retained Amiga audio witness independently
+verified the 29 loaded descriptors, four countdown waves and the engine
+loop. The pause regression verified that the engine stays audible while
+the car and clock are paused, then exercised resume and a second race.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

@@ -78,7 +78,7 @@ def build_native(args):
         options.append(f'-DSDL2_DIR={args.sdl2_dir.resolve()}')
     run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
     tests = ['xtr_launch_input_test', 'xtr_race_clock_test', 'xtr_lap_record_test',
-             'xtr_track_picker_test'] if args.test else []
+             'xtr_track_picker_test', 'xtr_race_sfx_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:
