@@ -3,6 +3,7 @@
 #include "frontend_init_contract.hpp"
 #include "frontend_services.hpp"
 #include "launch_input.h"
+#include "race_clock.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -400,6 +401,99 @@ private:
         cpu_.pc = 0x91c97e;
     }
 
+    void tick_launch_boost() {
+        const auto car = cpu_.a[4];
+        const auto old_ticks = runtime_.read16(car + 8);
+        XtrLaunchInput input{runtime_.read16(car + 4), 0, old_ticks};
+        const bool active = xtr_launch_boost_tick(&input);
+        sem::sub<16>(cpu_, old_ticks, 1);
+        runtime_.write16(car + 8, input.timer);
+        if (!active) {
+            runtime_.write16(car + 4, input.mode);
+            sem::logic_flags16(cpu_, input.mode);
+        }
+        cpu_.pc = 0x916704;
+    }
+
+    void tick_race_clock() {
+        XtrRaceClock clock{runtime_.read32(0x8e14ca), runtime_.read16(0x8e14ac),
+                           runtime_.read16(0x8e14aa), runtime_.read16(0x8e14a8),
+                           runtime_.read16(0x912c14)};
+        const auto old_field = clock.field_in_second;
+        const auto old_cooldown = clock.input_cooldown;
+        xtr_race_clock_tick(&clock);
+        runtime_.write32(0x8e14ca, clock.fields);
+        runtime_.write16(0x8e14ac, clock.field_in_second);
+        if (old_field == 49) {
+            runtime_.write16(0x8e14a8, clock.frames_last_second);
+            runtime_.write16(0x8e14aa, clock.frames_this_second);
+        }
+        sem::add<16>(cpu_, old_field, 1);
+        sem::logic_flags16(cpu_, old_cooldown);
+        if (!cpu_.n) {
+            runtime_.write16(0x912c14, clock.input_cooldown);
+            sem::sub<16>(cpu_, old_cooldown, 1);
+        }
+        cpu_.pc = runtime_.pop32(cpu_);
+    }
+
+    void tick_countdown() {
+        const auto phase = static_cast<std::int16_t>(cpu_.d[0]);
+        if (phase < -2 || phase > 5)
+            throw FatalError{"invalid XTR countdown phase", cpu_.pc};
+        const auto old_ticks = runtime_.read16(0x90ecc6);
+        const auto old_y = runtime_.read32(0x91b722);
+        const auto old_extra_y = runtime_.read8(0x91b726);
+        XtrCountdown countdown{phase, old_ticks, old_y, old_extra_y};
+        const auto update = xtr_countdown_tick(&countdown);
+
+        // Maintain the caller's 68k state while this part of the IRQ still
+        // runs translated. Original subtitle and palette routines keep
+        // their live pointers. The C rule owns phases, durations and cues.
+        cpu_.a[0] = runtime_.read32(0x91c738 + 4 * phase);
+        if (phase == 4 || phase < 0) {
+            if (phase == -1) sem::sub<32>(cpu_, old_y, 0x01010101);
+            else sem::add<32>(cpu_, old_y, 0x01010101);
+            runtime_.write32(0x91b722, countdown.light_y);
+            if (phase == -2) {
+                sem::add<8>(cpu_, old_extra_y, 1);
+                runtime_.write8(0x91b726, countdown.extra_light_y);
+            }
+            call(0x91b634);
+            sem::cmp<32>(cpu_, countdown.light_y, phase == -1 ? 0x20202020 : 0x40404040);
+        } else {
+            sem::sub<16>(cpu_, old_ticks, 1);
+            runtime_.write16(0x90ecc6, static_cast<u16>(old_ticks - 1u));
+        }
+        if (countdown.phase != phase) {
+            runtime_.write16(0x90ecc4, static_cast<u16>(countdown.phase));
+            sem::logic_flags16(cpu_, static_cast<u16>(countdown.phase));
+        }
+        switch (update.action) {
+        case XTR_COUNTDOWN_INSTALL_LIGHTS:
+            cpu_.pc = 0x91c762; // Remaining palette save / native presentation bridge.
+            return;
+        case XTR_COUNTDOWN_SHOW_SIGNAL:
+            runtime_.write16(0x90ecc6, countdown.ticks);
+            cpu_.d[0] = update.signal;
+            sem::logic_flags<32>(cpu_, update.signal);
+            call(0x91c9aa);
+            if (countdown.phase == 0) {
+                sem::logic_flags16(cpu_, runtime_.read16(0x8e1410));
+                if (!cpu_.z) call(0x91fcfa);
+            }
+            cpu_.d[0] = (cpu_.d[0] & 0xffffff00u) | update.cue;
+            sem::logic_flags<8>(cpu_, update.cue);
+            cpu_.pc = 0x91c98a; // Tail call to the original cue queue.
+            return;
+        case XTR_COUNTDOWN_RESTORE_LIGHTS:
+            cpu_.pc = 0x91c8ae; // Ready flag and palette restoration.
+            return;
+        default:
+            cpu_.pc = runtime_.pop32(cpu_);
+        }
+    }
+
     bool native() {
         if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
         switch (cpu_.pc) {
@@ -453,6 +547,15 @@ private:
         case 0x91ab6c: cpu_.pc = 0x91ab74; return true;
         case 0x91ab7e: cpu_.pc = 0x91ab84; return true;
         case 0x91dd32: cpu_.pc = 0x91dda6; return true; // Identical ready/countdown write tail, without plane pointer writes.
+        case 0x91ddb6:
+            tick_race_clock();
+            return true;
+        case 0x91c726:
+            tick_countdown();
+            return true;
+        case 0x9166e8:
+            tick_launch_boost();
+            return true;
         case 0x91c942:
             launch_input();
             return true;

@@ -1,0 +1,85 @@
+"""Compare consecutive SDL port builds, field by field, on an identical tape."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def capture(exe, args, output):
+    env = {**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'}
+    if args.audio_from is not None:
+        env['XTR_TEST_AUDIO_FROM'] = str(args.audio_from)
+    else:
+        env.pop('XTR_TEST_AUDIO_FROM', None)
+    env.pop('XTR_TEST_SAVE_DIR', None)
+    data = args.data.resolve()
+    cmd = [exe.resolve(), data / 'FrontEnd.xtrp', data / 'assets', data / 'art',
+           '--replay', args.tape.resolve(), str(args.start), output,
+           *map(str, range(args.first, args.last + 1))]
+    run = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=90)
+    (output / 'replay.log').write_text(run.stdout + run.stderr, encoding='utf8')
+    return run.returncode, run.stdout
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ('baseline', 'candidate', 'data', 'tape', 'output'):
+        parser.add_argument('--' + option, required=True, type=Path)
+    for option in ('start', 'first', 'last'):
+        parser.add_argument('--' + option, required=True, type=int)
+    parser.add_argument('--audio-from', type=int)
+    args = parser.parse_args()
+    if not 0 <= args.start < args.first <= args.last <= 50000 or args.last - args.first >= 725:
+        parser.error('Use an ordered replay window of at most 725 fields')
+    if args.audio_from is not None and not max(args.start + 1, args.last - 649) <= args.audio_from <= args.last:
+        parser.error('Use an audio window of at most 650 fields')
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    report = {
+        'baseline_sha256': digest(args.baseline), 'candidate_sha256': digest(args.candidate),
+        'input_sha256': digest(args.tape), 'range': [args.first, args.last],
+    }
+    with tempfile.TemporaryDirectory(dir=output, prefix='frames-') as scratch:
+        scratch = Path(scratch)
+        folders = (scratch / 'baseline', scratch / 'candidate')
+        for label, exe, folder in zip(('baseline', 'candidate'), (args.baseline, args.candidate), folders):
+            folder.mkdir()
+            code, stdout = capture(exe, args, folder)
+            shutil.copyfile(folder / 'replay.log', output / f'{label}.log')
+            if code:
+                raise RuntimeError(f'{label} replay exited {code}. See {output / (label + ".log")}')
+            report[f'{label}_runtime'] = stdout.strip().splitlines()[-1]
+
+        hashes = []
+        for folder in folders:
+            hashes.append({p.name: digest(p) for p in folder.iterdir() if p.name != 'replay.log'})
+        pictures = sum(name.endswith('.ppm') for name in hashes[0])
+        if pictures != args.last - args.first + 1 or not any(name.endswith('.idx') for name in hashes[0]):
+            raise RuntimeError('Reference replay did not capture the requested race field window')
+        if args.audio_from is not None and 'race-s16le.pcm' not in hashes[0]:
+            raise RuntimeError('Reference replay did not capture the requested audio')
+        different = sorted(name for name in hashes[0].keys() | hashes[1].keys()
+                           if hashes[0].get(name) != hashes[1].get(name))
+        report['artifacts'] = len(hashes[0])
+        report['differences'] = different
+        for name in different[:3]:
+            for folder in folders:
+                if (folder / name).is_file():
+                    shutil.copyfile(folder / name, output / f'{folder.name}-{name}')
+        (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf8')
+        if different:
+            raise RuntimeError(f'{len(different)} comparisons differ. First result is {different[0]}')
+    print(f'{pictures} consecutive fields and {report["artifacts"]} replay artifacts match')
+
+
+if __name__ == '__main__':
+    main()

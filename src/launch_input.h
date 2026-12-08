@@ -23,6 +23,7 @@ typedef enum {
 } XtrLaunchEdge;
 
 XtrLaunchEdge xtr_launch_input(XtrLaunchInput *input, bool accelerator, int16_t countdown, int16_t ticks);
+bool xtr_launch_boost_tick(XtrLaunchInput *input);
 
 #ifdef __cplusplus
 }

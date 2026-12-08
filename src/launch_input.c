@@ -20,3 +20,12 @@ XtrLaunchEdge xtr_launch_input(XtrLaunchInput *input, bool accelerator, int16_t 
     input->timer = 220;
     return XTR_LAUNCH_BOOST;
 }
+
+/* The zero tick still uses boost mode. It expires at the first negative tick. */
+bool xtr_launch_boost_tick(XtrLaunchInput *input)
+{
+    if (!(--input->timer & 0x8000u))
+        return true;
+    input->mode = 0;
+    return false;
+}

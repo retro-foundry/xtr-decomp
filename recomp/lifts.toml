@@ -1,0 +1,27 @@
+# Half-open spans omitted from generated code. The boundaries refer to the
+# immutable canonical Road Circuit layout checked by baseline.json.
+
+[[lift]]
+name = "launch boost expiry"
+source = "src/launch_input.c"
+spans = [{start = 0x9166e8, end = 0x9166f4}]
+
+[[lift]]
+name = "countdown phase and signal scheduler"
+source = "src/race_clock.c"
+spans = [
+    {start = 0x91c726, end = 0x91c730},
+    {start = 0x91c750, end = 0x91c762},
+    {start = 0x91c7b6, end = 0x91c8ae},
+    {start = 0x91c8f8, end = 0x91c926},
+]
+
+[[lift]]
+name = "per-car accelerator edge"
+source = "src/launch_input.c"
+spans = [{start = 0x91c942, end = 0x91c97e}]
+
+[[lift]]
+name = "race field clock and input cooldown"
+source = "src/race_clock.c"
+spans = [{start = 0x91ddb6, end = 0x91ddf2}]

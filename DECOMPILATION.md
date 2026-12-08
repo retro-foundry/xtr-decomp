@@ -1,0 +1,36 @@
+# XTR decompilation status
+
+The standalone game still links statically translated code alongside C.
+The C implementations are authoritative at the addresses in
+`recomp/lifts.toml`. The standalone builder checks those addresses are not
+emitted as runnable blocks. The original banks remain unchanged as evidence
+and because the game still uses data in those banks. Addresses below are
+from the canonical Road Circuit layout.
+
+## Race startup and field timing
+
+| Subsystem | Source | Original behaviour retained |
+| --- | --- | --- |
+| Race field clock | `src/race_clock.c` | At `$91ddb6`, advances the field counter, moves the publication count into the previous-second bucket every 50 fields, and expires the raw-key cooldown at minus one. |
+| Starting lights | `src/race_clock.c` | The original phase dispatcher at `$91c726` runs the initial delay, head-up display movement, 3/2/1 and green durations, then two fades. The four cue IDs are 24 through 27. The original palette update, cue sink, and display pointer helpers still run translated. |
+| Boost | `src/launch_input.c` | At `$91c942`, an accelerator edge with at most six ticks remaining on red 1 engages mode 10 for 220 ticks. At `$9166e8`, boost is still active at tick zero and expires at minus one. The car loop and ordinary physics still run translated. |
+
+Validation compared 700 consecutive Road Circuit fields with build
+`1ca4c4b` using the same tape and assets. All 2,051 artifacts matched,
+including composed frames, indexed race output, telemetry and the sampled
+PCM window. The existing integration checks exercise 25 accelerator
+scenarios across Single Race and Cup. The original comparison and
+countdown witnesses are retained in the framework's XTR analysis.
+
+Use `scripts/verify_lift_replay.py --help` to rerun the field comparison
+with a pre-lift executable and the same project tape. Keep verification
+output under the ignored native build directory.
+
+## Still translated
+
+Most of the FrontEnd and track loader, the race setup and car simulation,
+AI, collision, renderer, lap and cup progression, and portions of the sound
+scheduler still use original recompiled blocks. Each can move independently
+as its data and call boundaries are established. The source port is complete
+only when the game no longer needs generated gameplay code to build or run
+and the original modes have coverage.

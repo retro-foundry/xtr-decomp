@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import tomllib
 
@@ -37,10 +38,57 @@ def hunks(path):
     return [(base, payload) for base, _, payload in entries]
 
 
+def lifted_spans():
+    spec = tomllib.loads((ROOT / 'recomp/lifts.toml').read_text(encoding='utf8'))
+    spans = []
+    for lift in spec['lift']:
+        if not (ROOT / lift['source']).is_file():
+            raise ValueError(f'Missing C source for {lift["name"]}')
+        spans.extend((span['start'], span['end']) for span in lift['spans'])
+    spans.sort()
+    for index, (start, end) in enumerate(spans):
+        if start >= end or (start | end) & 1 or (index and start < spans[index - 1][1]):
+            raise ValueError(f'Invalid or overlapping lift span at {start:#x}')
+    return spans
+
+
+def in_lifts(pc, spans):
+    return any(start <= pc < end for start, end in spans)
+
+
+def exclude_lifts(recipe, code, spans):
+    original_entries = code['entry_points']
+    ranges = [(region['start'], region['end']) for region in code['range']]
+    for lo, hi in spans:
+        if lo not in original_entries or not any(lo < end and hi > start for start, end in ranges):
+            raise ValueError(f'Lift {lo:#x}:{hi:#x} does not start on a translation entry')
+    head, _ = recipe.split('\n[[code.range]]\n', 1)
+    entries = ', '.join(hex(pc) for pc in original_entries if not in_lifts(pc, spans))
+    head, substitutions = re.subn(r'^entry_points\s*=.*$', f'entry_points = [{entries}]', head, flags=re.M)
+    if substitutions != 1:
+        raise ValueError('Unexpected translation entry-list layout')
+    remaining = []
+    for start, end in ranges:
+        for lo, hi in spans:
+            if lo >= end:
+                break
+            if hi <= start:
+                continue
+            if start < lo:
+                remaining.append((start, lo))
+            start = hi
+        if start < end:
+            remaining.append((start, end))
+    return head + '\n' + ''.join(
+        f'\n[[code.range]]\nstart = {start:#x}\nend = {end:#x}\n' for start, end in remaining
+    )
+
+
 def prepare(out):
     baseline = json.loads((ROOT / 'recomp/baseline.json').read_text(encoding='utf8'))
-    recipe = (ROOT / 'recomp/frontend.toml').read_bytes()
-    banks = tomllib.loads(recipe.decode('utf8'))['snapshot']['bank']
+    recipe = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
+    configuration = tomllib.loads(recipe)
+    banks = configuration['snapshot']['bank']
     front = hunks(ROOT / 'data/FrontEnd.xtrp')
     race = hunks(ROOT / 'data/Race.xtrp')
     out.mkdir(parents=True, exist_ok=True)
@@ -58,7 +106,8 @@ def prepare(out):
             raise ValueError(f'XTR translation bank no longer matches its receipt: {name}')
         (out / name).write_bytes(payload)
     manifest = out / 'frontend.toml'
-    manifest.write_bytes(recipe)
+    manifest.write_text(exclude_lifts(recipe, configuration['code'], lifted_spans()),
+                        encoding='utf8', newline='\n')
     return manifest
 
 

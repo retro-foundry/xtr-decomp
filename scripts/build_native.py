@@ -4,10 +4,11 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
-from prepare_recomp import ROOT, prepare
+from prepare_recomp import ROOT, in_lifts, lifted_spans, prepare
 
 
 def run(*command, cwd=ROOT):
@@ -64,6 +65,11 @@ def build_native(args):
     manifest = prepare(build / 'contract')
     fragment = build / 'fragment'
     run(arecomp, 'fragment', manifest, '--output', fragment)
+    spans = lifted_spans()
+    table = (fragment / 'generated/block_table.cpp').read_text(encoding='utf8')
+    blocks = re.findall(r'\{0x([0-9a-f]+)u,\s*&block_', table)
+    if not blocks or any(in_lifts(int(pc, 16), spans) for pc in blocks):
+        raise RuntimeError('Generated block table does not respect the C lift boundaries')
     native = build / 'native'
     options = [f'-DXTR_FRAMEWORK_DIR={framework}', f'-DXTR_FRONTEND_ROUTE_FRAGMENT_DIR={fragment}',
                f'-DXTR_FRONTEND_ROUTE_CONTRACT_DIR={ROOT / "recomp"}',
@@ -71,7 +77,8 @@ def build_native(args):
     if args.sdl2_dir:
         options.append(f'-DSDL2_DIR={args.sdl2_dir.resolve()}')
     run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
-    targets = ['xtr_frontend', 'xtr_launch_input_test'] if args.test else ['xtr_frontend']
+    tests = ['xtr_launch_input_test', 'xtr_race_clock_test'] if args.test else []
+    targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:
         run('ctest', '--test-dir', native, '--output-on-failure')
@@ -90,7 +97,7 @@ def main():
     parser.add_argument('--sdl2-dir', type=Path, help='Directory containing SDL2Config.cmake or sdl2-config.cmake')
     parser.add_argument('--cc', help='C compiler passed to CMake')
     parser.add_argument('--cxx', help='C++ compiler passed to CMake')
-    parser.add_argument('--test', action='store_true', help='Also run the lifted C unit test')
+    parser.add_argument('--test', action='store_true', help='Also run the lifted C unit tests')
     parser.add_argument('--jobs', type=int, default=min(os.cpu_count() or 1, 12))
     args = parser.parse_args()
     if args.jobs < 1:

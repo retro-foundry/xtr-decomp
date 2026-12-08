@@ -23,5 +23,10 @@ int main(void)
     input = (XtrLaunchInput){0};
     if (xtr_launch_input(&input, true, 1, 6) != XTR_LAUNCH_BOOST)
         return fputs("the six-tick boundary is inclusive\n", stderr), 1;
+    for (unsigned tick = 220; tick > 0; --tick)
+        if (!xtr_launch_boost_tick(&input) || input.timer != tick - 1 || input.mode != 10)
+            return fputs("boost must stay active through tick zero\n", stderr), 1;
+    if (xtr_launch_boost_tick(&input) || input.timer != UINT16_MAX || input.mode != 0 || input.latch != 1)
+        return fputs("boost expires at minus one without changing the latch\n", stderr), 1;
     return 0;
 }

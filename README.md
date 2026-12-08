@@ -9,10 +9,9 @@ This is a recompilation-first port. `frontend.cpp` and the native modules
 implement the host, while C++ blocks generated at build time still run
 the not-yet-lifted original menu and race logic. The app does not run a
 CPU interpreter or Amiga chipset. The SDL window, direct chunky
-presentation and keyboard mapping live in C. The first lifted game
-routine is the per-car launch-boost input rule, in `src/launch_input.c`.
-Further routines will move into readable C while preserving the original
-behaviour.
+presentation and keyboard mapping live in C, as do the starting lights,
+launch boost, race field clock and input cooldown. See
+[decompilation status](DECOMPILATION.md) for the C boundaries and checks.
 
 ## Build and play
 
@@ -30,7 +29,7 @@ On Linux with SDL2 installed in the standard location, run
 `python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
 The output keeps the game data beside the executable. Arrow keys steer
 and accelerate, Space or Enter confirms, and Escape pauses during a race.
-Pass `--test` to build and run the launch-input unit test as well.
+Pass `--test` to build and run the C unit tests as well.
 
 The build uses the parent framework when checked out as its submodule.
 A standalone clone fetches only the pinned `baseline-toolchain` branch
@@ -42,7 +41,8 @@ interpreter and chipset even though the build-time recompiler supports them.
 
 `recomp/frontend.toml` specifies the baseline's instruction boundaries.
 The builder reconstructs and checks its code banks from the bundled
-program data and track loader, then emits translation into ignored `build/`.
+program data and track loader, excludes the C boundaries listed in
+`recomp/lifts.toml`, then emits the remaining code into ignored `build/`.
 `recomp/assets.json` records the supplied archive and bundled data hashes.
 The bundle excludes emulator captures, saves, the source LHA and ROMs.
 
