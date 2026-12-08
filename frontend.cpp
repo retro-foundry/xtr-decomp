@@ -228,7 +228,7 @@ public:
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
-    void controller_probe(unsigned field) const {
+    std::string course_name() const {
         std::string course;
         const u32 name = ram_.peek32(0x878556);
         if (name >= 0x200000 && name < 0xa00000 - 32) {
@@ -238,6 +238,33 @@ public:
                 course.push_back(static_cast<char>(ch));
             }
         }
+        return course;
+    }
+
+    void write_crash_context(std::ostream& out) const {
+        const auto course = course_name();
+        out << "Course: " << (course.empty() ? "(none)" : course) << '\n'
+            << "Engine class: " << ram_.peek16(0x8785f4) << "  Menu state: " << ram_.peek16(0x876894) << '\n'
+            << "Guest PC: $" << std::hex << cpu_.pc << "  Previous block: $" << runtime_.last_block()
+            << "  Last instruction: $" << runtime_.insn_pc() << '\n'
+            << "A4: $" << cpu_.a[4] << "  A7: $" << cpu_.a[7]
+            << "  Stack top: $" << ram_.peek32(cpu_.a[7]) << std::dec << '\n';
+        if (!race_started_) return;
+        out << "Race field: " << ram_.peek32(0x8e14b6) << "  Published frames: " << race_frames_ << '\n';
+        const auto count = std::min<unsigned>(8, ram_.peek16(0x8e1422));
+        for (unsigned i = 0; i < count; ++i) {
+            const u32 car = 0x8e16da + i * 0xe2;
+            out << "Car " << i + 1 << (ram_.peek16(car + 2) ? " human" : " CPU")
+                << "  mode " << ram_.peek16(car + 4) << "  surface effect " << ram_.peek16(car + 0x34)
+                << "  height " << static_cast<std::int16_t>(ram_.peek16(car + 6))
+                << "  item " << static_cast<std::int16_t>(ram_.peek16(car + 0x2c))
+                << "  position $" << std::hex << ram_.peek32(car + 0x6c)
+                << ",$" << ram_.peek32(car + 0x70) << std::dec << '\n';
+        }
+    }
+
+    void controller_probe(unsigned field) const {
+        const auto course = course_name();
         constexpr u32 player = 0x8e16da;
         auto race_word = [&](u32 address) -> int {
             return race_started_ ? static_cast<std::int16_t>(ram_.peek16(address)) : 0;
@@ -2853,6 +2880,26 @@ fs::path persistent_save_dir() {
     return utf8_path(path.get());
 }
 
+void retain_crash_report(const fs::path& directory, const Frontend* frontend,
+                          std::string_view reason, std::optional<u32> address = {}) noexcept {
+    if (directory.empty() || !frontend) return;
+    try {
+        fs::create_directories(directory);
+        const auto path = directory / "last-crash.txt";
+        std::ofstream out(path, std::ios::trunc);
+        out << "XTR crash report (v1)\n" << "Error: " << reason;
+        if (address) out << " at $" << std::hex << *address << std::dec;
+        out << '\n';
+        frontend->write_crash_context(out);
+        out.close();
+        if (!out) throw std::runtime_error("could not write last-crash.txt");
+        const auto display_path = path.u8string();
+        std::fprintf(stderr, "Saved XTR crash report to %s\n", reinterpret_cast<const char*>(display_path.c_str()));
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "Could not save XTR crash report - %s\n", error.what());
+    }
+}
+
 class SdlView {
 public:
     SdlView() : view_(xtr_sdl_view_create("Ultimate XTreme Racing | Arrows and Space",
@@ -3087,31 +3134,35 @@ int main(int argc, char** argv) {
                    "--controller-probe START END [--present]]\n", stderr);
         return 2;
     }
+    fs::path save;
+    std::unique_ptr<Frontend> frontend;
     try {
         if (bundled) {
             const char* base = SDL_GetBasePath();
             if (!base) throw sdl_error("Find bundled XTR data");
             const fs::path data = utf8_path(base) / "data";
-            auto frontend = std::make_unique<Frontend>(data / "FrontEnd.xtrp", data / "assets",
-                                                       data / "art", false, argc == 1 ? persistent_save_dir() : fs::path{});
+            if (argc == 1) save = persistent_save_dir();
+            frontend = std::make_unique<Frontend>(data / "FrontEnd.xtrp", data / "assets", data / "art", false, save);
             play(*frontend, argc == 3 ? number(argv[2]) : 0);
             return 0;
         }
-        fs::path save;
         if (probe) {
             if (const auto* path = std::getenv("XTR_TEST_SAVE_DIR")) save = utf8_path(path);
         } else if (window && argc == 4) save = persistent_save_dir();
-        auto frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], playback || probe, std::move(save));
+        frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], playback || probe, save);
         if (playback) replay(*frontend, argc, argv, present);
         else if (probe) probe_controller(*frontend, number(argv[5]), number(argv[6]), present);
         else play(*frontend, argc == 6 ? number(argv[5]) : 0);
         return 0;
     } catch (const FatalError& error) {
         std::fprintf(stderr, "%s at $%08x\n", error.reason, error.address);
+        retain_crash_report(save, frontend.get(), error.reason, error.address);
     } catch (const GuestFault& fault) {
         std::fprintf(stderr, "Unexpected FrontEnd memory access at $%08x\n", fault.address);
+        retain_crash_report(save, frontend.get(), fault.read ? "Invalid guest read" : "Invalid guest write", fault.address);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
+        retain_crash_report(save, frontend.get(), error.what());
     }
     return 1;
 }

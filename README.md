@@ -39,6 +39,11 @@ and let the icon at the upper left settle before using the pickup. Season
 coins are cash, not power-ups.
 Pass `--test` to build and run the C unit tests as well.
 
+If the game catches a fatal error, it saves the latest diagnostic as
+`last-crash.txt` in its save directory. On Windows this is
+`%APPDATA%\Retro Foundry\XTR`. The report includes the course, engine,
+game code location and car states, and is never sent automatically.
+
 The build uses the parent framework when checked out as its submodule.
 A standalone clone fetches only the pinned `baseline-toolchain` branch
 from this repository, using the same Git credentials as the clone.
