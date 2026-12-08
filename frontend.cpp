@@ -29,6 +29,7 @@
 #include "race_standings.h"
 #include "race_checkpoints.h"
 #include "race_results.h"
+#include "cup_grid.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -213,6 +214,9 @@ public:
         if (trace_standings_)
             std::printf("%u post-finish rollouts, %u primary and %u alternate result pages\n",
                         result_rollouts_, primary_results_, alternate_results_);
+        if (trace_standings_)
+            std::printf("%u Cup opponent presets, %u Cup grid reversals, %u Cup podium orders\n",
+                        cup_presets_, cup_grid_reversals_, cup_podium_orders_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -1232,6 +1236,50 @@ private:
         cpu_.pc = 0x91d428; // Resume the field's sound and clock work.
     }
 
+    void load_cup_opponent_presets() {
+        const auto cup = static_cast<u16>(cpu_.d[0]), round = static_cast<u16>(cpu_.d[1]);
+        const auto preset = static_cast<u16>(cpu_.d[2]);
+        for (u32 slot = 0; slot < 8; ++slot) {
+            const auto roster = 0x882d6c + slot * 0x22u;
+            if (runtime_.read16(roster)) continue;
+            const auto seat = runtime_.read16(roster + 2);
+            const auto variant = runtime_.read8(0x87e614 + xtr_cup_variant_offset(cup, round, preset, seat));
+            const auto copy = xtr_cup_driver_copy(seat, variant);
+            for (u32 offset = 0; offset < 44; ++offset)
+                runtime_.write8(0x883c3c + copy.target_offset + offset,
+                                  runtime_.read8(0x882e7c + copy.source_offset + offset));
+            if (trace_standings_) ++cup_presets_;
+        }
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void reverse_cup_grid() {
+        constexpr u32 grid = 0x883d9c;
+        const auto count = u32(static_cast<u16>(cpu_.d[0])) + static_cast<u16>(cpu_.d[1]) +
+                           static_cast<u16>(cpu_.d[2]);
+        std::vector<u16> order(count);
+        for (u32 i = 0; i < count; ++i)
+            order[i] = runtime_.read16(grid + i * 2u);
+        xtr_reverse_grid(order.data(), order.size());
+        for (u32 i = 0; i < count; ++i)
+            runtime_.write16(grid + i * 2u, order[i]);
+        if (trace_standings_) ++cup_grid_reversals_;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void order_cup_points() {
+        std::array<XtrCupPlace, 8> order;
+        for (u32 i = 0; i < order.size(); ++i) {
+            const auto driver = 0x882d6c + i * 0x22u;
+            order[i] = {driver, runtime_.read16(driver + 6)};
+        }
+        xtr_sort_cup_points(order.data(), order.size());
+        for (u32 i = 0; i < order.size(); ++i)
+            runtime_.write32(0x878314 + i * 4u, order[i].driver);
+        if (trace_standings_) ++cup_podium_orders_;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
     void turn_car(bool left) {
         const auto car = cpu_.a[4];
         XtrTurn turn{runtime_.read16(car + 0x52), runtime_.read16(car + 0x64),
@@ -1963,6 +2011,9 @@ private:
         case 0x916ecc: commit_race_position(); return true;
         case 0x91758a: update_race_progress(); return true;
         case 0x91d260: tick_race_results(); return true;
+        case 0x8861f8: load_cup_opponent_presets(); return true;
+        case 0x886402: reverse_cup_grid(); return true;
+        case 0x87309a: order_cup_points(); return true;
         case 0x91c942:
             launch_input();
             return true;
@@ -2218,6 +2269,7 @@ private:
     unsigned standings_updates_ = 0;
     unsigned forward_gates_ = 0, backward_gates_ = 0, completed_laps_ = 0, human_finishes_ = 0;
     unsigned result_rollouts_ = 0, primary_results_ = 0, alternate_results_ = 0;
+    unsigned cup_presets_ = 0, cup_grid_reversals_ = 0, cup_podium_orders_ = 0;
     std::array<std::vector<u16>, 3> ground_order_;
 };
 

@@ -314,6 +314,12 @@ finishing to the results menu matched the previous video, state and PCM
 through both notice pages. The complete Tortoise Cup and Floating City
 Single Race, including record reload, also passed.
 
+`src/cup_grid.c` replaces the FrontEnd routines that choose opponents
+by cup and round, reverse the grid between Cup races, and order the
+podium by signed points with stable ties. A 650-field replay through
+the start of round two matched the previous build. The full Tortoise
+Cup also matched through its next-round starts and final trophy.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

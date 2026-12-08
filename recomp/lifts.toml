@@ -13,6 +13,12 @@ spans = [{start = 0x873172, end = 0x87317e}, {start = 0x917816, end = 0x917848}]
 entries = [0x873172]
 
 [[lift]]
+name = "Cup opponent presets, next-round grids and podium order"
+source = "src/cup_grid.c"
+spans = [{start = 0x87309a, end = 0x8730de}, {start = 0x8861f8, end = 0x8862fa},
+         {start = 0x886402, end = 0x886468}]
+
+[[lift]]
 name = "wall grid traversal and collision sweep handoff"
 source = "src/race_wall.c"
 spans = [
