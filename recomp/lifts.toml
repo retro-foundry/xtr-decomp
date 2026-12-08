@@ -12,6 +12,16 @@ source = "src/lap_record.c"
 spans = [{start = 0x873172, end = 0x87317e}, {start = 0x917816, end = 0x917848}]
 
 [[lift]]
+name = "wall grid traversal and collision sweep handoff"
+source = "src/race_wall.c"
+spans = [
+    {start = 0x913a62, end = 0x913b3a},
+    {start = 0x913c16, end = 0x913c26},
+    {start = 0x913cde, end = 0x913cf6},
+]
+entries = [0x913a62, 0x913b28, 0x913cde]
+
+[[lift]]
 name = "swept car-to-wall intersection"
 source = "src/race_wall.c"
 spans = [{start = 0x913b3a, end = 0x913c16}]

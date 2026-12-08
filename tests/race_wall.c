@@ -7,9 +7,28 @@
     if (!(test)) { fprintf(stderr, "line %d: %s\n", __LINE__, #test); return EXIT_FAILURE; } \
 } while (0)
 #define POINT(x, z) ((XtrWallPoint){(uint16_t)(x), (uint16_t)(z)})
+#define POS(x, z) ((XtrRacePosition){(uint32_t)(x) << 17, (uint32_t)(z) << 17})
 
 int main(void)
 {
+    const uint32_t grid = 0x2000;
+    XtrWallSweep sweep = xtr_wall_sweep(grid, POS(20, 1030), POS(10, 1024));
+    CHECK(sweep.first_cell == grid && sweep.pending_words == 1 && !sweep.pending[0]);
+    CHECK(sweep.proposed.x == 20 && sweep.previous.z == 1024);
+    sweep = xtr_wall_sweep(grid, POS(260, 1030), POS(10, 1024));
+    CHECK(sweep.first_cell == grid && sweep.pending_words == 2 && sweep.pending[0] == grid + 16);
+    sweep = xtr_wall_sweep(grid, POS(260, 1280), POS(10, 1024));
+    CHECK(sweep.pending_words == 4 && sweep.pending[0] == grid + 0x210);
+    CHECK(sweep.pending[1] == grid + 0x200 && sweep.pending[2] == grid + 0x10 && !sweep.pending[3]);
+    sweep = xtr_wall_sweep(grid, POS(10, 1024), POS(260, 1280));
+    CHECK(sweep.first_cell == grid + 0x210 && sweep.pending[0] == grid);
+    CHECK(sweep.pending[1] == grid + 0x200 && sweep.pending[2] == grid + 0x10);
+    sweep = xtr_wall_sweep(grid, POS(10, 1280), POS(260, 1024));
+    CHECK(sweep.pending_words == 4 && sweep.pending[0] == grid + 0x200);
+    CHECK(sweep.pending[1] == grid + 0x210 && sweep.pending[2] == grid);
+    sweep = xtr_wall_sweep(grid, POS(0, 1023), POS(0, 1023));
+    CHECK(sweep.first_cell == grid - 0x200 && !sweep.pending[0]);
+
     const XtrWall vertical = {POINT(5, 0), POINT(5, 10), 5, 10};
     XtrWallContact hit = xtr_wall_contact(POINT(10, 5), POINT(0, 5), vertical);
     CHECK(hit.hit && hit.wall_fraction == (uint32_t)-50 && hit.denominator == (uint32_t)-100 && hit.extend);

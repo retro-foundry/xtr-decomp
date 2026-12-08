@@ -760,6 +760,54 @@ private:
         }
     }
 
+    void begin_wall_sweep() {
+        const auto car = cpu_.a[4];
+        const XtrRacePosition proposed{cpu_.d[0], cpu_.d[1]};
+        const XtrRacePosition previous{runtime_.read32(car + 0x6c), runtime_.read32(car + 0x70)};
+        const auto sweep = xtr_wall_sweep(runtime_.read32(0x8e1faa), proposed, previous);
+        runtime_.push32(cpu_, proposed.z);
+        runtime_.push32(cpu_, proposed.x);
+        const auto word = [&](unsigned reg, u16 value) {
+            cpu_.d[reg] = (cpu_.d[reg] & 0xffff0000u) | value;
+        };
+        word(2, sweep.proposed.x);
+        word(3, sweep.proposed.z);
+        word(4, sweep.previous.x);
+        word(5, sweep.previous.z);
+        cpu_.a[1] = 0x8e1524;
+        cpu_.a[2] = sweep.first_cell;
+        cpu_.a[3] = runtime_.read32(0x8e1fb2);
+        for (unsigned i = 0; i < sweep.pending_words; ++i)
+            runtime_.write32(cpu_.a[1] + 4 * i, sweep.pending[i]);
+        cpu_.pc = 0x913b28;
+    }
+
+    void next_wall_record() {
+        const auto id = runtime_.read8(cpu_.a[2]);
+        ++cpu_.a[2];
+        if (id == 0xff) {
+            // End of this cell's indices. Zero ends the pending-cell list.
+            cpu_.a[2] = runtime_.read32(cpu_.a[1]);
+            cpu_.a[1] += 4;
+            cpu_.pc = cpu_.a[2] ? 0x913b28 : 0x913cde;
+            return;
+        }
+        cpu_.d[0] = id * 2u;
+        cpu_.a[5] = cpu_.a[3] + id * 16u;
+        sem::logic_flags16(cpu_, cpu_.d[0]);
+        cpu_.x = 0;
+        cpu_.pc = 0x913b3a;
+    }
+
+    void finish_wall_sweep() {
+        cpu_.d[0] = runtime_.pop32(cpu_);
+        cpu_.d[1] = runtime_.pop32(cpu_);
+        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | (runtime_.read16(cpu_.a[4] + 0x7c) >> 1);
+        cpu_.a[1] = 0x8e16da;
+        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | sem::sub<16>(cpu_, runtime_.read16(0x8e1422), 1);
+        cpu_.pc = 0x913cf6; // Resume at the first peer in the original car list.
+    }
+
     void test_wall_contact() {
         const auto wall = cpu_.a[5];
         const XtrWall segment{{runtime_.read16(wall), runtime_.read16(wall + 2)},
@@ -1074,8 +1122,11 @@ private:
         case 0x9162d8: integrate_steering(); return true;
         case 0x916704: follow_race_surface(); return true;
         case 0x916b24: apply_ground_effect(); return true;
+        case 0x913a62: begin_wall_sweep(); return true;
+        case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;
         case 0x913c26: respond_to_wall_contact(); return true;
+        case 0x913cde: finish_wall_sweep(); return true;
         case 0x913cf6: test_car_contact(); return true;
         case 0x913d98: apply_airborne_car_contact(false, false); return true;
         case 0x913db4: apply_airborne_car_contact(false, true); return true;

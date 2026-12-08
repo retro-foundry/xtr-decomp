@@ -144,8 +144,10 @@ timeline, lap save and final trophy screen.
 
 `src/race_wall.c` replaces `$913b3a–$913c16`. It does the original
 coarse bounding checks and integer segment intersection, with inclusive
-endpoints and no hit for parallel or collinear lines. Wall list traversal
-and car-to-car contact are separate. The replay can count detected
+endpoints and no hit for parallel or collinear lines. The C sweep at
+`$913a62` selects the old cell first, adds the destination and both
+edge-sharing cells on a diagonal, and respects the original cell and
+wall-list terminators. The replay can count detected
 blocking wall contacts with `XTR_TEST_WALL_TRACE=1`.
 
 The steering sweep observed two blocking contacts in its 651-field
@@ -182,7 +184,9 @@ The mirrored airborne contacts at `$913d98`, `$913db4` and
 reflection and crash transition. The two original arena-credit tails
 still handle scoring after a crash. The unit test exercises both
 directions and the shield and crash cases. The Cup-opening frame/audio
-comparison and five-lap Floating City finish also passed.
+comparison and five-lap Floating City finish also passed. The full Cup
+input tape exercised three airborne crashes. It did not exercise the
+bounce and shield reflection arms, which have unit tests.
 
 ## Still translated
 

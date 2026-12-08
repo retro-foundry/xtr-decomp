@@ -3,12 +3,22 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "race_motion.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct { uint16_t x, z; } XtrWallPoint;
+typedef struct {
+    XtrWallPoint proposed, previous;
+    uint32_t first_cell;
+    uint32_t pending[4];
+    unsigned pending_words;
+} XtrWallSweep;
+
+XtrWallSweep xtr_wall_sweep(uint32_t grid, XtrRacePosition proposed, XtrRacePosition previous);
+
 typedef struct {
     XtrWallPoint start, end;
     uint16_t max_x, max_z;

@@ -5,6 +5,47 @@ static int signed_word(uint16_t value)
     return value & 0x8000u ? (int)value - 0x10000 : value;
 }
 
+static XtrWallPoint half_grid(XtrRacePosition point)
+{
+    return (XtrWallPoint){(uint16_t)(point.x >> 17), (uint16_t)(point.z >> 17)};
+}
+
+static uint32_t cell_at(uint32_t grid, XtrWallPoint point)
+{
+    const unsigned col = point.x >> 8, row = point.z >> 8;
+    /* The map addresses rows relative to row 4 and sign extends the
+     * doubled word index before scaling to the 16-byte cell records. */
+    const uint16_t word_index = (uint16_t)(2u * ((row - 4u) * 32u + col));
+    return grid + (uint32_t)(signed_word(word_index) * 8);
+}
+
+XtrWallSweep xtr_wall_sweep(uint32_t grid, XtrRacePosition proposed, XtrRacePosition previous)
+{
+    XtrWallSweep sweep = {.proposed = half_grid(proposed), .previous = half_grid(previous)};
+    sweep.first_cell = cell_at(grid, sweep.previous);
+    const uint32_t destination = cell_at(grid, sweep.proposed);
+    sweep.pending_words = 1; /* Always write the original zero terminator. */
+    if (destination == sweep.first_cell)
+        return sweep;
+
+    sweep.pending[0] = destination;
+    sweep.pending_words = 2;
+    const uint32_t delta = destination - sweep.first_cell;
+    const bool reversed = (delta & UINT32_C(0x80000000)) != 0;
+    const uint16_t separation = (uint16_t)(reversed ? 0u - delta : delta);
+    if (separation == 0x210 || separation == 0x1f0) {
+        const uint32_t high = reversed ? sweep.first_cell : destination;
+        const uint32_t low = reversed ? destination : sweep.first_cell;
+        /* A diagonal also examines its two edge-sharing cells, in the
+         * original order even when travelling back across the diagonal. */
+        const uint32_t neighbour = separation == 0x210 ? 16u : (uint32_t)-16;
+        sweep.pending[1] = high - neighbour;
+        sweep.pending[2] = low + neighbour;
+        sweep.pending_words = 4;
+    }
+    return sweep;
+}
+
 static int difference(uint16_t a, uint16_t b)
 {
     return signed_word((uint16_t)(a - (unsigned)b));
