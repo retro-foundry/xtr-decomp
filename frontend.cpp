@@ -16,6 +16,7 @@
 #include "race_car_impulse.h"
 #include "race_random.h"
 #include "race_ai.h"
+#include "race_ai_route.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -59,6 +60,7 @@ public:
           art_(art), art_path_(art) {
         trace_contacts_ = deterministic_replay &&
             (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"));
+        trace_ai_ = deterministic_replay && std::getenv("XTR_TEST_AI_TRACE");
         ram_.set_strict_unmapped(true);
         ram_.add_ram(0, 0x200000, RegionKind::Fast);
         ram_.add_ram(0x200000, 0x800000, RegionKind::Fast);
@@ -176,6 +178,9 @@ public:
                         air_bounces_, air_reflections_, air_crashes_);
             std::printf("%u close car crashes, %u contact spins\n", close_crashes_, contact_spins_);
         }
+        if (trace_ai_)
+            std::printf("%u computer driver gate advances, %u recoveries, %u item decisions\n",
+                        ai_gate_advances_, ai_recoveries_, ai_items_);
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
 
@@ -1039,6 +1044,61 @@ private:
         cpu_.pc = 0x914038;
     }
 
+    void update_ai_route() {
+        constexpr u32 random_seed = 0x91cd88;
+        const auto car = cpu_.a[4];
+        const auto seed = runtime_.read32(random_seed);
+        struct RouteTables {
+            Runtime& ram;
+            u32 gates, car;
+        } tables{runtime_, runtime_.read32(0x8e1fc2), car};
+        auto read_gate = [](void *context, u16 index) -> XtrAiGate {
+            const auto& t = *static_cast<RouteTables *>(context);
+            const auto offset = arecomp::sign_extend_16(static_cast<u16>(index * 2u)) * 8u;
+            const auto node = t.gates + offset;
+            return {t.ram.read16(node), t.ram.read16(node + 2), t.ram.read16(node + 4),
+                    t.ram.read16(node + 6), t.ram.read16(node + 8), t.ram.read16(node + 10),
+                    t.ram.read32(node + 12)};
+        };
+        auto read_item = [](void *context, u16 index) {
+            const auto& t = *static_cast<RouteTables *>(context);
+            return t.ram.read8(t.ram.read32(t.car + 0xba) + index);
+        };
+        XtrAiRoute route{
+            .car_x = runtime_.read16(car + 0x6c), .car_z = runtime_.read16(car + 0x70),
+            .node = runtime_.read16(car + 0xbe), .node_count = runtime_.read16(0x8e1fa0),
+            .target_x = 0, .target_z = 0,
+            .lane = runtime_.read16(car + 0xc4), .lane_range = runtime_.read16(car + 0xc6),
+            .route_confidence = runtime_.read16(car + 0xc8),
+            .reverse_ticks = runtime_.read16(car + 0xca), .gate_ticks = runtime_.read16(car + 0xcc),
+            .item = runtime_.read16(car + 0x20), .item_chance = runtime_.read16(car + 0xce),
+            .controls = 0, .race_ticks = runtime_.read32(0x8e14b6), .seed = seed,
+            .items_locked = runtime_.read16(0x90d730) != 0, .replace_item = false,
+        };
+        const auto action = xtr_ai_route(&route, read_gate, read_item, &tables);
+        if (trace_ai_) {
+            ai_gate_advances_ += action == XTR_AI_ADVANCE_GATE;
+            ai_recoveries_ += action == XTR_AI_RECOVER_ROUTE;
+            ai_items_ += (route.controls & 16u) != 0;
+        }
+        runtime_.write16(car + 0xcc, route.gate_ticks);
+        if (route.replace_item) {
+            runtime_.write16(car + 0x20, route.item);
+            runtime_.write16(car + 0x2c, route.item);
+        }
+        if (action == XTR_AI_ADVANCE_GATE) runtime_.write16(car + 0xbe, route.node);
+        if (action != XTR_AI_HOLD_TARGET) {
+            runtime_.write16(car + 0xc0, route.target_x);
+            runtime_.write16(car + 0xc2, route.target_z);
+            runtime_.write16(car + 0xc4, route.lane);
+            runtime_.write16(car + 0xc8, route.route_confidence);
+            runtime_.write16(car + 0xca, route.reverse_ticks);
+            runtime_.write32(random_seed, route.seed);
+        }
+        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | route.controls;
+        cpu_.pc = 0x9137d6;
+    }
+
     void drive_ai_car() {
         auto read_angle_word = [](void *context, int32_t offset) {
             return static_cast<Frontend *>(context)->runtime_.read16(0x8e38bcu + static_cast<u32>(offset));
@@ -1202,6 +1262,7 @@ private:
         case 0x9162d8: integrate_steering(); return true;
         case 0x916704: follow_race_surface(); return true;
         case 0x916b24: apply_ground_effect(); return true;
+        case 0x9135f6: update_ai_route(); return true;
         case 0x9137d6: drive_ai_car(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
@@ -1462,6 +1523,10 @@ private:
     unsigned close_crashes_ = 0;
     unsigned contact_spins_ = 0;
     bool trace_contacts_ = false;
+    unsigned ai_gate_advances_ = 0;
+    unsigned ai_recoveries_ = 0;
+    unsigned ai_items_ = 0;
+    bool trace_ai_ = false;
 };
 
 void screenshot(const fs::path& out, const xtr::Screen& screen) {

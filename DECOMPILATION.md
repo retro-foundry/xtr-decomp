@@ -209,10 +209,17 @@ table and retains the half-turn tie, dead zones, steering caps and braking
 thresholds. The 650-field Road Circuit comparison matched the pre-lift
 frames, state logs and PCM exactly.
 
+`src/race_ai_route.c` advances waypoints at `$9135f6`, tests the original
+gate crossings, picks the lane target and handles off-route recovery and
+item decisions. Its inline range-zero RNG uses the high seed word, as
+distinct from the callable gameplay RNG. The Road Circuit comparison
+exercised 24 advances over its 650-field window and matched the original
+compiled path's frames and audio. Recovery and item arms have C tests.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
-AI, obstacle and special crash effects, renderer, lap and cup progression,
+obstacle and special crash effects, renderer, lap and cup progression,
 and music logic still use original recompiled blocks. Each can move independently
 as its data and call boundaries are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run

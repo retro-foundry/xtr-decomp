@@ -106,6 +106,12 @@ source = "src/launch_input.c"
 spans = [{start = 0x91c942, end = 0x91c97e}]
 
 [[lift]]
+name = "computer driver gates, lane target and recovery"
+source = "src/race_ai_route.c"
+spans = [{start = 0x9135f6, end = 0x9137d6}, {start = 0x913936, end = 0x913952}]
+entries = [0x9135f6]
+
+[[lift]]
 name = "computer driver route bearing and steering controls"
 source = "src/race_ai.c"
 spans = [{start = 0x9137d6, end = 0x913936}, {start = 0x913952, end = 0x9139dc}]
