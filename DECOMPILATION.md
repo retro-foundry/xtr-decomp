@@ -40,6 +40,21 @@ and started and drove Ace Duplo 1, Ace Duplo 2, and testtrack_3. Two
 691-field comparisons against the pre-lift build matched all artifacts
 from both directions through the track preview and race start.
 
+## Lap records
+
+`src/lap_record.c` handles unstarted and tied laps, personal bests and
+the player-only race best at `$917816`. The original two-tick adjustment
+applies after the comparison with the personal best but before the
+comparison with the race best. The FrontEnd uses the same signed-word
+comparison at `$873172` before opening initials entry. Lap advancement,
+record messages, initials entry and persistence still use the existing
+continuations.
+
+The five-lap Floating City 1 test finished, entered initials, saved the
+record, reloaded it from disk in a new process and started Floating City 2.
+Its checkpoint states, composed images, indexed buffers and saved lap table
+matched the pre-lift build byte for byte.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

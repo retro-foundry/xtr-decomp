@@ -7,6 +7,11 @@ source = "src/track_picker.c"
 spans = [{start = 0x8710ae, end = 0x87118c}]
 
 [[lift]]
+name = "lap record decisions"
+source = "src/lap_record.c"
+spans = [{start = 0x873172, end = 0x87317e}, {start = 0x917816, end = 0x917848}]
+
+[[lift]]
 name = "launch boost expiry"
 source = "src/launch_input.c"
 spans = [{start = 0x9166e8, end = 0x9166f4}]

@@ -5,6 +5,7 @@
 #include "launch_input.h"
 #include "race_clock.h"
 #include "track_picker.h"
+#include "lap_record.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -544,6 +545,35 @@ private:
         call(0x87118c);
     }
 
+    void record_completed_lap() {
+        const auto car = cpu_.a[4];
+        const auto time = runtime_.read16(car + 0x9a);
+        const auto previous_best = runtime_.read16(car + 0x9c);
+        const auto race_best = runtime_.read16(0x8e1520);
+        const auto controller = runtime_.read16(car + 2);
+        const auto lap = xtr_lap_record(time, previous_best, race_best, controller != 0);
+
+        cpu_.pc = 0x9178e0; // The original continuation advances the lap.
+        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | time;
+        sem::logic_flags16(cpu_, time);
+        if (lap.decision == XTR_LAP_UNTIMED) return;
+        cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | previous_best;
+        sem::logic_flags16(cpu_, previous_best);
+        if (!cpu_.n) sem::cmp16(cpu_, previous_best, time);
+        if (lap.decision == XTR_LAP_NO_RECORD) return;
+
+        sem::sub<16>(cpu_, time, 2);
+        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | lap.recorded_ticks;
+        runtime_.write16(car + 0x9c, lap.recorded_ticks);
+        sem::logic_flags16(cpu_, controller);
+        if (controller) sem::cmp16(cpu_, lap.recorded_ticks, race_best);
+        if (lap.decision == XTR_LAP_RACE_BEST) {
+            runtime_.write16(0x8e1520, lap.recorded_ticks);
+            sem::logic_flags16(cpu_, lap.recorded_ticks);
+            cpu_.pc = 0x917848; // Original fastest-lap sound and message.
+        }
+    }
+
     bool native() {
         if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
         switch (cpu_.pc) {
@@ -606,6 +636,9 @@ private:
             return true;
         case 0x9166e8:
             tick_launch_boost();
+            return true;
+        case 0x917816:
+            record_completed_lap();
             return true;
         case 0x91c942:
             launch_input();
@@ -750,11 +783,11 @@ private:
             art_.sponsor();
             break;
         case 0x873172: { // Original signed lap record comparison.
-            // The DNF fixture only reaches the non-record branch. With a
-            // real finish, continue to the translated record/name path.
             cpu_.a[1] = runtime_.read32(0x878560);
-            sem::cmp16(cpu_, cpu_.d[1], runtime_.read16(cpu_.a[1] + 0x24));
-            cpu_.pc = cpu_.n == cpu_.v ? 0x873188 : 0x87317e;
+            const auto lap = static_cast<u16>(cpu_.d[1]);
+            const auto record = runtime_.read16(cpu_.a[1] + 0x24);
+            sem::cmp16(cpu_, lap, record);
+            cpu_.pc = xtr_lap_is_faster(lap, record) ? 0x87317e : 0x873188;
             return true;
         }
         case 0x872a1e: cpu_.pc = 0x872a32; return true; // Results screen beam wait and copper install.
