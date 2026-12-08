@@ -19,6 +19,14 @@ spans = [{start = 0x87309a, end = 0x8730de}, {start = 0x8861f8, end = 0x8862fa},
          {start = 0x886402, end = 0x886468}]
 
 [[lift]]
+name = "Cup round loop, qualification and result scoring"
+source = "src/cup_flow.c"
+spans = [{start = 0x873042, end = 0x87309a}, {start = 0x8737a2, end = 0x8737c2},
+         {start = 0x87394a, end = 0x873984}, {start = 0x873a2a, end = 0x873b4c}]
+entries = [0x873042, 0x8737a2, 0x87394a, 0x873a2a, 0x873a50, 0x873a98, 0x873a9c,
+           0x873ab8, 0x873ad2, 0x873ad6, 0x873ae8, 0x873b28, 0x873b4a]
+
+[[lift]]
 name = "wall grid traversal and collision sweep handoff"
 source = "src/race_wall.c"
 spans = [

@@ -330,10 +330,21 @@ all 791 compared artifacts. The Road Circuit pause and quit routes passed
 against the original observations, including one unfinished human driver
 moved to the back and the start of a second race.
 
+`src/cup_flow.c` and its FrontEnd adapter replace the standalone Cup
+round loop at `$873a2a`, cursor setup, results scoring and medal
+selection. The original scoring tables still supply the values and an
+unfinished human driver still earns no points. A human in the first
+three advances on a normal course. The preview, race, results, elimination
+and award screens yield normally while C owns the transitions.
+The four-race Tortoise Cup matched its previous timeline, lap save and all
+43 visual checks. Road pause, resume and elimination and the five-lap Single
+Race save/reload also passed. The bonus-course gate has focused C tests,
+but the separate bonus introduction is not yet playable or qualified.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
-obstacle and special crash effects, Cup menu orchestration, and music logic
+obstacle and special crash effects, Championship progression, and music logic
 still use original recompiled blocks. Each can move independently as its
 data and call boundaries are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run

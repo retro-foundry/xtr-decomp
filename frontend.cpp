@@ -31,6 +31,7 @@
 #include "race_results.h"
 #include "race_export.h"
 #include "cup_grid.h"
+#include "cup_flow.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -1284,6 +1285,155 @@ private:
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
+    static constexpr u32 menu_preferences = 0x8785f2, menu_roster = 0x882d6c, menu_grid = 0x883d9c;
+    static constexpr u32 cup_rounds_left = 0x87854c, cup_next_course = 0x878556, cup_round = 0x87855a;
+    static constexpr u32 cup_opening_grid = 0x878565, menu_cancelled = 0x87856a;
+
+    static constexpr u32 menu_driver(u16 seat) {
+        return menu_roster + u32(seat) * 0x22u;
+    }
+
+    XtrCupScore cup_driver(u32 driver) {
+        return {runtime_.read16(driver) != 0, runtime_.read16(driver + 4) != 0,
+                runtime_.read8(driver + 0x19) != 0,
+                runtime_.read16(driver + 6), runtime_.read32(driver + 8)};
+    }
+
+    void init_cup_cursor() {
+        cpu_.d[0] = xtr_cup_record_offset(runtime_.read16(menu_preferences + 0x64));
+        cpu_.a[0] = 0x87e614u + static_cast<std::int16_t>(cpu_.d[0]);
+        cpu_.a[1] = cpu_.a[0] + 0x22;
+        runtime_.write16(0x87854a, 0); // No enclosing championship.
+        runtime_.write16(cup_rounds_left, runtime_.read16(cpu_.a[0] + 0x20));
+        runtime_.write32(0x878552, cpu_.a[1]);
+        runtime_.write32(cup_next_course, cpu_.a[1]);
+        sem::logic_flags32(cpu_, cpu_.a[1]);
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void menu_call_then(u32 target, u32 resume) {
+        // The preview, Race, result and award screens can all span many
+        // SDL fields. Leave their continuations on the existing menu stack.
+        runtime_.push32(cpu_, resume);
+        cpu_.pc = target;
+    }
+
+    void prepare_cup_round() {
+        cpu_.a[0] = menu_preferences;
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | runtime_.read16(menu_preferences + 0x64);
+        cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | runtime_.read16(cup_round);
+        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | runtime_.read16(menu_preferences + 2);
+        menu_call_then(0x8861f8, 0x873a50);
+    }
+
+    void show_cup_preview() {
+        menu_call_then(0x870708, 0x873a9c);
+    }
+
+    void show_cup_elimination(u32 resume) {
+        // Original Game Over entry after its obsolete beam wait.
+        menu_call_then(0x873b4c, resume);
+    }
+
+    void start_cup_race() {
+        menu_call_then(0x8740d6, 0x873ad6);
+    }
+
+    void set_cup_grid() {
+        if (runtime_.read8(cup_opening_grid)) {
+            start_cup_race();
+            return;
+        }
+        const auto preferences = cpu_.a[0]; // Kept by the original seed routine.
+        for (unsigned i = 0; i < 3; ++i)
+            cpu_.d[i] = (cpu_.d[i] & 0xffff0000u) | runtime_.read16(preferences + 0xa + i * 2);
+        menu_call_then(0x886402, 0x873ad2);
+    }
+
+    void advance_cup_cursor() {
+        XtrCupCursor cursor{runtime_.read32(cup_next_course), runtime_.read16(cup_rounds_left),
+                            runtime_.read16(cup_round)};
+        const bool another = xtr_cup_advance(&cursor);
+        runtime_.write16(cup_rounds_left, cursor.remaining);
+        if (!another) {
+            menu_call_then(0x8734e0, 0x873b4a);
+            return;
+        }
+        runtime_.write32(cup_next_course, cursor.course);
+        runtime_.write16(cup_round, cursor.round);
+        prepare_cup_round();
+    }
+
+    void choose_cup_intro() {
+        cpu_.a[0] = runtime_.read32(cup_next_course);
+        const auto kind = runtime_.read16(cpu_.a[0] + 0x20);
+        const auto preset = runtime_.read16(menu_preferences + 2);
+        const bool unrestricted = runtime_.read8(menu_preferences + 0x68) != 0;
+        std::array<XtrCupScore, XTR_CUP_FIELD_SIZE> roster{};
+        if (kind == 1 && !preset && !unrestricted)
+            for (unsigned i = 0; i < roster.size(); ++i)
+                roster[i] = cup_driver(menu_driver(i));
+        switch (xtr_cup_intro(kind, preset, unrestricted, roster.data())) {
+        case XTR_CUP_PREVIEW: show_cup_preview(); break;
+        case XTR_CUP_BONUS_INTRO: menu_call_then(0x873c68, 0x873a98); break;
+        case XTR_CUP_SKIP_COURSE: advance_cup_cursor(); break;
+        }
+    }
+
+    void finish_cup_round() {
+        cpu_.a[0] = menu_preferences;
+        const bool unrestricted = runtime_.read8(menu_preferences + 0x68) != 0;
+        const auto kind = runtime_.read16(runtime_.read32(cup_next_course) + 0x20);
+        std::array<bool, XTR_CUP_QUALIFYING_PLACES> human{};
+        if (!unrestricted && kind != 1)
+            for (unsigned i = 0; i < human.size(); ++i)
+                human[i] = runtime_.read16(menu_driver(runtime_.read16(menu_grid + i * 2u))) != 0;
+        if (xtr_cup_qualified(kind, unrestricted, human.data()))
+            advance_cup_cursor();
+        else
+            show_cup_elimination(0x873b28);
+    }
+
+    void score_frontend_results() {
+        constexpr u32 score_table = 0x878334, adjustment_table = 0x878344;
+        for (unsigned i = 0; i < XTR_CUP_FIELD_SIZE; ++i) {
+            const auto seat = runtime_.read16(menu_grid + i * 2u);
+            const auto driver = menu_driver(seat);
+            auto score = cup_driver(driver);
+            const auto points = runtime_.read16(score_table + i * 2u);
+            const auto adjustment = runtime_.read32(adjustment_table + i * 4u);
+            if (xtr_cup_score(&score, i, points, adjustment)) {
+                runtime_.write16(driver + 6, score.points);
+                runtime_.write32(driver + 8, score.rank_adjustment);
+                cpu_.d[0] = adjustment;
+            } else {
+                cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | seat;
+            }
+            if (i) runtime_.write8(driver + 0x19, 0xff);
+            cpu_.a[2] = driver;
+            cpu_.d[1] = u32(seat) * 0x22u;
+        }
+        cpu_.a[0] = menu_grid + XTR_CUP_FIELD_SIZE * 2u;
+        cpu_.a[1] = menu_roster;
+        cpu_.a[3] = score_table;
+        cpu_.a[4] = adjustment_table;
+        cpu_.d[5] = 1;
+        cpu_.d[6] = XTR_CUP_FIELD_SIZE;
+        cpu_.d[7] = 0xffff;
+        sem::logic_flags32(cpu_, 1);
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void choose_cup_award() {
+        call(0x87309a);
+        std::array<bool, XTR_CUP_QUALIFYING_PLACES> humans;
+        for (unsigned i = 0; i < humans.size(); ++i)
+            humans[i] = runtime_.read16(runtime_.read32(0x878314 + i * 4u)) != 0;
+        const auto place = xtr_cup_best_human(humans.data());
+        cpu_.d[0] = place < humans.size() ? place : 0; // Original zero-indexed award art.
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
     void export_race_results() {
         constexpr u32 car_base = 0x8e16da, car_stride = 0xe2, roster_stride = 0x22;
         const auto settings = runtime_.read32(0x8e1f60);
@@ -2071,6 +2221,42 @@ private:
         case 0x8861f8: load_cup_opponent_presets(); return true;
         case 0x886402: reverse_cup_grid(); return true;
         case 0x87309a: order_cup_points(); return true;
+        case 0x873042: score_frontend_results(); return true;
+        case 0x8737a2: choose_cup_award(); return true;
+        case 0x87394a: init_cup_cursor(); return true;
+        case 0x873a2a:
+            runtime_.write8(cup_opening_grid, 0xff);
+            runtime_.write16(cup_round, 0);
+            prepare_cup_round();
+            return true;
+        case 0x873a50: choose_cup_intro(); return true;
+        case 0x873a98: show_cup_preview(); return true;
+        case 0x873a9c: {
+            const auto start = xtr_cup_after_preview(runtime_.read8(menu_cancelled) != 0,
+                                                   runtime_.read8(menu_preferences + 0x4a) != 0);
+            if (start == XTR_CUP_CANCEL) {
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            } else {
+                cpu_.a[0] = menu_preferences;
+                if (start == XTR_CUP_RESEED)
+                    menu_call_then(0x86d278, 0x873ab8);
+                else
+                    set_cup_grid();
+            }
+            return true;
+        }
+        case 0x873ab8: set_cup_grid(); return true;
+        case 0x873ad2: start_cup_race(); return true;
+        case 0x873ad6:
+            runtime_.write8(cup_opening_grid, 0);
+            if (runtime_.read8(menu_cancelled))
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            else
+                menu_call_then(0x8729b2, 0x873ae8);
+            return true;
+        case 0x873ae8: finish_cup_round(); return true;
+        case 0x873b28:
+        case 0x873b4a: cpu_.pc = pop_ram32_68020(runtime_, cpu_); return true;
         case 0x91c942:
             launch_input();
             return true;
