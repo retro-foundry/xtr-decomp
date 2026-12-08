@@ -1,0 +1,958 @@
+#include "blocks.hpp"
+#include "frontend_art.hpp"
+#include "frontend_init_contract.hpp"
+#include "frontend_services.hpp"
+#include "program_image.hpp"
+#include "race_audio.hpp"
+#include "race_display.hpp"
+#include "race_ports.hpp"
+#include "race_view.hpp"
+
+#include <SDL.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+using namespace arecomp;
+namespace fs = std::filesystem;
+
+class Frontend {
+    static constexpr u32 dispatcher = 0x86d926;
+    static constexpr u32 native_return = 0xfffffff0;
+    static constexpr xtr::ProgramImage::Pool race_low{0xf158, 0x3000};
+    static constexpr xtr::ProgramImage::Pool race_fast{0x8dce38, 0x47000};
+
+public:
+    static constexpr u8 escape_key = 32;
+
+    Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
+             bool deterministic_replay, fs::path save_dir = {})
+        : ram_(0xffffffff), runtime_(ram_, RuntimeConfig{.unknown_target = UnknownTargetPolicy::Fatal}),
+          art_(art), art_path_(art) {
+        ram_.set_strict_unmapped(true);
+        ram_.add_ram(0, 0x200000, RegionKind::Fast);
+        ram_.add_ram(0x200000, 0x800000, RegionKind::Fast);
+        ram_.add_ram(xtr::RaceAudio::mailbox, GuestMemory::kPageSize, RegionKind::Fast,
+                     PERM_R | PERM_W, "XTR voice controls");
+        const auto size = fs::file_size(program_path);
+        if (!size || size > 0xa00000) throw std::runtime_error("Invalid FrontEnd program size");
+        std::vector<u8> bytes(static_cast<std::size_t>(size));
+        xtr::load_exact_file(program_path, bytes);
+        const xtr::ProgramImage image(bytes);
+        constexpr auto& initial = xtr::frontend_initial_registers;
+        if (image.entry() != initial[17] || image.hunk_count() != 17)
+            throw std::runtime_error("Expected the original XTR FrontEnd layout");
+        image.install(ram_);
+        services_ = std::make_unique<xtr::FrontendServices>(runtime_, assets, std::span<const u16>{},
+            deterministic_replay ? std::optional<u32>{0x585452} : std::nullopt, std::move(save_dir));
+        for (const auto& byte : xtr::frontend_loader_data)
+            runtime_.write8(byte.address, byte.value);
+        generated::install_blocks(runtime_.blocks());
+        for (unsigned i = 0; i < 8; ++i) {
+            cpu_.d[i] = initial[i];
+            cpu_.a[i] = initial[i + 8];
+        }
+        cpu_.set_sr(static_cast<u16>(initial[16]));
+        cpu_.pc = image.entry();
+        until(xtr::frontend_init_registers[17], 2000000);
+
+        // Replace original audio interrupt, CIA, copper and interrupt-vector setup.
+        // Keep the normal input buffers, font pointers and first screen transition.
+        if (runtime_.pop32(cpu_) != 0x86c2ce)
+            throw FatalError{"unexpected original FrontEnd startup return", cpu_.pc};
+        cpu_.a[6] = 0xdff000;
+        call(0x86df3a);
+        call(0x87b1b6);
+        cpu_.pc = 0x86c2fa;
+        until(dispatcher);
+        const auto race_path = program_path.parent_path() / "Race.xtrp";
+        if (xtr::frontend_race_entry && fs::is_regular_file(race_path)) {
+            const auto race_size = fs::file_size(race_path);
+            if (!race_size || race_size > 0x80000) throw std::runtime_error("Invalid Race program size");
+            race_bytes_.resize(static_cast<std::size_t>(race_size));
+            xtr::load_exact_file(race_path, race_bytes_);
+            race_image_.emplace(race_bytes_);
+            if (race_image_->entry() != xtr::frontend_race_entry || race_image_->hunk_count() != 8)
+                throw std::runtime_error("Race program does not use the compiled layout");
+            constexpr std::array pools{race_low, race_fast};
+            race_image_->require_pools(pools);
+            // Keep this code range fixed even when different tracks allocate different data sizes.
+            services_->reserve_fast_program(race_fast.base, race_fast.size);
+        }
+    }
+
+    void tick(u8 controls) {
+        if (race_started_) {
+            advance_race(controls);
+            return;
+        }
+        controls &= 31;
+        if (art_.scene() == xtr::FrontendArt::Scene::TrackPreview && awaiting_preview_release_) {
+            // The action that closed the previous results screen can still
+            // be held when the next track opens. Start needs a fresh press.
+            if (!(controls & 16)) awaiting_preview_release_ = false;
+            else controls &= ~16u;
+        }
+        runtime_.write32(0x878b32, controls);
+        runtime_.write32(0x878b36, controls); // The configured one-player controller also drives the modal selection.
+        // These counters are updated by the original 50 Hz interrupt callbacks.
+        if (const auto cooldown = runtime_.read16(0x878b30))
+            runtime_.write16(0x878b30, cooldown - 1);
+        const auto sr = cpu_.sr();
+        call(0x86f5a2);
+        cpu_.set_sr(sr);
+        step();
+        for (unsigned limit = 500000; !tick_boundary(); --limit) {
+            if (!limit) throw FatalError{"FrontEnd did not reach the next tick boundary", cpu_.pc};
+            step();
+        }
+    }
+
+    void compose(xtr::Screen& screen) {
+        if (race_started_) {
+            if (!race_display_) race_display_.emplace(art_path_);
+            race_display_->compose(screen, race_frame_, race_palette_, ram_);
+            return;
+        }
+        xtr::DriverGrid grid;
+        if (art_.scene() == xtr::FrontendArt::Scene::Driver) {
+            const auto first = runtime_.read16(0x877aea);
+            grid.count = runtime_.read16(0x877aec);
+            if (first % 2 || grid.count > grid.players.size() || first / 2 + grid.count > 8)
+                throw FatalError{"invalid original driver selection table", 0x877aea};
+            for (unsigned i = 0; i < grid.count; ++i) {
+                const unsigned driver = runtime_.read16(0x877af4 + first + 2 * i);
+                if (driver >= 8) throw FatalError{"invalid original driver index", 0x877af4 + first + 2 * i};
+                grid.players[i] = {driver, runtime_.read8(0x877b0c + first + i) != 0};
+            }
+        }
+        art_.compose(screen, grid);
+    }
+    u32 callback() { return runtime_.read32(0x876890); }
+    u32 menu() { return runtime_.read32(0x876a72); }
+    u16 state() { return runtime_.read16(0x876894); }
+    u64 blocks() const noexcept { return runtime_.stats().blocks_executed; }
+    u32 pc() const noexcept { return cpu_.pc; }
+    bool race_started() const noexcept { return race_started_; }
+    bool race_paused() const { return race_started_ && ram_.peek16(0x8e151c) == 1; }
+    unsigned race_frames() const noexcept { return race_frames_; }
+    xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
+
+    void controller_probe(unsigned field) const {
+        std::string course;
+        const u32 name = ram_.peek32(0x878556);
+        if (name >= 0x200000 && name < 0xa00000 - 32) {
+            for (unsigned i = 0; i < 32; ++i) {
+                const auto ch = ram_.peek8(name + i);
+                if (!ch || ch < 32 || ch >= 127 || ch == '"' || ch == '\\') break;
+                course.push_back(static_cast<char>(ch));
+            }
+        }
+        constexpr u32 player = 0x8e16da;
+        auto race_word = [&](u32 address) -> int {
+            return race_started_ ? static_cast<std::int16_t>(ram_.peek16(address)) : 0;
+        };
+        auto position = [&](u32 address) -> std::int32_t {
+            return race_started_ ? static_cast<std::int32_t>(ram_.peek32(address)) : 0;
+        };
+        const u32 record = ram_.peek32(0x878560);
+        const unsigned best_record = record >= 0x878b3c && record <= 0x878b3c + 0x2600 - 38 ?
+                                         ram_.peek16(record + 36) : 0;
+        std::printf("{\"field\":%u,\"pc\":%u,\"race\":%u,\"frames\":%u,\"course\":\"%s\","
+                    "\"track_ready\":%u,\"x\":%d,\"z\":%d,\"heading\":%d,\"lap\":%d,\"rank\":%d,"
+                    "\"finished\":%d,\"countdown\":%d,\"countdown_ticks\":%d,"
+                    "\"launch_mode\":%d,\"launch_latch\":%d,\"launch_timer\":%d,"
+                    "\"best_lap\":%d,\"course_record\":%u,\"cup_place\":%u,\"menu_state\":%u}\n",
+                    field, cpu_.pc, unsigned(race_started_), race_frames_, course.c_str(),
+                    unsigned(art_.scene() == xtr::FrontendArt::Scene::TrackPreview && ram_.peek32(0x87862a)),
+                    position(player + 0x6c), position(player + 0x70), race_word(player + 0x8a),
+                    race_word(player + 0xa2), race_word(player + 0xaa), race_word(player + 0xb2),
+                    race_word(0x90ecc4), race_word(0x90ecc6), race_word(player + 4),
+                    race_word(player + 6), race_word(player + 8), race_word(player + 0x9c), best_record, art_.cup_place(),
+                    unsigned(ram_.peek16(0x876894)));
+        std::fflush(stdout);
+    }
+
+    void save_race_frame(const fs::path& path) const {
+        if (race_frame_.empty()) return;
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(race_frame_.data()), race_frame_.size());
+        if (!out) throw std::runtime_error("Could not write native Race frame " + path.string());
+    }
+
+    void save_race_telemetry(const fs::path& path) const {
+        if (!race_started_) return;
+        constexpr u32 player = 0x8e16da;
+        std::ofstream out(path);
+        out << "{\"frames\":" << race_frames_
+            << ",\"engine_class\":" << ram_.peek16(0x8785f4)
+            << ",\"x\":" << static_cast<std::int32_t>(ram_.peek32(player + 0x6c))
+            << ",\"z\":" << static_cast<std::int32_t>(ram_.peek32(player + 0x70))
+            << ",\"lap\":" << ram_.peek16(player + 0xa2)
+            << ",\"rank\":" << ram_.peek16(player + 0xaa)
+            << ",\"time\":" << static_cast<std::int16_t>(ram_.peek16(player + 0x9a))
+            << ",\"paused\":" << (race_paused() ? "true" : "false")
+            << ",\"option\":" << ram_.peek16(0x90cee6)
+            << ",\"countdown\":" << static_cast<std::int16_t>(ram_.peek16(0x90ecc4)) << "}\n";
+        if (!out) throw std::runtime_error("Could not write native Race telemetry " + path.string());
+    }
+
+    void save_track_witness(const fs::path& path) {
+        if (art_.scene() != xtr::FrontendArt::Scene::TrackPreview) return;
+        const auto track = runtime_.read32(0x87862a); // preferences + $38
+        if (!track) return;
+        const auto size = u32(runtime_.read16(track)) * runtime_.read16(track + 2);
+        if (!size || size > 0x40000) throw FatalError{"invalid track dimensions", track};
+        const auto tiles = runtime_.read32(track + 0x5c);
+        const auto surface = runtime_.read32(track + 0x64);
+        if (!tiles || !surface) throw FatalError{"missing track map data", track};
+        std::ofstream out(path, std::ios::binary);
+        const auto save = [&](u32 address, u32 length) {
+            std::vector<u8> bytes(length);
+            for (u32 i = 0; i < length; ++i) bytes[i] = runtime_.read8(address + i);
+            out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        };
+        // Compare only pointer-free fields and logical data. Native allocation
+        // addresses are not part of the track format or the rendering result.
+        save(track, 0x5c);
+        save(tiles, size * 4);
+        save(surface, 0x20000);
+        if (!out) throw std::runtime_error("Could not write native track witness " + path.string());
+    }
+
+private:
+    bool tick_boundary() const noexcept {
+        // The driver and preview callbacks originally wait in tight loops
+        // while a physical VBlank interrupt refreshes their control words.
+        return cpu_.pc == dispatcher || cpu_.pc == 0x8701de || cpu_.pc == 0x87070c ||
+               cpu_.pc == 0x8730ea || cpu_.pc == 0x873c08 || cpu_.pc == 0x8736e2 || // Result modal Fire polls.
+               cpu_.pc == 0x873284 || // Lap record name input.
+               (race_started_ && cpu_.pc == xtr::frontend_race_start_stop);
+    }
+
+    void begin_race() {
+        if (!race_image_)
+            throw FatalError{"No compatible cold Race program staged beside FrontEnd.xtrp", cpu_.pc};
+        services_->reserve_low_program(race_low.base, race_low.size);
+        race_image_->install(ram_);
+        race_audio_.install(runtime_);
+        // Recreate the RunSeg return frame, retaining the live menu call
+        // context. Race gets its parameters from the shared library, not
+        // from a register snapshot or a different game's RAM.
+        for (int i = 6; i >= 0; --i) runtime_.push32(cpu_, cpu_.a[i]);
+        for (int i = 7; i >= 0; --i) runtime_.push32(cpu_, cpu_.d[i]);
+        cpu_.d[4] = race_low.base;
+        cpu_.d[5] = race_fast.base;
+        cpu_.d[6] = race_fast.size;
+        cpu_.d[7] = race_low.size;
+        for (int i = 7; i >= 4; --i) runtime_.push32(cpu_, cpu_.d[i]);
+        cpu_.a[0] = race_fast.base;
+        cpu_.a[6] = xtr::FrontendServices::exec_base;
+        runtime_.push32(cpu_, 0x9fb3d4);
+        cpu_.pc = race_image_->entry();
+        race_started_ = true;
+        awaiting_race_release_ = true;
+        until(xtr::frontend_race_start_stop, 18000000);
+        if (cpu_.pc == xtr::race_publish) acquire_race_frame();
+    }
+
+    void acquire_race_frame() {
+        const auto source = xtr::live_road_bytes(ram_);
+        race_frame_.resize(source.size());
+        xtr::read_index_pixels(race_frame_, source);
+        ++race_frames_;
+    }
+
+    void finish_race_publication() {
+        // Preserve the logical ring and the frame-ready handshake without a
+        // plane destination or a second, chipset-driven display thread.
+        const u16 queued = runtime_.read16(0x902340), drawing = runtime_.read16(0x902342);
+        if (queued >= 3 || drawing >= 3)
+            throw FatalError{"invalid XTR race buffer ring", cpu_.pc};
+        const u16 next = drawing ? drawing - 1 : 2;
+        runtime_.write16(0x8e145c, queued);
+        runtime_.write16(0x8e14a6, 0);
+        runtime_.write16(0x902342, next);
+        runtime_.write32(0x902344, runtime_.read32(0x902230 + 4 * next));
+        runtime_.write16(0x902340, queued ? queued - 1 : 2);
+        cpu_.a[6] = 0xdff000;
+        cpu_.pc = runtime_.pop32(cpu_);
+    }
+
+    void advance_race(u8 controls) {
+        constexpr u32 wait = 0x91cc2c;
+        if (cpu_.pc == xtr::race_publish) finish_race_publication();
+        const bool fire = controls & 16;
+        if (!fire) awaiting_race_release_ = false;
+        race_input_.set(controls & 4, controls & 8, controls & 1, controls & 2,
+                        fire && !awaiting_race_release_);
+        // Supply the original raw key after its hardware keyboard handshake.
+        runtime_.write8(0x8dd8d6, controls & escape_key ? 0x45 : 0);
+        const auto foreground = cpu_;
+        const auto irq_end = race_paused() ? 0x91d480u : 0x91d43cu;
+        cpu_.pc = 0x91d144;
+        cpu_.a[6] = 0xdff000;
+        until(irq_end, 1500000);
+        cpu_ = foreground;
+        for (unsigned limit = 1000000; cpu_.pc != xtr::race_publish; --limit) {
+            if (!race_started_ && tick_boundary()) return;
+            if (cpu_.pc == wait && !runtime_.read16(0x8e14ae)) return;
+            if (!limit) throw FatalError{"XTR Race did not reach a frame boundary", cpu_.pc};
+            step();
+        }
+        acquire_race_frame();
+    }
+
+    std::string world_filename() {
+        std::string name;
+        for (u32 address = 0x876834; address < 0x876864; ++address) {
+            const auto ch = runtime_.read8(address);
+            if (!ch && !name.empty()) return name;
+            if (ch < 32 || ch >= 127) break;
+            name.push_back(static_cast<char>(ch));
+        }
+        throw FatalError{"invalid original track preview filename", 0x876834};
+    }
+
+    void call(u32 target) {
+        const auto pc = cpu_.pc;
+        runtime_.push32(cpu_, native_return);
+        cpu_.pc = target;
+        until(native_return);
+        cpu_.pc = pc;
+    }
+
+    void until(u32 target, unsigned limit = 500000) {
+        while (cpu_.pc != target) {
+            if (!limit--) throw FatalError{"FrontEnd did not reach the next tick boundary", cpu_.pc};
+            step();
+        }
+    }
+
+    void library_service(u32 function) {
+        if (cpu_.a[6] != xtr::FrontendServices::racing_library)
+            throw FatalError{"invalid FrontEnd library handle", cpu_.pc};
+        const auto caller = runtime_.read32(cpu_.a[7]);
+        cpu_.pc = function;
+        until(caller, 12000000);
+    }
+
+    void step() {
+        try {
+            if (!native() && !services_->handle(cpu_))
+                runtime_.step_block(cpu_);
+        } catch (const GuestFault&) {
+            std::fprintf(stderr, "Guest PC $%08x (instruction $%08x)\n", cpu_.pc, runtime_.insn_pc());
+            throw;
+        } catch (const FatalError&) {
+            std::fprintf(stderr, "Guest PC $%08x, last instruction $%08x, return $%08x, A0 $%08x, D0 $%08x\n",
+                         cpu_.pc, runtime_.insn_pc(), ram_.peek32(cpu_.a[7]), cpu_.a[0], cpu_.d[0]);
+            throw;
+        }
+    }
+
+    bool native() {
+        if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
+        switch (cpu_.pc) {
+        case 0x9fb13c: // Patched lap-record completion stores the original $2600-byte block.
+            services_->save_lap_times();
+            for (auto& reg : cpu_.d) reg = runtime_.pop32(cpu_);
+            for (unsigned i = 0; i < 7; ++i) cpu_.a[i] = runtime_.pop32(cpu_);
+            break;
+        // Keep the ordinary state writes after each copper synchronization.
+        case 0x86f61c: cpu_.pc = 0x86f630; return true;
+        case 0x86f63c: cpu_.pc = 0x86f650; return true;
+        case 0x86f6ce: cpu_.pc = 0x86f6e2; return true;
+        case 0x86e2be: cpu_.pc = 0x86e2d2; return true;
+        case 0x86e2de: cpu_.pc = 0x86e2f2; return true;
+        case 0x86e48c: cpu_.pc = 0x86e49e; return true;
+        case 0x873804: cpu_.pc = 0x873818; return true;
+        case 0x87400c: cpu_.pc = 0x874020; return true;
+        case 0x87406a: cpu_.pc = 0x87407e; return true; // Enter the Single Race picker without beam or copper writes.
+        case 0x87409e: cpu_.pc = 0x8740b2; return true; // Confirm the track picker selection.
+        case 0x870ff8: cpu_.pc = 0x87100c; return true; // Activate the track picker text and input state.
+        case 0x871068: cpu_.pc = 0x87107c; return true; // Leave the picker for the normal track preview.
+        case 0x870166: cpu_.pc = 0x87017a; return true;
+        case 0x870194: cpu_.pc = 0x8701a8; return true;
+        case 0x870a06: cpu_.pc = 0x870a1a; return true;
+        case 0x870a38: cpu_.pc = 0x870a4c; return true;
+        // Only the driver-selection RAM tables are needed. The original
+        // writes to the display at initialization, cycling and confirmation
+        // are replaced by drawing those tables into the host renderer.
+        case 0x86fefa: cpu_.pc = 0x870160; return true;
+        case 0x870444: cpu_.pc = 0x8705c4; return true;
+        case 0x87062e: cpu_.pc = 0x8706a4; return true;
+        // Race startup replaces physical IRQ/DMA/CIA setup. Keep the ordinary
+        // Race state writes after the old platform setup runs.
+        case 0x91e8d2: cpu_.pc = 0x91e946; return true;
+        case 0x91e956: // Drop beam wait and IRQ/DMA teardown; keep register and mode-state tail.
+            cpu_.a[0] = 0;
+            cpu_.pc = 0x91e998;
+            return true;
+        case 0x8dda80: cpu_.pc = 0x8ddafa; return true;
+        case 0x8ddb16: cpu_.pc = 0x8ddbda; return true;
+        case 0x90fc8c: cpu_.pc = 0x90fc94; return true;
+        case 0x90fc9e: cpu_.pc = 0x90fcaa; return true;
+        case 0x919d3e: cpu_.pc = 0x919d4c; return true;
+        case 0x91a89e:
+            xtr::LiveRaceDisplay::start_palette(ram_, race_palette_);
+            cpu_.pc = 0x91a8b2;
+            return true;
+        case 0x91face: cpu_.pc = 0x91fae6; return true; // Leave the original sound state writes in RAM.
+        case 0x91fb04: cpu_.pc = 0x91fb5a; return true;
+        case 0x91fbf0: cpu_.pc = 0x91fc20; return true;
+        case 0x91ab6c: cpu_.pc = 0x91ab74; return true;
+        case 0x91ab7e: cpu_.pc = 0x91ab84; return true;
+        case 0x91dd32: cpu_.pc = 0x91dda6; return true; // Identical ready/countdown write tail, without plane pointer writes.
+        case 0x8ddd46: // Original pause menu reads the same joystick through a separate decoder.
+            cpu_.d[1] = race_input_.joystick;
+            sem::logic_flags16(cpu_, race_input_.joystick);
+            cpu_.pc = 0x8ddd4a;
+            return true;
+        case 0x911df8: // BTST of the active-low fire line.
+            cpu_.z = race_input_.fire;
+            cpu_.pc = 0x911e00;
+            return true;
+        case 0x9127bc:
+        case 0x912984: {
+            const auto address = runtime_.read32(0x912bb0) + 4 * static_cast<std::int16_t>(cpu_.d[0]);
+            const auto item = runtime_.read32(address);
+            if (cpu_.pc == 0x9127bc) sem::logic_flags32(cpu_, item);
+            else cpu_.a[0] = item;
+            cpu_.pc += 8;
+            return true;
+        }
+        case 0x91d4c4: // Pause box's native overlay replaces the sprite initialization.
+            for (u32 i = 0; i < 3; ++i)
+                runtime_.write16(0x90cef0 + i * 2, runtime_.read16(0x91f574 + i * 4));
+            runtime_.write16(0x912c18, 24);
+            runtime_.write16(0x90cee6, 1);
+            cpu_.pc = runtime_.pop32(cpu_);
+            return true;
+        case 0x9127cc: cpu_.pc = 0x912814; return true; // The selected row is drawn from $90cee6.
+        case 0x911f8e: cpu_.pc = 0x911f94; return true; // Resume without enabling hardware interrupts.
+        case 0x911f9e: cpu_.pc = 0x91d5a0; return true; // Resume's original palette/HUD state path.
+        case 0x91aef6: cpu_.pc = 0x91aefe; return true;
+        case 0x91af08: cpu_.pc = 0x91af0e; return true;
+        case 0x91cc5e: cpu_.pc = 0x91cc64; return true; // Disable legacy race display interrupt.
+        case 0x91ab8e: cpu_.pc = 0x91ab96; return true; // Original done flag remains in $8e14a4.
+        case 0x91fc64: cpu_.pc = 0x91fce8; return true; // Retire the sound state without a hardware audio shutdown.
+        case 0x9fb3d4: {
+            // Unwind the matching RunSeg call frame. The Race's own cleanup
+            // and result writes have already run in the static fragment.
+            for (unsigned i = 4; i <= 7; ++i) cpu_.d[i] = runtime_.pop32(cpu_);
+            race_audio_.reset();
+            services_->release_race_program(cpu_);
+            for (auto& reg : cpu_.d) reg = runtime_.pop32(cpu_);
+            for (unsigned i = 0; i <= 6; ++i) cpu_.a[i] = runtime_.pop32(cpu_);
+            cpu_.pc = sem::add<32>(cpu_, runtime_.pop32(cpu_), 4);
+            race_started_ = false;
+            return true;
+        }
+        case 0x91ca64: { // Set the timed player message slot, without drawing legacy hardware sprites.
+            const auto kind = static_cast<u16>(cpu_.d[4]);
+            sem::logic_flags16(cpu_, kind);
+            if (static_cast<std::int16_t>(kind) >= 0) {
+                const auto player = static_cast<u16>(cpu_.d[7]);
+                if (player >= 8) throw FatalError{"invalid Race message player", cpu_.pc};
+                for (u32 i = 0; i < 4; ++i)
+                    runtime_.write16(0x90f9a8 + player * 8 + i * 2, static_cast<u16>(cpu_.d[4 + i]));
+            }
+            break;
+        }
+        case 0x91cad0: { // Clear the same slot when the original effect timer expires.
+            const auto player = static_cast<std::int16_t>(cpu_.d[7]);
+            sem::logic_flags16(cpu_, static_cast<u16>(player));
+            if (player >= 0) {
+                if (player >= 8) throw FatalError{"invalid Race message player", cpu_.pc};
+                const auto slot = 0x90f9a8 + player * 8;
+                sem::logic_flags16(cpu_, runtime_.read16(slot));
+                if (!cpu_.n) runtime_.write16(slot, 0xffff);
+            }
+            break;
+        }
+        case 0x92010e: // Publish the original sound-effect voices without DMA or a CIA timer.
+            race_audio_.commit(runtime_);
+            cpu_.a[6] = 0xdff000;
+            break;
+        case 0x92037c: cpu_.pc = 0x920384; return true; // Mixer-filter port write.
+        case 0x92039e: // Keep the music tempo, but there is no CIA timer or Paula output.
+            runtime_.write16(0x9217d8, 125);
+            cpu_.pc = 0x9203be;
+            return true;
+        case 0x9fb5dc: // Select the witnessed 68020 renderer profile, skipping the displaced instruction tail.
+            cpu_.d[0] = 4;
+            cpu_.pc = runtime_.pop32(cpu_) + 4;
+            return true;
+        case xtr::FrontendServices::racing_library - 0x42: // Track preferences and resource callback registration.
+            library_service(0x9fd268);
+            return true;
+        case xtr::FrontendServices::racing_library - 0x48: // Prepared race preferences pointer.
+            cpu_.d[0] = runtime_.read32(xtr::FrontendServices::racing_library + 0x364);
+            cpu_.pc = runtime_.pop32(cpu_);
+            return true;
+        case xtr::FrontendServices::racing_library - 0x54: // Load the selected track resources.
+            library_service(0x9fc7d6);
+            return true;
+        case xtr::FrontendServices::racing_library - 0x5a: // Load the original sound bank.
+            library_service(0x9fcb60);
+            return true;
+        case xtr::FrontendServices::racing_library - 0x1e:
+            // A translated data loader, not the WHDLoad runtime. Its original
+            // file and allocation calls are intercepted in FrontendServices.
+            library_service(0x9fba46);
+            return true;
+        case xtr::FrontendServices::racing_library - 0x24: // Release the selected course's resources.
+            library_service(0x9fbb36);
+            return true;
+        case 0x86c674: // Leaving a modal routine resets the input buffer.
+            runtime_.write8(0x8785f1, 0);
+            cpu_.a[6] = 0xdff000;
+            cpu_.pc = 0x86c6a2;
+            return true;
+        case xtr::FrontendServices::racing_library - 0x4e: {
+            using Scene = xtr::FrontendArt::Scene;
+            if (cpu_.a[0] == runtime_.read32(0x87659a)) art_.background(Scene::Title);
+            else if (cpu_.a[0] == runtime_.read32(0x8765da))
+                art_.background(state() == 5 ? Scene::TrackPicker : Scene::Menu);
+            else if (cpu_.a[0] == runtime_.read32(0x8765f4)) art_.background(Scene::Driver);
+            else if (cpu_.a[0] == runtime_.read32(0x876612)) {
+                art_.background(Scene::TrackPreview);
+                awaiting_preview_release_ = (runtime_.read32(0x878b32) & 16) != 0;
+            }
+            else if (cpu_.a[0] && cpu_.a[0] == runtime_.read32(0x8765c6)) art_.cup_award();
+            else throw FatalError{"unknown native FrontEnd background source", cpu_.a[0]};
+            break;
+        }
+        case 0x87b5ce: { // Original character/cursor loop remains translated at $87b570.
+            const auto font = runtime_.read32(0x876630);
+            const auto style = runtime_.read32(0x87b5ca) - font;
+            if (style % 0xa00 || !art_.glyph(static_cast<u8>(cpu_.d[0]),
+                    static_cast<u16>(cpu_.d[1]), static_cast<u16>(cpu_.d[2]), style / 0xa00))
+                throw FatalError{"unsupported native FrontEnd glyph", cpu_.pc};
+            break;
+        }
+        case 0x87b6e2:
+            art_.clear_text();
+            sem::logic_flags32(cpu_, 0);
+            break;
+        case 0x86f118:
+            if (!art_.buttons(static_cast<u16>(cpu_.d[0]), static_cast<u16>(cpu_.d[1])))
+                throw FatalError{"unsupported native FrontEnd button", cpu_.pc};
+            break;
+        case 0x8733f8: // The result screen copies the publisher's indexed logo at (224,189).
+            art_.sponsor();
+            break;
+        case 0x873172: { // Original signed lap record comparison.
+            // The DNF fixture only reaches the non-record branch. With a
+            // real finish, continue to the translated record/name path.
+            cpu_.a[1] = runtime_.read32(0x878560);
+            sem::cmp16(cpu_, cpu_.d[1], runtime_.read16(cpu_.a[1] + 0x24));
+            cpu_.pc = cpu_.n == cpu_.v ? 0x873188 : 0x87317e;
+            return true;
+        }
+        case 0x872a1e: cpu_.pc = 0x872a32; return true; // Results screen beam wait and copper install.
+        case 0x872aec: cpu_.pc = 0x872b00; return true; // Identical display setup on the Single Race result path.
+        case 0x8729fa: cpu_.pc = 0x872a0e; return true; // Leave results without waiting for the beam.
+        case 0x873832: cpu_.pc = 0x873846; return true; // End-of-cup frontend display reset.
+        case 0x873676: cpu_.pc = 0x87368a; return true; // Set the Cup award display state.
+        case 0x87369a: cpu_.pc = 0x8736ae; return true; // Leave the Cup award for the original menu.
+        case 0x873728: // Original choice of 1st, 2nd or 3rd at (96,72).
+            art_.award_place(static_cast<u16>(cpu_.d[0]));
+            break;
+        case 0x873b4c: cpu_.pc = 0x873b60; return true; // Game Over display state changes.
+        case 0x873bc8: cpu_.pc = 0x873bdc; return true;
+        case 0x873c14: cpu_.pc = 0x873c28; return true;
+        case 0x873194: cpu_.pc = 0x8731a8; return true; // New lap record display state.
+        case 0x87320a: cpu_.pc = 0x87321e; return true;
+        case 0x87335a: cpu_.pc = 0x87336e; return true;
+        case 0x8733d2: cpu_.pc = 0x8733e6; return true;
+        case 0x8743d6:
+            art_.game_over();
+            break;
+        case 0x87346c:
+            art_.lap_record();
+            break;
+        case xtr::FrontendServices::exec_base - 0x27c: // No guest instruction cache.
+        case 0x86fbd6: // Copper assignment of the driver markers.
+        case 0x87b148: // Marker coordinates in the original sprite headers.
+        case 0x87088e: // Sprite pointer writes for the track preview text.
+        case 0x870d8c: // Track preview title frame.
+        case 0x86f790: // Results fire poll returns early during the FrontEnd input cooldown.
+        case 0x911f5a: // Debounced pause toggle returns without a change.
+        case 0x911fbe: // Debounced race exit.
+        case 0x9127a8: // Debounced pause menu move down.
+        case 0x90fcfa: // Legacy POT input port setup.
+        case 0x9203c0: // Stop module DMA.
+        case 0x87452e: // Original module DMA start and stop, silent standalone preview.
+        case 0x874582:
+            break;
+        case 0x870bf6:
+            if (runtime_.read32(0x87682c)) art_.preview_world(world_filename());
+            else { // The original returns immediately when the optional preview did not load.
+                cpu_.d[0] = 0;
+                sem::logic_flags32(cpu_, 0);
+            }
+            break;
+        case 0x9fb2dc:
+            begin_race();
+            return true;
+        default:
+            return false;
+        }
+        cpu_.pc = runtime_.pop32(cpu_);
+        return true;
+    }
+
+    GuestMemory ram_;
+    Runtime runtime_;
+    xtr::FrontendArt art_;
+    fs::path art_path_;
+    M68kState cpu_{};
+    std::unique_ptr<xtr::FrontendServices> services_;
+    std::vector<u8> race_bytes_;
+    std::optional<xtr::ProgramImage> race_image_;
+    bool race_started_ = false;
+    bool awaiting_race_release_ = true;
+    bool awaiting_preview_release_ = false;
+    xtr::RaceInput race_input_;
+    xtr::RaceAudio race_audio_;
+    xtr::Palette race_palette_{};
+    std::optional<xtr::LiveRaceDisplay> race_display_;
+    std::vector<u8> race_frame_;
+    unsigned race_frames_ = 0;
+};
+
+void screenshot(const fs::path& out, const xtr::Screen& screen) {
+    std::ofstream file(out, std::ios::binary);
+    file << "P6\n" << xtr::width << ' ' << xtr::screen_height << "\n255\n";
+    for (const auto colour : screen) {
+        const char rgb[]{static_cast<char>(colour >> 16), static_cast<char>(colour >> 8),
+                         static_cast<char>(colour)};
+        file.write(rgb, sizeof rgb);
+    }
+    if (!file) throw std::runtime_error("Could not write frontend screen " + out.string());
+}
+
+unsigned number(const char* value) {
+    const std::string_view text(value);
+    unsigned result{};
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), result);
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || result > 50000)
+        throw std::runtime_error("Invalid FrontEnd playback field");
+    return result;
+}
+
+std::runtime_error sdl_error(const char* reason) {
+    return std::runtime_error(std::string(reason) + " - " + SDL_GetError());
+}
+
+fs::path utf8_path(std::string_view bytes) {
+    return fs::path(std::u8string(bytes.begin(), bytes.end()));
+}
+
+fs::path persistent_save_dir() {
+    const std::unique_ptr<char, decltype(&SDL_free)> path(SDL_GetPrefPath("Retro Foundry", "XTR"), SDL_free);
+    if (!path) {
+        std::fprintf(stderr, "Could not locate XTR's save directory - %s\n", SDL_GetError());
+        return {};
+    }
+    return utf8_path(path.get());
+}
+
+class SdlView {
+public:
+    SdlView() {
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+        window_.reset(SDL_CreateWindow("Ultimate XTreme Racing | Arrows and Space",
+            SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, xtr::width * 3,
+            xtr::screen_height * 3, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI));
+        if (!window_) throw sdl_error("Create XTR window");
+        SDL_SetWindowMinimumSize(window_.get(), xtr::width, xtr::screen_height);
+        renderer_.reset(SDL_CreateRenderer(window_.get(), -1, SDL_RENDERER_ACCELERATED));
+        if (!renderer_) renderer_.reset(SDL_CreateRenderer(window_.get(), -1, SDL_RENDERER_SOFTWARE));
+        if (!renderer_ || SDL_RenderSetLogicalSize(renderer_.get(), xtr::width, xtr::screen_height) != 0 ||
+            SDL_RenderSetIntegerScale(renderer_.get(), SDL_TRUE) != 0)
+            throw sdl_error("Create pixel-perfect XTR renderer");
+        texture_.reset(SDL_CreateTexture(renderer_.get(), SDL_PIXELFORMAT_ARGB8888,
+                             SDL_TEXTUREACCESS_STREAMING, xtr::width, xtr::screen_height));
+        if (!texture_) throw sdl_error("Create chunky XTR texture");
+        SDL_SetRenderDrawColor(renderer_.get(), 0, 0, 0, 255);
+    }
+
+    void show(const xtr::Screen& screen) {
+        if (SDL_UpdateTexture(texture_.get(), nullptr, screen.data(), xtr::width * sizeof(u32)) != 0 ||
+            SDL_RenderClear(renderer_.get()) != 0 ||
+            SDL_RenderCopy(renderer_.get(), texture_.get(), nullptr, nullptr) != 0)
+            throw sdl_error("Present chunky XTR frame");
+        SDL_RenderPresent(renderer_.get());
+    }
+
+private:
+    struct Session {
+        Session() {
+            SDL_SetMainReady();
+            if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) throw sdl_error("SDL init");
+        }
+        ~Session() { SDL_Quit(); }
+    } session_;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window_{nullptr, SDL_DestroyWindow};
+    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer_{nullptr, SDL_DestroyRenderer};
+    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture_{nullptr, SDL_DestroyTexture};
+};
+
+class SdlAudio {
+public:
+    SdlAudio() {
+        if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
+            SDL_AudioSpec wanted{};
+            wanted.freq = xtr::RaceAudio::sample_rate;
+            wanted.format = AUDIO_S16SYS;
+            wanted.channels = 2;
+            wanted.samples = 512;
+            device_ = SDL_OpenAudioDevice(nullptr, 0, &wanted, nullptr, 0);
+        }
+        if (device_) {
+            queue({}); // Start with one field of headroom for the device clock.
+            if (device_) SDL_PauseAudioDevice(device_, 0);
+        } else {
+            std::fprintf(stderr, "XTR audio device unavailable - %s\n", SDL_GetError());
+        }
+    }
+    ~SdlAudio() { if (device_) SDL_CloseAudioDevice(device_); }
+    SdlAudio(const SdlAudio&) = delete;
+    SdlAudio& operator=(const SdlAudio&) = delete;
+
+    void tick(Frontend& frontend) {
+        if (!device_) return;
+        const bool playing = frontend.race_started();
+        if (playing_ && !playing) SDL_ClearQueuedAudio(device_);
+        playing_ = playing;
+        queue(frontend.mix_audio());
+    }
+
+private:
+    void queue(const xtr::RaceAudio::Field& field) {
+        // Bound latency even when the render loop catches up after a delay.
+        if (SDL_GetQueuedAudioSize(device_) <= 2 * sizeof(field) &&
+            SDL_QueueAudio(device_, field.data(), sizeof(field)) != 0) {
+            std::fprintf(stderr, "XTR audio output stopped - %s\n", SDL_GetError());
+            SDL_CloseAudioDevice(device_);
+            device_ = 0;
+        }
+    }
+    SDL_AudioDeviceID device_{};
+    bool playing_{};
+};
+
+void replay(Frontend& frontend, int argc, char** argv, bool present) {
+    std::ifstream input(argv[5]);
+    std::string line;
+    if (!std::getline(input, line) || (line != "E9K_INPUT_V1" && line != "E9K_INPUT_V1\r"))
+        throw std::runtime_error("Invalid E9K input header");
+    struct Control { u8 bit; bool pressed; };
+    std::multimap<unsigned, Control> events;
+    while (std::getline(input, line)) {
+        if (line.empty() || line == "\r") continue;
+        std::istringstream row(line);
+        char time, device;
+        unsigned field, port, button, pressed, mods;
+        u8 bit{};
+        if (row >> time >> field >> device && time == 'F') {
+            if (device == 'J' && row >> port >> button >> pressed && port == 0 &&
+                (!button || (button >= 4 && button <= 7)))
+                bit = static_cast<u8>(button ? 1u << (button - 4) : 16u);
+            else if (device == 'K' && row >> button >> port >> mods >> pressed &&
+                     button == 27 && !port && !mods)
+                bit = Frontend::escape_key;
+        }
+        if (!bit || pressed > 1)
+            throw std::runtime_error("Unsupported FrontEnd playback input: " + line);
+        events.emplace(field, Control{bit, pressed != 0});
+    }
+    const unsigned start = number(argv[6]);
+    const fs::path output(argv[7]);
+    fs::create_directories(output);
+    std::vector<unsigned> frames;
+    for (int i = 8; i < argc; ++i) {
+        const auto field = number(argv[i]);
+        if (field <= start || (!frames.empty() && field <= frames.back()))
+            throw std::runtime_error("Playback frames must follow the startup field in order");
+        frames.push_back(field);
+    }
+    u8 controls = 0;
+    xtr::Screen screen;
+    unsigned i = 0, race_presents = 0;
+    std::optional<SdlView> view;
+    if (present) view.emplace();
+    std::ofstream audio;
+    unsigned audio_from{};
+    if (const auto* value = std::getenv("XTR_TEST_AUDIO_FROM")) {
+        audio_from = number(value);
+        if (audio_from <= start || audio_from > frames.back() || frames.back() - audio_from >= 650)
+            throw std::runtime_error("XTR PCM capture needs a replay window of at most 650 fields");
+        audio.open(output / "race-s16le.pcm", std::ios::binary);
+        if (!audio) throw std::runtime_error("Could not create XTR PCM capture");
+    }
+    for (unsigned field = start + 1; i < frames.size(); ++field) {
+        const auto [first, past] = events.equal_range(field);
+        for (auto event = first; event != past; ++event)
+            if (event->second.pressed) controls |= event->second.bit;
+            else controls &= static_cast<u8>(~event->second.bit);
+        const auto previous_frame = frontend.race_frames();
+        try {
+            frontend.tick(controls);
+        } catch (...) {
+            std::fprintf(stderr, "FrontEnd playback field %u, state %u, callback $%08x, menu $%08x\n", field,
+                         frontend.state(), frontend.callback(), frontend.menu());
+            throw;
+        }
+        const bool capture = field == frames[i];
+        if (audio_from) {
+            const auto pcm = frontend.mix_audio();
+            if (field >= audio_from) {
+                std::array<u16, pcm.size()> bytes;
+                std::transform(pcm.begin(), pcm.end(), bytes.begin(), [](auto sample) {
+                    return SDL_SwapLE16(static_cast<u16>(sample));
+                });
+                audio.write(reinterpret_cast<const char*>(bytes.data()), sizeof(bytes));
+                if (!audio) throw std::runtime_error("Could not write XTR PCM capture");
+            }
+        }
+        const bool show = view && (!frontend.race_started() || frontend.race_paused() ||
+                                   frontend.race_frames() != previous_frame);
+        if (capture || show) frontend.compose(screen);
+        if (show) {
+            SDL_PumpEvents();
+            view->show(screen);
+            if (frontend.race_started()) ++race_presents;
+        }
+        if (capture) {
+            if (frontend.race_started()) {
+                frontend.save_race_frame(output / ("road-" + std::to_string(field) + ".idx"));
+                frontend.save_race_telemetry(output / ("race-" + std::to_string(field) + ".json"));
+            } else {
+                frontend.save_track_witness(output / ("track-" + std::to_string(field) + ".bin"));
+            }
+            screenshot(output / ("frame-" + std::to_string(field) + ".ppm"), screen);
+            std::printf("Field %u, state %u, callback $%08x, menu $%08x, PC $%08x\n", field,
+                        frontend.state(), frontend.callback(), frontend.menu(), frontend.pc());
+            ++i;
+        }
+    }
+    if (view) std::printf("%u Race frames presented through SDL\n", race_presents);
+    std::printf("%u Race frames. Executed %llu translated blocks with no interpreter or chipset\n",
+                frontend.race_frames(),
+                static_cast<unsigned long long>(frontend.blocks()));
+}
+
+void play(Frontend& frontend, unsigned limit) {
+    SdlView view;
+    SdlAudio audio;
+    auto deadline = SDL_GetTicks64();
+    xtr::Screen screen;
+    for (unsigned frames = 0; !limit || frames < limit;) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event))
+            if (event.type == SDL_QUIT) return;
+        const auto now = SDL_GetTicks64();
+        if (now < deadline) {
+            SDL_Delay(static_cast<Uint32>(std::min<Uint64>(deadline - now, 2)));
+            continue;
+        }
+        const auto* keys = SDL_GetKeyboardState(nullptr);
+        const auto keys_mask = (keys[SDL_SCANCODE_UP] ? 1 : 0) | (keys[SDL_SCANCODE_DOWN] ? 2 : 0) |
+                               (keys[SDL_SCANCODE_LEFT] ? 4 : 0) | (keys[SDL_SCANCODE_RIGHT] ? 8 : 0) |
+                               ((keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_RETURN]) ? 16 : 0) |
+                               (keys[SDL_SCANCODE_ESCAPE] ? Frontend::escape_key : 0);
+        const auto previous_race_frame = frontend.race_frames();
+        frontend.tick(static_cast<u8>(keys_mask));
+        audio.tick(frontend);
+        deadline = std::max(deadline + 20, now);
+        ++frames;
+        if (frontend.race_started() && !frontend.race_paused() && previous_race_frame == frontend.race_frames()) continue;
+        frontend.compose(screen);
+        view.show(screen);
+    }
+}
+
+void probe_controller(Frontend& frontend, unsigned start, unsigned end, bool present) {
+    if (end <= start) throw std::runtime_error("Invalid XTR controller probe field range");
+    xtr::Screen screen;
+    std::optional<SdlView> view;
+    if (present) view.emplace();
+    frontend.controller_probe(start);
+    for (unsigned field = start + 1; field <= end; ++field) {
+        unsigned input = 0;
+        const auto read = std::scanf("%u", &input);
+        if (read == EOF) return;
+        if (read != 1 || input > 63) throw std::runtime_error("Invalid XTR controller probe mask");
+        const auto previous = frontend.race_frames();
+        try {
+            frontend.tick(static_cast<u8>(input));
+        } catch (...) {
+            std::fprintf(stderr, "Controller probe stopped at field %u\n", field);
+            throw;
+        }
+        if (view && (!frontend.race_started() || frontend.race_paused() || frontend.race_frames() != previous)) {
+            frontend.compose(screen);
+            view->show(screen);
+        }
+        frontend.controller_probe(field);
+    }
+}
+}
+
+int main(int argc, char** argv) {
+    const bool present = argc > 1 && std::string_view(argv[argc - 1]) == "--present";
+    if (present) --argc;
+    const bool bundled = argc == 1 || (argc == 3 && std::string_view(argv[1]) == "--window-frames");
+    const bool window = bundled || argc == 4 || (argc == 6 && std::string_view(argv[4]) == "--window-frames");
+    const bool playback = argc >= 9 && std::string_view(argv[4]) == "--replay";
+    const bool probe = argc == 7 && std::string_view(argv[4]) == "--controller-probe";
+    if ((!window && !playback && !probe) || (present && !playback && !probe)) {
+        std::fputs("Usage: xtr_frontend [FrontEnd.xtrp ASSET_DIR ART_DIR] "
+                   "[--window-frames N | --replay INPUT START OUTPUT FIELD ... [--present] | "
+                   "--controller-probe START END [--present]]\n", stderr);
+        return 2;
+    }
+    try {
+        if (bundled) {
+            const std::unique_ptr<char, decltype(&SDL_free)> base(SDL_GetBasePath(), SDL_free);
+            if (!base) throw sdl_error("Find bundled XTR data");
+            const fs::path data = fs::path(base.get()) / "data";
+            auto frontend = std::make_unique<Frontend>(data / "FrontEnd.xtrp", data / "assets",
+                                                       data / "art", false, argc == 1 ? persistent_save_dir() : fs::path{});
+            play(*frontend, argc == 3 ? number(argv[2]) : 0);
+            return 0;
+        }
+        fs::path save;
+        if (probe) {
+            if (const auto* path = std::getenv("XTR_TEST_SAVE_DIR")) save = utf8_path(path);
+        } else if (window && argc == 4) save = persistent_save_dir();
+        auto frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], playback || probe, std::move(save));
+        if (playback) replay(*frontend, argc, argv, present);
+        else if (probe) probe_controller(*frontend, number(argv[5]), number(argv[6]), present);
+        else play(*frontend, argc == 6 ? number(argv[5]) : 0);
+        return 0;
+    } catch (const FatalError& error) {
+        std::fprintf(stderr, "%s at $%08x\n", error.reason, error.address);
+    } catch (const GuestFault& fault) {
+        std::fprintf(stderr, "Unexpected FrontEnd memory access at $%08x\n", fault.address);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+    }
+    return 1;
+}
