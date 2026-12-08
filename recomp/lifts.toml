@@ -27,6 +27,12 @@ source = "src/race_car_contact.c"
 spans = [{start = 0x913cf6, end = 0x913d98}]
 
 [[lift]]
+name = "mirrored airborne car bounces, reflections and crashes"
+source = "src/race_car_contact.c"
+spans = [{start = 0x913d98, end = 0x913e20}, {start = 0x913e94, end = 0x913f36}]
+entries = [0x913d98, 0x913db4, 0x913e94]
+
+[[lift]]
 name = "equal-height car impulse and speed transfer"
 source = "src/race_car_impulse.c"
 spans = [{start = 0x914038, end = 0x91415c}]

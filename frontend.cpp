@@ -169,6 +169,8 @@ public:
             std::printf("%u wall rebounds, %u stops or resets\n", wall_rebounds_, wall_stops_);
             std::printf("%u car-to-car contact dispatches\n", car_contacts_);
             std::printf("%u car-to-car speed transfers\n", car_impacts_);
+            std::printf("%u airborne bounces, %u reflections, %u crashes\n",
+                        air_bounces_, air_reflections_, air_crashes_);
         }
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
@@ -866,6 +868,56 @@ private:
         }
     }
 
+    void apply_airborne_car_contact(bool self_higher, bool falling) {
+        const auto lower = cpu_.a[self_higher ? 1 : 4];
+        const auto upper = cpu_.a[self_higher ? 4 : 1];
+        const auto old_lower = runtime_.read16(lower + 8);
+        const auto old_upper = runtime_.read16(upper + 8);
+        const auto impact = xtr_car_air_impact(old_lower, old_upper, runtime_.read16(lower + 4),
+                                              runtime_.read16(lower + 0x2c), falling);
+        runtime_.write16(lower + 8, impact.lower_vertical);
+        if (impact.response != XTR_AIR_CRASH_LOWER) {
+            if (trace_contacts_) {
+                if (impact.response == XTR_AIR_BOUNCE) ++air_bounces_;
+                else ++air_reflections_;
+            }
+            runtime_.write16(upper + 8, impact.upper_vertical);
+            runtime_.write8(lower + 0xb4, 3);
+            runtime_.write8(upper + 0xb4, 3);
+            cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | impact.transferred;
+            cpu_.x = impact.extend;
+            sem::logic_flags<8>(cpu_, 3);
+            cpu_.pc = 0x915210;
+            return;
+        }
+
+        if (trace_contacts_) ++air_crashes_;
+        runtime_.write16(lower + 4, 20);
+        for (u32 offset : {6, 0x78, 0x0a, 0x64, 0x66, 0x6a})
+            runtime_.write16(lower + offset, 0);
+        runtime_.write8(upper + 0xb4, 12);
+        runtime_.write8(0x9202b0, 12);
+        runtime_.write8(lower + 0xb4, 4);
+        const auto sound_stop = runtime_.read8(lower + 0xb5);
+        runtime_.write8(lower + 0xb5, sound_stop | 1);
+        sem::logic_flags<8>(cpu_, 4);
+        cpu_.z = !(sound_stop & 1);
+        cpu_.pc = self_higher ? 0x913f36 : 0x913e20; // Original arena credit and asymmetric return.
+    }
+
+    void test_higher_car_contact() {
+        const auto contact = xtr_car_higher_contact(static_cast<u16>(cpu_.d[2]),
+                                                    runtime_.read16(cpu_.a[1] + 0x80),
+                                                    runtime_.read16(cpu_.a[4] + 8));
+        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | contact.difference;
+        cpu_.x = contact.extend;
+        switch (contact.action) {
+        case XTR_CARS_PASS: cpu_.pc = 0x9141a4; break;
+        case XTR_CARS_SAME_LEVEL: cpu_.pc = 0x913fac; break;
+        default: apply_airborne_car_contact(true, contact.action == XTR_CARS_OTHER_DESCENDING); break;
+        }
+    }
+
     void exchange_car_impulse() {
         const auto self = cpu_.a[4], other = cpu_.a[1];
         const auto read_impact_car = [&](u32 car) -> XtrImpactCar {
@@ -1025,6 +1077,9 @@ private:
         case 0x913b3a: test_wall_contact(); return true;
         case 0x913c26: respond_to_wall_contact(); return true;
         case 0x913cf6: test_car_contact(); return true;
+        case 0x913d98: apply_airborne_car_contact(false, false); return true;
+        case 0x913db4: apply_airborne_car_contact(false, true); return true;
+        case 0x913e94: test_higher_car_contact(); return true;
         case 0x914038: exchange_car_impulse(); return true;
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
@@ -1266,6 +1321,9 @@ private:
     unsigned wall_stops_ = 0;
     unsigned car_contacts_ = 0;
     unsigned car_impacts_ = 0;
+    unsigned air_bounces_ = 0;
+    unsigned air_reflections_ = 0;
+    unsigned air_crashes_ = 0;
     bool trace_contacts_ = false;
 };
 

@@ -33,5 +33,19 @@ int main(void)
     CHECK(xtr_car_height_contact(20, 15, 30, 0, 0, false).action == XTR_CARS_OTHER_RISING);
     const XtrCarHeightContact gone = xtr_car_height_contact(20, 30, 20, 19, 0, true);
     CHECK(gone.action == XTR_CARS_PASS && !gone.changed_difference && gone.extend);
+
+    CHECK(xtr_car_higher_contact((uint16_t)-10, 10, 0).action == XTR_CARS_PASS);
+    CHECK(xtr_car_higher_contact((uint16_t)-10, 40, 0).action == XTR_CARS_SAME_LEVEL);
+    CHECK(xtr_car_higher_contact((uint16_t)-10, 15, (uint16_t)-500).action == XTR_CARS_OTHER_DESCENDING);
+    CHECK(xtr_car_higher_contact((uint16_t)-10, 15, 500).action == XTR_CARS_OTHER_RISING);
+    XtrAirImpact air = xtr_car_air_impact(5, (uint16_t)-30, 0, 0, false);
+    CHECK(air.response == XTR_AIR_BOUNCE && air.lower_vertical == (uint16_t)-5);
+    CHECK(air.upper_vertical == (uint16_t)-25 && air.transferred == 5 && air.extend);
+    air = xtr_car_air_impact(10, (uint16_t)-30, 0, 0xfffbu, true);
+    CHECK(air.response == XTR_AIR_REFLECT && air.lower_vertical == 10 && air.upper_vertical == 30);
+    air = xtr_car_air_impact(10, (uint16_t)-30, 12, 0xfffbu, true);
+    CHECK(air.response == XTR_AIR_REFLECT && air.lower_vertical == (uint16_t)-20 && air.transferred == (uint16_t)-30);
+    air = xtr_car_air_impact(100, (uint16_t)-30, 12, 0, true);
+    CHECK(air.response == XTR_AIR_CRASH_LOWER && air.lower_vertical == 2);
     return EXIT_SUCCESS;
 }

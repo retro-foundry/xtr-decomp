@@ -76,3 +76,40 @@ XtrCarHeightContact xtr_car_height_contact(uint16_t self_height, uint16_t self_e
     }
     return result;
 }
+
+XtrHigherCarContact xtr_car_higher_contact(uint16_t difference, uint16_t other_extent,
+                                         uint16_t self_vertical)
+{
+    XtrCarHeightContact interval = {.difference = (uint16_t)(0u - difference)};
+    subtract(&interval, other_extent);
+    add(&interval, 2);
+    if (!(interval.difference & 0x8000u))
+        return (XtrHigherCarContact){interval.difference, interval.extend, XTR_CARS_PASS};
+    add(&interval, 8);
+    return (XtrHigherCarContact){
+        interval.difference, interval.extend,
+        interval.difference & 0x8000u ? XTR_CARS_SAME_LEVEL :
+        self_vertical & 0x8000u ? XTR_CARS_OTHER_DESCENDING : XTR_CARS_OTHER_RISING
+    };
+}
+
+XtrAirImpact xtr_car_air_impact(uint16_t lower_vertical, uint16_t upper_vertical,
+                              uint16_t lower_mode, uint16_t lower_effect, bool falling)
+{
+    if (!falling) {
+        /* The lower car reverses its vertical velocity after imparting
+         * the original value to the upper car. */
+        return (XtrAirImpact){(uint16_t)(0u - lower_vertical),
+                             (uint16_t)(upper_vertical + lower_vertical),
+                             lower_vertical, lower_vertical != 0, XTR_AIR_BOUNCE};
+    }
+    if (lower_effect != UINT16_C(0xfffb))
+        return (XtrAirImpact){2, upper_vertical, 0, false, XTR_AIR_CRASH_LOWER};
+
+    const bool transfer = lower_mode == 12;
+    const unsigned sum = (unsigned)lower_vertical + upper_vertical;
+    return (XtrAirImpact){transfer ? (uint16_t)sum : lower_vertical,
+                         (uint16_t)(0u - upper_vertical), upper_vertical,
+                         transfer ? sum > UINT16_MAX : upper_vertical != 0,
+                         XTR_AIR_REFLECT};
+}

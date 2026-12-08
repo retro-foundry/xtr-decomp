@@ -39,6 +39,31 @@ XtrCarHeightContact xtr_car_height_contact(uint16_t self_height, uint16_t self_e
                                           uint16_t other_height, uint16_t other_mode,
                                           uint16_t other_vertical, bool extend);
 
+typedef struct {
+    uint16_t difference;
+    bool extend;
+    XtrCarHeightAction action;
+} XtrHigherCarContact;
+
+/* Resolves the mirrored height test when the moving car is higher. */
+XtrHigherCarContact xtr_car_higher_contact(uint16_t difference, uint16_t other_extent,
+                                         uint16_t self_vertical);
+
+typedef enum {
+    XTR_AIR_BOUNCE,
+    XTR_AIR_REFLECT,
+    XTR_AIR_CRASH_LOWER
+} XtrAirResponse;
+
+typedef struct {
+    uint16_t lower_vertical, upper_vertical, transferred;
+    bool extend;
+    XtrAirResponse response;
+} XtrAirImpact;
+
+XtrAirImpact xtr_car_air_impact(uint16_t lower_vertical, uint16_t upper_vertical,
+                              uint16_t lower_mode, uint16_t lower_effect, bool falling);
+
 #ifdef __cplusplus
 }
 #endif

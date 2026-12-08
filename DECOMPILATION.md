@@ -177,6 +177,13 @@ table. Zero-speed handling and both contact counters and sound requests
 are preserved. The 17 transfers in the Cup opening matched the
 pre-lift frames, indexed output, recorded state and PCM exactly.
 
+The mirrored airborne contacts at `$913d98`, `$913db4` and
+`$913e94` now use C for the height interval, vertical bounce, shield
+reflection and crash transition. The two original arena-credit tails
+still handle scoring after a crash. The unit test exercises both
+directions and the shield and crash cases. The Cup-opening frame/audio
+comparison and five-lap Floating City finish also passed.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
