@@ -12,7 +12,8 @@ CPU interpreter or Amiga chipset. The SDL window, direct chunky
 presentation and keyboard mapping live in C, as do the starting lights,
 launch boost, race field clock, input cooldown, Single Race picker,
 lap-record decisions, sound effects scheduling, steering, throttle,
-traction, position integration, surface effects and wall intersection. See
+traction, position integration, surface effects, wall rebounds and
+same-level car impacts. See
 [decompilation status](DECOMPILATION.md) for the C boundaries and checks.
 
 ## Build and play

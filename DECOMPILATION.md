@@ -170,10 +170,17 @@ response. A Road Circuit Cup-opening replay matched all 650 fields
 and their recorded PCM. It dispatched 17 contacts in that window,
 after a zero-contact prefix.
 
+At `$914038`, `src/race_car_impulse.c` also handles the same-level
+transfer: the residual push uses both cars' old speeds, while the
+forward-speed transfer uses the original relative-heading cosine
+table. Zero-speed handling and both contact counters and sound requests
+are preserved. The 17 transfers in the Cup opening matched the
+pre-lift frames, indexed output, recorded state and PCM exactly.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
-AI, collision, renderer, lap and cup progression, and music logic
+AI, non-level collision responses, renderer, lap and cup progression, and music logic
 still use original recompiled blocks. Each can move independently
 as its data and call boundaries are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run

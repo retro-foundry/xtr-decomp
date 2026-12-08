@@ -13,6 +13,7 @@
 #include "race_ground.h"
 #include "race_wall.h"
 #include "race_car_contact.h"
+#include "race_car_impulse.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -167,6 +168,7 @@ public:
             std::printf("%u blocking wall contacts\n", wall_contacts_);
             std::printf("%u wall rebounds, %u stops or resets\n", wall_rebounds_, wall_stops_);
             std::printf("%u car-to-car contact dispatches\n", car_contacts_);
+            std::printf("%u car-to-car speed transfers\n", car_impacts_);
         }
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
@@ -864,6 +866,41 @@ private:
         }
     }
 
+    void exchange_car_impulse() {
+        const auto self = cpu_.a[4], other = cpu_.a[1];
+        const auto read_impact_car = [&](u32 car) -> XtrImpactCar {
+            return {runtime_.read16(car + 0x64), runtime_.read16(car + 0x5a), runtime_.read16(car + 0xc8)};
+        };
+        const auto a = read_impact_car(self);
+        const auto b = read_impact_car(other);
+        const auto relative = xtr_car_relative_heading(a.heading, b.heading);
+        const auto cosine = runtime_.read16(0x8e2d7c + 0x168 + 2 * static_cast<std::int16_t>(relative));
+        const auto impact = xtr_car_impact(a, b, cosine);
+        if (trace_contacts_) ++car_impacts_;
+
+        const auto apply_impact = [&](u32 car, const XtrImpactChange& update) {
+            if (!update.speed) runtime_.write32(car + 0x3c, 0);
+            runtime_.write16(car + 0x64, update.speed);
+            runtime_.write16(car + 0x66, update.residual);
+            runtime_.write16(car + 0x68, update.residual_heading);
+            runtime_.write16(car + 0xc8, update.contact_counter);
+            runtime_.write8(car + 0xb4, 3);
+        };
+        apply_impact(self, impact.self);
+        apply_impact(other, impact.other);
+        const auto word = [&](unsigned reg, u16 value) {
+            cpu_.d[reg] = (cpu_.d[reg] & 0xffff0000u) | value;
+        };
+        word(2, impact.other.speed);
+        cpu_.d[3] = 14;
+        word(4, impact.self.braked_half);
+        word(5, impact.other.braked_half);
+        word(6, impact.self.residual);
+        sem::logic_flags<8>(cpu_, 3);
+        cpu_.x = a.contact_counter < 2;
+        cpu_.pc = 0x915210;
+    }
+
     void propose_race_position() {
         const auto car = cpu_.a[4];
         constexpr u32 vector_table = 0x8e2d7c;
@@ -988,6 +1025,7 @@ private:
         case 0x913b3a: test_wall_contact(); return true;
         case 0x913c26: respond_to_wall_contact(); return true;
         case 0x913cf6: test_car_contact(); return true;
+        case 0x914038: exchange_car_impulse(); return true;
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x917816:
@@ -1227,6 +1265,7 @@ private:
     unsigned wall_rebounds_ = 0;
     unsigned wall_stops_ = 0;
     unsigned car_contacts_ = 0;
+    unsigned car_impacts_ = 0;
     bool trace_contacts_ = false;
 };
 
