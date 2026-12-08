@@ -24,6 +24,7 @@
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
+#include "race_sprite_view.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -591,28 +592,47 @@ private:
         cpu_.pc = 0x911318;
     }
 
-    void draw_prepared_sprite() {
+    void project_race_sprite(bool car) {
         const auto viewport = runtime_.read32(0x8e1510);
-        const auto width = runtime_.read16(0x8e1428), height = runtime_.read16(0x8e142a);
-        const XtrSpriteBlit draw{
-            .stride = width, .source_width = runtime_.read16(0x8e14fe),
-            .source_height = runtime_.read16(0x8e1502),
-            .columns = u32(static_cast<u16>(cpu_.d[3])) + 1u,
-            .rows = u32(runtime_.read16(0x8e14f6)) + 1u,
-            .before_first_pixel = cpu_.a[3] - viewport,
-            .column_phase = runtime_.read32(0x8e14f8), .column_step = runtime_.read32(0x8e14ee),
-            .row_phase = cpu_.a[2], .row_step = cpu_.d[4],
-            .row_carry = (runtime_.read16(0x8e14fc) & 16) != 0,
-            .mirror = (runtime_.read8(0x8e1504) & 0x80u) != 0,
+        const XtrSpriteView view{
+            runtime_.read16(0x8e1428), runtime_.read16(0x8e142a), runtime_.read16(0x8e1436),
+            runtime_.read16(0x8e1438), runtime_.read16(0x8e14e2),
+            runtime_.read16(0x8e1432) != 0, runtime_.read16(0x8e1430) != 0,
         };
-        const auto output = render_bytes(viewport, u32(width) * height, PERM_W);
+        const XtrSpritePose sprite{
+            static_cast<u16>(cpu_.d[0]), static_cast<u16>(cpu_.d[5]),
+            static_cast<u16>(cpu_.d[2]), static_cast<u16>(cpu_.d[1]),
+            car ? runtime_.read16(cpu_.a[0] + 0x7a) : static_cast<u16>(cpu_.a[2]),
+            car ? runtime_.read16(cpu_.a[0] + 0x1e) : u16(0), car,
+            (runtime_.read8(0x8e1504) & 0x80u) != 0,
+        };
+        auto sprite_pos = xtr_project_sprite(view, sprite);
+        if (sprite_pos.visibility == XTR_SPRITE_INVALID_PROJECTION)
+            throw FatalError{"XTR projected sprite divisor is zero", cpu_.pc};
+        if (sprite_pos.dirty_bottom != view.dirty_bottom)
+            runtime_.write16(0x8e14e2, sprite_pos.dirty_bottom);
+        if (sprite_pos.visibility == XTR_SPRITE_VISIBLE) {
+            const auto table = runtime_.read32(0x911a7a);
+            const auto x = sprite_pos.x;
+            auto& draw = sprite_pos.blit;
+            draw.before_first_pixel = u32(view.height - sprite_pos.y) * view.width +
+                                      sign_extend_16(x & 0xffe0u) +
+                                      runtime_.read32(table - 128u + (x & 31u) * 4u);
+            draw_sprite_pixels(draw, view, viewport, table + u32(x) * 4u);
+        }
+        cpu_.a[4] = runtime_.read32(0x8e14d6);
+        cpu_.pc = 0x911318;
+    }
+
+    void draw_sprite_pixels(XtrSpriteBlit draw, XtrSpriteView view, u32 viewport, u32 layout) {
+        const auto output = render_bytes(viewport, u32(view.width) * view.height, PERM_W);
         const auto texture = render_bytes(cpu_.a[6], u32(draw.source_width) * draw.source_height, PERM_R);
-        const auto columns = render_bytes(cpu_.a[5], draw.columns * 4u, PERM_R);
+        const auto columns = render_bytes(layout, draw.columns * 4u, PERM_R);
         if (const auto result = xtr_draw_sprite(draw, output.data(), output.size(), texture.data(), columns.data());
             result != XTR_SPRITE_OK) {
             if (trace_renderer_)
                 std::fprintf(stderr, "Sprite %u room %ux%u source %ux%u draw %ux%u dest %x x %x+%x y %x+%x carry %d mirror %d\n",
-                             result, width, height, draw.source_width, draw.source_height, draw.columns,
+                             result, view.width, view.height, draw.source_width, draw.source_height, draw.columns,
                              draw.rows, draw.before_first_pixel, draw.column_phase, draw.column_step,
                              draw.row_phase, draw.row_step, draw.row_carry, draw.mirror);
             throw FatalError{"XTR projected sprite exceeds its draw bounds", cpu_.pc};
@@ -621,8 +641,6 @@ private:
             ++sprites_drawn_;
             sprites_mirrored_ += draw.mirror;
         }
-        cpu_.a[4] = runtime_.read32(0x8e14d6);
-        cpu_.pc = 0x911318;
     }
 
     void finish_race_publication() {
@@ -1635,8 +1653,8 @@ private:
         case 0x90fe80: render_backdrop(); return true;
         case 0x910042: render_ground(); return true;
         case 0x911008: collect_race_scene(); return true;
-        case 0x9115f0:
-        case 0x9119d0: draw_prepared_sprite(); return true;
+        case 0x91140a: project_race_sprite(true); return true;
+        case 0x91180e: project_race_sprite(false); return true;
         case 0x913a62: begin_wall_sweep(); return true;
         case 0x913b28: next_wall_record(); return true;
         case 0x913b3a: test_wall_contact(); return true;

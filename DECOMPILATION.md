@@ -266,6 +266,12 @@ mirrored right edge at width minus one fractional step. Road Circuit
 matched all 1,951 replay artifacts through 6,241 draws, including
 540 mirrored draws.
 
+`src/race_sprite_view.c` handles perspective, clipping and scale at
+`$91140a` and `$91180e`. Its car path preserves the steering activity's
+scale bias and the original crop for partly submerged cars. Both
+650-field replays and the complete four-race Tortoise Cup matched
+the earlier renderer.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

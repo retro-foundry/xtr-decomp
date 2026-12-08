@@ -146,9 +146,15 @@ source = "src/race_scene.c"
 spans = [{start = 0x911008, end = 0x911318}]
 
 [[lift]]
+name = "fixed-point placement, clipping and scale of car and object sprites"
+source = "src/race_sprite_view.c"
+spans = [{start = 0x91140a, end = 0x9115f0}, {start = 0x91180e, end = 0x9119d0}]
+
+[[lift]]
 name = "transparent chunky car and object sprite drawing"
 source = "src/race_sprite.c"
 spans = [{start = 0x9115f0, end = 0x911698}, {start = 0x9119d0, end = 0x911a78}]
+entries = []
 
 [[lift]]
 name = "per-frame race vehicle and camera pose snapshot"
