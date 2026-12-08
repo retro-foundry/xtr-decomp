@@ -53,3 +53,38 @@ XtrCarImpact xtr_car_impact(XtrImpactCar self, XtrImpactCar other, uint16_t cosi
     result.other.contact_counter = (uint16_t)(other.contact_counter - 2u);
     return result;
 }
+
+static uint32_t contact_separation(uint32_t a, uint32_t b, bool *extend)
+{
+    uint32_t difference = a - b;
+    *extend = a < b;
+    if (difference & UINT32_C(0x80000000)) {
+        difference = 0u - difference;
+        *extend = true;
+    }
+    return difference & UINT32_C(0xfff80000);
+}
+
+XtrLevelContact xtr_car_level_contact(XtrRacePosition self, XtrRacePosition other,
+                                      uint32_t retry_context, uint16_t self_effect, uint16_t other_effect)
+{
+    XtrLevelContact contact = {.action = XTR_LEVEL_IMPACT};
+    contact.separation = contact_separation(self.x, other.x, &contact.extend);
+    if (!contact.separation)
+        contact.separation = contact_separation(self.z, other.z, &contact.extend);
+
+    if (!contact.separation)
+        contact.action = XTR_LEVEL_CLOSE_CRASH;
+    else if (retry_context & UINT32_C(0x80000000))
+        contact.action = XTR_LEVEL_HOLD;
+    else if (self_effect != UINT16_C(0xfffb) && other_effect == UINT16_C(0xfffb))
+        contact.action = XTR_LEVEL_SPIN_SELF;
+    else if (self_effect == UINT16_C(0xfffb) && other_effect != UINT16_C(0xfffb))
+        contact.action = XTR_LEVEL_SPIN_OTHER;
+    return contact;
+}
+
+uint32_t xtr_car_spin_start(uint32_t draw)
+{
+    return (draw << 5) + UINT32_C(0xb400);
+}

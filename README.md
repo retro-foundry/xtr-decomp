@@ -13,7 +13,7 @@ presentation and keyboard mapping live in C, as do the starting lights,
 launch boost, race field clock, input cooldown, Single Race picker,
 lap-record decisions, sound effects scheduling, steering, throttle,
 traction, position integration, surface effects, wall rebounds and
-same-level car impacts. See
+car impacts and the race random streams. See
 [decompilation status](DECOMPILATION.md) for the C boundaries and checks.
 
 ## Build and play

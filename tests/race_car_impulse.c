@@ -33,5 +33,15 @@ int main(void)
     CHECK(impact.other.residual_heading == b.heading);
     impact = xtr_car_impact((XtrImpactCar){896, 22, 0}, b, 0);
     CHECK(impact.other.residual_heading == 22);
+
+    const XtrRacePosition p = {0x100000, 0x100000};
+    const XtrRacePosition close = {0x170000, 0x0f0000}, apart = {0x180000, 0x170000};
+    CHECK(xtr_car_level_contact(p, close, UINT32_MAX, 0, 0).action == XTR_LEVEL_CLOSE_CRASH);
+    XtrLevelContact plan = xtr_car_level_contact(p, apart, UINT32_MAX, 0, 0);
+    CHECK(plan.separation == 0x80000 && plan.extend && plan.action == XTR_LEVEL_HOLD);
+    CHECK(xtr_car_level_contact(p, apart, 0, 0, 0xfffbu).action == XTR_LEVEL_SPIN_SELF);
+    CHECK(xtr_car_level_contact(p, apart, 0, 0xfffbu, 0).action == XTR_LEVEL_SPIN_OTHER);
+    CHECK(xtr_car_level_contact(p, apart, 0, 0xfffbu, 0xfffbu).action == XTR_LEVEL_IMPACT);
+    CHECK(xtr_car_spin_start(0) == 0xb400 && xtr_car_spin_start(479) == 0xefe0);
     return EXIT_SUCCESS;
 }

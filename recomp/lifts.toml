@@ -43,6 +43,11 @@ spans = [{start = 0x913d98, end = 0x913e20}, {start = 0x913e94, end = 0x913f36}]
 entries = [0x913d98, 0x913db4, 0x913e94]
 
 [[lift]]
+name = "level contact proximity and special tag spin"
+source = "src/race_car_impulse.c"
+spans = [{start = 0x913fac, end = 0x914038}]
+
+[[lift]]
 name = "equal-height car impulse and speed transfer"
 source = "src/race_car_impulse.c"
 spans = [{start = 0x914038, end = 0x91415c}]
@@ -99,6 +104,11 @@ entries = [0x91c726]
 name = "per-car accelerator edge"
 source = "src/launch_input.c"
 spans = [{start = 0x91c942, end = 0x91c97e}]
+
+[[lift]]
+name = "original race RNG and independent field effect draw"
+source = "src/race_random.c"
+spans = [{start = 0x91cd50, end = 0x91cd88}, {start = 0x91d1ce, end = 0x91d20c}]
 
 [[lift]]
 name = "race field clock and input cooldown"

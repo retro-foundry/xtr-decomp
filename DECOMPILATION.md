@@ -188,11 +188,24 @@ comparison and five-lap Floating City finish also passed. The full Cup
 input tape exercised three airborne crashes. It did not exercise the
 bounce and shield reflection arms, which have unit tests.
 
+The same-level entry at `$913fac` now uses C for the previous-position
+overlap, the retry stop and the special-tag spin selection. The tight
+overlap crash still enters the original object-allocation routine.
+
+## Race random streams
+
+`src/race_random.c` replaces the gameplay draw at `$91cd50` and the
+independent field-effect draw at `$91d1ce`. The number of feedback
+steps depends on the range. A zero range returns the unscaled low word.
+The streams retain separate seeds, and the effect draw still indexes
+the loaded effect table. Nine fixed vectors, the 650-field Cup opening
+and all 25 countdown and boost fixtures matched.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,
-AI, non-level collision responses, renderer, lap and cup progression, and music logic
-still use original recompiled blocks. Each can move independently
+AI, obstacle and special crash effects, renderer, lap and cup progression,
+and music logic still use original recompiled blocks. Each can move independently
 as its data and call boundaries are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run
 and the original modes have coverage.

@@ -14,6 +14,7 @@
 #include "race_wall.h"
 #include "race_car_contact.h"
 #include "race_car_impulse.h"
+#include "race_random.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_display.hpp"
@@ -171,6 +172,7 @@ public:
             std::printf("%u car-to-car speed transfers\n", car_impacts_);
             std::printf("%u airborne bounces, %u reflections, %u crashes\n",
                         air_bounces_, air_reflections_, air_crashes_);
+            std::printf("%u close car crashes, %u contact spins\n", close_crashes_, contact_spins_);
         }
     }
     xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
@@ -1001,6 +1003,65 @@ private:
         cpu_.pc = 0x915210;
     }
 
+    void begin_level_car_contact() {
+        const auto self = cpu_.a[4], other = cpu_.a[1];
+        const auto position = [&](u32 car) -> XtrRacePosition {
+            return {runtime_.read32(car + 0x6c), runtime_.read32(car + 0x70)};
+        };
+        const auto contact = xtr_car_level_contact(position(self), position(other), cpu_.a[6],
+                                                   runtime_.read16(self + 0x2c), runtime_.read16(other + 0x2c));
+        cpu_.d[2] = contact.separation;
+        cpu_.x = contact.extend;
+        sem::logic_flags32(cpu_, contact.separation);
+        if (contact.action == XTR_LEVEL_CLOSE_CRASH) {
+            if (trace_contacts_) ++close_crashes_;
+            cpu_.pc = 0x91505e; // Existing crash object allocation and finishing state.
+            return;
+        }
+        if (contact.action == XTR_LEVEL_HOLD) {
+            cpu_.pc = 0x915210;
+            return;
+        }
+        cpu_.a[6] = 0xffffffffu;
+        if (contact.action == XTR_LEVEL_SPIN_SELF || contact.action == XTR_LEVEL_SPIN_OTHER) {
+            if (trace_contacts_) ++contact_spins_;
+            const auto car = contact.action == XTR_LEVEL_SPIN_SELF ? self : other;
+            runtime_.write16(car + 4, 11);
+            cpu_.d[0] = 480;
+            call(0x91cd50);
+            cpu_.d[0] = xtr_car_spin_start(cpu_.d[0]);
+            runtime_.write32(car + 6, cpu_.d[0]);
+            sem::logic_flags32(cpu_, cpu_.d[0]);
+            cpu_.x = 0; // The bounded draw plus $b400 cannot carry.
+        }
+        cpu_.pc = 0x914038;
+    }
+
+    void draw_race_random() {
+        const auto range = static_cast<u16>(cpu_.d[0]);
+        auto seed = runtime_.read32(0x91cd88);
+        cpu_.d[0] = xtr_race_random(&seed, range);
+        runtime_.write32(0x91cd88, seed);
+        sem::logic_flags32(cpu_, cpu_.d[0]);
+        cpu_.x = range != 1; // The final shift discards the top bit of (range - 1).
+    }
+
+    void draw_race_effect_slot() {
+        constexpr u16 slots = 12;
+        auto seed = runtime_.read32(0x91cd8c);
+        const auto index = xtr_race_random(&seed, slots);
+        runtime_.write32(0x91cd8c, seed);
+        const auto effect = runtime_.read16(0x902358 + index * 2u);
+        runtime_.write16(0x902356, effect);
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | effect;
+        cpu_.d[3] = (u32(static_cast<u16>(seed * slots)) << 16) | index;
+        cpu_.d[6] &= 0xffff0000u;
+        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | slots;
+        sem::logic_flags16(cpu_, effect);
+        cpu_.x = 1;
+        cpu_.pc = 0x91d20c;
+    }
+
     void propose_race_position() {
         const auto car = cpu_.a[4];
         constexpr u32 vector_table = 0x8e2d7c;
@@ -1131,7 +1192,10 @@ private:
         case 0x913d98: apply_airborne_car_contact(false, false); return true;
         case 0x913db4: apply_airborne_car_contact(false, true); return true;
         case 0x913e94: test_higher_car_contact(); return true;
+        case 0x913fac: begin_level_car_contact(); return true;
         case 0x914038: exchange_car_impulse(); return true;
+        case 0x91cd50: draw_race_random(); break;
+        case 0x91d1ce: draw_race_effect_slot(); return true;
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x917816:
@@ -1375,6 +1439,8 @@ private:
     unsigned air_bounces_ = 0;
     unsigned air_reflections_ = 0;
     unsigned air_crashes_ = 0;
+    unsigned close_crashes_ = 0;
+    unsigned contact_spins_ = 0;
     bool trace_contacts_ = false;
 };
 

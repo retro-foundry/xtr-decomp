@@ -22,7 +22,7 @@ add_subdirectory("${XTR_FRAMEWORK_DIR}" recomp EXCLUDE_FROM_ALL)
 add_library(xtr_race_rules STATIC
     src/launch_input.c src/race_clock.c src/lap_record.c src/race_sfx.c src/race_steering.c
     src/race_throttle.c src/race_surface.c src/race_motion.c src/race_ground.c src/race_wall.c
-    src/race_car_contact.c src/race_car_impulse.c)
+    src/race_car_contact.c src/race_car_impulse.c src/race_random.c)
 target_compile_features(xtr_race_rules PUBLIC c_std_11)
 target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 add_library(xtr_menu_rules STATIC src/track_picker.c)
@@ -66,6 +66,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_race_car_impulse_test tests/race_car_impulse.c)
   target_link_libraries(xtr_race_car_impulse_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_car_impulse COMMAND xtr_race_car_impulse_test)
+  add_executable(xtr_race_random_test tests/race_random.c)
+  target_link_libraries(xtr_race_random_test PRIVATE xtr_race_rules)
+  add_test(NAME xtr_race_random COMMAND xtr_race_random_test)
   add_executable(xtr_track_picker_test tests/track_picker.c)
   target_link_libraries(xtr_track_picker_test PRIVATE xtr_menu_rules)
   add_test(NAME xtr_track_picker COMMAND xtr_track_picker_test)
