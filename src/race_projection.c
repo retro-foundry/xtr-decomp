@@ -45,6 +45,29 @@ bool xtr_road_has_line(uint32_t distance)
     return signed_long(distance) < 0x37000;
 }
 
+bool xtr_rebuild_road_projection(uint16_t camera_height, uint16_t horizon, bool tall,
+                                 uint16_t width, uint16_t height, XtrProjectionRow *table,
+                                 XtrHorizonProjection *projection)
+{
+    if (horizon < 2 || horizon > XTR_PROJECTION_MAX_HORIZON || horizon > height || !width)
+        return false;
+    /* $918ba0, both display-height branches. The first distance >= the
+     * floor cutoff is counted in the pixel offset, but is not a road row. */
+    const uint32_t numerator = (uint32_t)camera_height << (tall ? 15 : 14);
+    uint16_t road_rows = (uint16_t)(horizon - 1);
+    for (uint16_t row = 0; row < horizon - 1; ++row) {
+        const uint32_t distance = numerator / (horizon - row) + 0x200;
+        table[row] = (XtrProjectionRow){distance, UINT32_C(0x10000000) / distance};
+        if (road_rows == horizon - 1 && !xtr_road_has_line(distance))
+            road_rows = row;
+    }
+    *projection = (XtrHorizonProjection){
+        .road_rows = road_rows, .sky_rows = (uint16_t)(height - 1 - road_rows),
+        .last_row = (uint16_t)(height - 1), .cutoff_offset = (uint32_t)(road_rows + 1u) * width,
+    };
+    return true;
+}
+
 bool xtr_road_project_line(XtrRoadView view, uint32_t distance, uint32_t scale,
                            uint16_t width, bool half_step, XtrRoadLine *line)
 {

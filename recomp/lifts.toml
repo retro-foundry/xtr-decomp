@@ -268,3 +268,8 @@ spans = [{start = 0x9fc7d6, end = 0x9fc8b0}, {start = 0x9fce5e, end = 0x9fcfce},
 name = "course file lifecycle and sample bank loading"
 source = "src/track_chunks.c"
 spans = [{start = 0x9fba46, end = 0x9fbb36}, {start = 0x9fbdd0, end = 0x9fbe10}, {start = 0x9fcb60, end = 0x9fcd78}, {start = 0x9fd57e, end = 0x9fd594}, {start = 0x9fd5b8, end = 0x9fd66a}]
+
+[[lift]]
+name = "horizon projection table and invalidated road rows"
+source = "src/race_projection.c"
+spans = [{start = 0x918ba0, end = 0x918c9a}]

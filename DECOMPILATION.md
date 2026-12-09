@@ -273,6 +273,14 @@ then walks the tiles in C, splitting a row at the same fixed-point
 tile boundaries. The layout table controls where each pair of
 indexed pixels lands. There is no bitplane conversion.
 
+Projection table generation at `$918ba0` also runs in C, both when the
+Race starts and when the player adjusts the camera or horizon. It
+preserves the integer depth/reciprocal pairs, cutoff, sentinel and dirty
+rows in the three rotating buffers. Road Circuit driving and the CU
+Land 2 pause and resume windows matched 5,195 artifacts, including
+the projection tables, frames and PCM. Unit tests cover both height
+branches, while those live replays use the standalone tall view.
+
 The ground pass matched every artifact in 650-field replays on Road
 Circuit and Space Port. The Road replay exercised 61,755 projected
 rows and executed 23.6 million translated blocks, down from 220.4

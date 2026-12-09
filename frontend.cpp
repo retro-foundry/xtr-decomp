@@ -397,6 +397,22 @@ public:
         if (!out) throw std::runtime_error("Could not write native sound bank witness " + path.string());
     }
 
+    void save_projection_witness(const fs::path& path) {
+        const auto horizon = runtime_.read16(0x8e1438);
+        if (horizon < 2 || horizon > XTR_PROJECTION_MAX_HORIZON)
+            throw FatalError{"invalid XTR horizon for the projection witness", 0x8e1438};
+        std::ofstream out(path, std::ios::binary);
+        const auto save = [&](u32 address, u32 length) {
+            out.write(reinterpret_cast<const char*>(track_memory(address, length)), length);
+        };
+        save(0x8e1436, 4);
+        save(0x8e14da, 8);
+        save(0x8e4170, (horizon - 1u) * 8u + 4u);
+        for (const u32 bank : {0x902230u, 0x902234u, 0x902238u})
+            save(runtime_.read32(bank) - 8, 8);
+        if (!out) throw std::runtime_error("Could not write XTR projection witness " + path.string());
+    }
+
 private:
     bool tick_boundary() const noexcept {
         // The driver and preview callbacks originally wait in tight loops
@@ -846,6 +862,56 @@ private:
             runtime_.write32(xtr::pause::left + button * 4, runtime_.read32(0x912bb4 + next * 12 + button * 4));
     }
 
+    std::array<u32, 3> invalidate_race_background(u16 last_row) {
+        std::array<u32, 3> cursors{};
+        for (unsigned i = 0; i < cursors.size(); ++i) {
+            const auto buffer = runtime_.read32(0x902230 + i * 4);
+            cursors[i] = buffer - 8;
+            for (unsigned offset = 2; offset <= 8; offset += 2)
+                runtime_.write16(buffer - offset, last_row);
+        }
+        return cursors;
+    }
+
+    void rebuild_road_projection() {
+        constexpr u32 table = 0x8e4170;
+        const auto horizon = runtime_.read16(0x8e1438);
+        const auto width = runtime_.read16(0x8e1428);
+        const auto height = runtime_.read16(0x8e142a);
+        const auto tall = runtime_.read16(0x8e1432) != 0;
+        std::array<XtrProjectionRow, XTR_PROJECTION_MAX_HORIZON> rows;
+        XtrHorizonProjection projection;
+        if (!xtr_rebuild_road_projection(runtime_.read16(0x8e1436), horizon, tall, width,
+                                         height, rows.data(), &projection))
+            throw FatalError{"invalid XTR road projection dimensions", 0x918ba0};
+        for (unsigned i = 0; i < horizon - 1u; ++i) {
+            runtime_.write32(table + i * 8u, rows[i].distance);
+            runtime_.write32(table + i * 8u + 4u, rows[i].reciprocal);
+        }
+        const auto end = table + (horizon - 1u) * 8u;
+        runtime_.write32(end, XTR_PROJECTION_END);
+        runtime_.write16(0x8e14da, projection.road_rows);
+        runtime_.write16(0x8e14dc, projection.sky_rows);
+        runtime_.write32(0x8e14de, projection.cutoff_offset);
+        const auto cursors = invalidate_race_background(projection.last_row);
+
+        // Retain the original routine's scratch registers at translated call sites.
+        const auto cutoff = projection.road_rows == horizon - 1u ? u32(XTR_PROJECTION_END)
+                                                                  : rows[projection.road_rows].distance;
+        cpu_.a[0] = cursors[0];
+        cpu_.a[1] = cursors[1];
+        cpu_.a[2] = cursors[2];
+        cpu_.a[3] = table + (projection.road_rows + 1u) * 8u;
+        cpu_.d[0] = projection.road_rows;
+        cpu_.d[1] = (cutoff & 0xffff0000u) | projection.last_row;
+        cpu_.d[2] = width;
+        cpu_.d[3] = projection.cutoff_offset;
+        cpu_.d[4] = rows[horizon - 2u].distance;
+        cpu_.d[7] |= 0xffffu;
+        cpu_.x = false;
+        sem::logic_flags16(cpu_, projection.last_row);
+    }
+
     void adjust_pause_projection(u32 action) {
         const bool height = action <= 0x91214e;
         const u32 setting = height ? 0x8e1436 : 0x8e1438;
@@ -867,7 +933,7 @@ private:
         }
         runtime_.write16(setting, static_cast<u16>(value));
         runtime_.write16(profile + offset, static_cast<u16>(!height && tall ? value / 2 : value));
-        call(0x918ba0); // Rebuild the original projection tables, without refreshing Amiga copper.
+        rebuild_road_projection();
     }
 
     void dispatch_pause_option(u32 table) {
@@ -895,11 +961,7 @@ private:
                 runtime_.write16(0x8e143a, mode);
                 runtime_.write16(runtime_.read32(0x8df6e4) + 6, mode);
                 const auto last_row = static_cast<u16>(runtime_.read16(0x8e142a) - 1);
-                for (u32 bank = 0x902230; bank <= 0x902238; bank += 4) {
-                    const auto buffer = runtime_.read32(bank);
-                    for (unsigned offset = 2; offset <= 8; offset += 2)
-                        runtime_.write16(buffer - offset, last_row);
-                }
+                invalidate_race_background(last_row);
                 break;
             }
             case 0x911ed4: case 0x911f02: case 0x911f2e: {
@@ -2717,6 +2779,10 @@ private:
         case 0x8ddb16: cpu_.pc = 0x8ddbda; return true;
         case 0x90fc8c: cpu_.pc = 0x90fc94; return true;
         case 0x90fc9e: cpu_.pc = 0x90fcaa; return true;
+        case 0x918ba0:
+            rebuild_road_projection();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x919d3e: cpu_.pc = 0x919d4c; return true;
         case 0x91a89e:
             xtr::LiveRaceDisplay::start_palette(ram_, race_palette_);
@@ -3273,6 +3339,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     std::ofstream audio;
     bool capture_tiles = std::getenv("XTR_TEST_TRACK_TILES") != nullptr;
     bool capture_sound_bank = std::getenv("XTR_TEST_COURSE_SOUND") != nullptr;
+    const bool capture_projection = std::getenv("XTR_TEST_RACE_PROJECTION") != nullptr;
     unsigned audio_from{};
     if (const auto* value = std::getenv("XTR_TEST_AUDIO_FROM")) {
         audio_from = number(value);
@@ -3324,6 +3391,8 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                     frontend.save_sound_bank_witness(output / "race-sound-bank.bin");
                     capture_sound_bank = false;
                 }
+                if (capture_projection)
+                    frontend.save_projection_witness(output / ("projection-" + std::to_string(field) + ".bin"));
                 frontend.save_race_frame(output / ("road-" + std::to_string(field) + ".idx"));
                 frontend.save_race_telemetry(output / ("race-" + std::to_string(field) + ".json"));
             } else {

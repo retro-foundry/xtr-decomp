@@ -19,6 +19,22 @@ typedef struct {
     uint16_t tile_slot;
 } XtrRoadLine;
 
+enum { XTR_PROJECTION_MAX_HORIZON = 256, XTR_PROJECTION_END = 0x753000 };
+
+typedef struct {
+    uint32_t distance, reciprocal;
+} XtrProjectionRow;
+
+typedef struct {
+    uint16_t road_rows, sky_rows, last_row;
+    uint32_t cutoff_offset;
+} XtrHorizonProjection;
+
+/* Write horizon - 1 paired rows. The caller publishes the end distance
+ * separately, since the original leaves its reciprocal slot untouched. */
+bool xtr_rebuild_road_projection(uint16_t camera_height, uint16_t horizon, bool tall,
+                                 uint16_t width, uint16_t height, XtrProjectionRow *table,
+                                 XtrHorizonProjection *projection);
 XtrRoadView xtr_road_view(uint16_t x, uint16_t z, uint16_t basis_x, uint16_t basis_z);
 bool xtr_road_has_line(uint32_t distance);
 bool xtr_road_project_line(XtrRoadView view, uint32_t distance, uint32_t scale,

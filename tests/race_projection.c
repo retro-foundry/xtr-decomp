@@ -6,6 +6,35 @@
 int main(void)
 {
     static const struct {
+        uint16_t camera, horizon, width, height;
+        bool tall;
+        uint16_t road, sky;
+        uint32_t offset, first, reciprocal, last_floor, first_hidden;
+    } profiles[] = {
+        {90, 192, 320, 256, true, 179, 76, 57600, 15872, 0x4210, 211163, 227367},
+        {45, 84, 320, 256, true, 78, 177, 25280, 18066, 0x3a0a, 211163, 246272},
+        {45, 64, 160, 128, false, 61, 66, 9920, 12032, 0x5726, 184832, 246272},
+    };
+    XtrProjectionRow table[XTR_PROJECTION_MAX_HORIZON];
+    XtrHorizonProjection projection;
+    for (unsigned i = 0; i < sizeof profiles / sizeof *profiles; ++i) {
+        if (!xtr_rebuild_road_projection(profiles[i].camera, profiles[i].horizon, profiles[i].tall,
+                                        profiles[i].width, profiles[i].height, table, &projection) ||
+            projection.road_rows != profiles[i].road || projection.sky_rows != profiles[i].sky ||
+            projection.last_row != profiles[i].height - 1 || projection.cutoff_offset != profiles[i].offset ||
+            table[0].distance != profiles[i].first || table[0].reciprocal != profiles[i].reciprocal ||
+            table[profiles[i].road - 1].distance != profiles[i].last_floor ||
+            table[profiles[i].road].distance != profiles[i].first_hidden) {
+            fprintf(stderr, "road projection profile %u differs\n", i);
+            return EXIT_FAILURE;
+        }
+    }
+    if (!xtr_rebuild_road_projection(10, 2, false, 320, 256, table, &projection) ||
+        projection.road_rows != 1 || projection.cutoff_offset != 640 ||
+        xtr_rebuild_road_projection(10, 1, false, 320, 256, table, &projection))
+        return EXIT_FAILURE;
+
+    static const struct {
         uint16_t x, z, basis_x, basis_z, width;
         uint32_t distance, scale;
         bool half_step;
