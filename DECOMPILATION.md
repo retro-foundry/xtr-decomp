@@ -1053,6 +1053,14 @@ remain host services. The resource test exercises open, tile relocation
 and close on all 143 bundled tracks, including a sound bank for each,
 and checks cleanup on absent files and allocation failure.
 
+`src/front_heap.c` now owns the FrontEnd and Race allocation service,
+including the Low and Fast pools, the reverse file allocation, the
+original complete-long clearing and the allocator's return flags.
+It keeps the Race Fast image reserved between runs while releasing
+the Low image at exit. The pool oracle checks 35,000 allocation
+operations plus live-service flags and return values. The complete
+Tortoise Cup and original Road DNF and restart still pass.
+
 `src/race_setup.c` calculates opening field and power thresholds,
 grid spacing, each car's initial camera pose and its first AI route
 target. `src/race_startup.c` applies those rules to the loaded course,

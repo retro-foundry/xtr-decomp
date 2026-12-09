@@ -22,7 +22,7 @@ if((XTR_BUILD_TESTS AND XTR_RACE_RULES_ORACLE_DIR) OR XTR_FRAGMENT_DIR
   add_subdirectory("${XTR_FRAMEWORK_DIR}" recomp EXCLUDE_FROM_ALL)
 endif()
 
-add_library(xtr_storage STATIC src/native_storage.c src/program_data.c src/asset_arena.c)
+add_library(xtr_storage STATIC src/native_storage.c src/program_data.c src/asset_arena.c src/front_heap.c)
 target_compile_features(xtr_storage PUBLIC c_std_11)
 target_include_directories(xtr_storage PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 

@@ -2,7 +2,7 @@
 
 
 #include "native_callback.hpp"
-#include "asset_arena.h"
+#include "front_heap.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -35,7 +35,12 @@ public:
         // The guest only uses the Exec token to address the two startup
         // allocation vectors. There is no OS or chipset mapped behind it.
         runtime_.write32(4, exec_base);
+        if (!xtr_front_heap_init(&heap_)) throw std::bad_alloc{};
     }
+
+    ~FrontendServices() { xtr_front_heap_destroy(&heap_); }
+    FrontendServices(const FrontendServices&) = delete;
+    FrontendServices& operator=(const FrontendServices&) = delete;
 
     bool handle(Cpu& cpu) {
         switch (cpu.pc) {
@@ -75,7 +80,7 @@ public:
         case exec_base - 0xd8: // Race queries the largest available Fast RAM block.
             if (cpu.a[6] != exec_base || cpu.d[1] != 0x20004)
                 throw Fatal{"unsupported XTR available-memory query", cpu.pc};
-            result(cpu, fast_.largest());
+            result(cpu, xtr_front_heap_largest_fast(&heap_));
             break;
         case racing_library - 0x30: // Raw file size, consumed at $86db38.
         case racing_library - 0x36: // Read into A1, zero status on success.
@@ -146,25 +151,20 @@ public:
         write_setup_file(".laptimes", bytes.data(), static_cast<Word>(bytes.size()));
     }
 
-    void reserve_fast_program(Word base, Word size) {
-        if (!fast_.claim(base, size))
-            throw Fatal{"XTR canonical Race fast pool is not available", base};
+    void reserve_fast_program(Word address, Word bytes) {
+        check_heap(xtr_front_heap_claim(&heap_, false, address, bytes), address,
+                   "XTR canonical Race fast pool is not available");
     }
 
-    void reserve_low_program(Word base, Word size) {
-        if (!low_.claim(base, size))
-            throw Fatal{"XTR Race low pool overlaps live FrontEnd data", base};
+    void reserve_low_program(Word address, Word bytes) {
+        check_heap(xtr_front_heap_claim(&heap_, true, address, bytes), address,
+                   "XTR Race low pool overlaps live FrontEnd data");
     }
 
-    enum class TrackPool { fast, reverse_fast, samples };
-
-    Word allocate_track_chunk(Word bytes, TrackPool pool = TrackPool::fast) {
-        Cpu request{};
-        request.pc = 0x9fbe10;
-        request.d[0] = bytes;
-        request.d[1] = pool == TrackPool::reverse_fast ? 0x40000u : 0;
-        (pool == TrackPool::samples ? low_ : fast_).allocate(runtime_, request, true);
-        return request.d[0];
+    Word allocate_track_chunk(Word bytes, XtrCoursePool pool = XTR_COURSE_FAST) {
+        Word address;
+        check_heap(xtr_front_heap_allocate_track(&heap_, heap_memory(), pool, bytes, &address), 0x9fbe10);
+        return address;
     }
 
     Word allocate_race_block(Cpu& cpu, Word bytes, Word flags) {
@@ -182,11 +182,12 @@ public:
         ++calls_;
     }
 
+    void release_track_chunk(XtrCallbackState& frame, Word address, Word size) {
+        check_heap(xtr_front_heap_release(&heap_, &frame, address, size), frame.pc);
+    }
+
     void release_chunk(Cpu& cpu, Word address, Word size) {
-        cpu.a[1] = address;
-        cpu.d[0] = size;
-        Arena& arena = address < 0x1f0000 ? low_ : fast_;
-        arena.release(cpu);
+        edit_heap_frame(cpu, [&](auto& frame) { release_track_chunk(frame, address, size); });
     }
 
     std::string track_resource_name(Word address) {
@@ -201,84 +202,59 @@ public:
     }
 
     void release_race_program(Cpu& cpu) {
-        cpu.a[1] = cpu.d[4];
-        cpu.d[0] = cpu.d[7];
-        low_.release(cpu);
-        // The fast pages are reserved before course loading, and remain
-        // unavailable to other native allocations between Race launches.
-        if (!fast_.contains(cpu.d[5], cpu.d[6]))
-            throw Fatal{"XTR Race return has no reserved fast allocation", cpu.pc};
+        edit_heap_frame(cpu, [&](auto& frame) {
+            check_heap(xtr_front_heap_release_race_image(&heap_, &frame), frame.pc);
+        });
     }
 
 private:
     static constexpr Word lap_times_memory = 0x878b3c, lap_times_size = 0x2600;
-    class Arena {
-    public:
-        Arena(Word begin, Word end) {
-            if (!xtr_asset_arena_init(&pool_, begin, end)) throw std::bad_alloc{};
-        }
-        ~Arena() { xtr_asset_arena_destroy(&pool_); }
-        Arena(const Arena&) = delete;
-        Arena& operator=(const Arena&) = delete;
 
-        void allocate(abi::CallbackIO& io, Cpu& cpu, bool recoverable = false) {
-            const Word requested = cpu.d[0];
-            XtrArenaAllocation allocation;
-            const auto status = xtr_asset_arena_allocate(&pool_, requested, cpu.d[1] & 0x40000u, &allocation);
-            if (status == XTR_ARENA_NO_MEMORY) throw std::bad_alloc{};
-            if (status != XTR_ARENA_OK) {
-                if (!recoverable) throw Fatal{"native FrontEnd arena exhausted", cpu.pc};
-                result(cpu, 0);
-                return;
-            }
-            // The original WHDLoad allocation hook clears complete requested
-            // longs, even without MEMF_CLEAR. The rounded tail remains alone.
-            const auto clear = requested & ~3u;
-            for (Word offset = 0; offset < clear; offset += 4)
-                io.write32(allocation.base + offset, 0);
-            cpu.a[0] = clear ? allocation.base + clear : requested;
-            cpu.a[1] = allocation.previous_free;
-            cpu.d[1] = cpu.x = 0;
-            result(cpu, allocation.base);
+    static void check_heap(XtrFrontHeapStatus status, Word location, const char* exhausted = "native FrontEnd arena exhausted") {
+        switch (status) {
+        case XTR_FRONT_HEAP_OK: return;
+        case XTR_FRONT_HEAP_NO_MEMORY: throw std::bad_alloc{};
+        case XTR_FRONT_HEAP_UNSUPPORTED_FLAGS: throw Fatal{"unsupported FrontEnd allocation flags", location};
+        case XTR_FRONT_HEAP_EXHAUSTED: throw Fatal{exhausted, location};
+        case XTR_FRONT_HEAP_BAD_RELEASE: throw Fatal{"FrontEnd released an unknown allocation", location};
+        case XTR_FRONT_HEAP_NO_FAST_IMAGE: throw Fatal{"XTR Race return has no reserved fast allocation", location};
         }
+    }
 
-        void release(Cpu& cpu) {
-            XtrArenaRelease released;
-            if (xtr_asset_arena_release(&pool_, cpu.a[1], cpu.d[0], &released) != XTR_ARENA_OK)
-                throw Fatal{"FrontEnd released an unknown allocation", cpu.pc};
-            // Compatibility outputs from the old release ABI, not inputs to
-            // the C coalescer which has already finished updating the pool.
-            Word total = released.size;
-            if (released.left_size) total = abi::sem::add<32>(cpu, released.left_size, released.size);
-            cpu.d[0] = released.size;
-            cpu.a[0] = pool_.head;
-            cpu.a[1] = released.base;
-            if (!released.next_base) {
-                cpu.d[1] = 0;
-                abi::sem::logic_flags32(cpu, 0);
-            } else {
-                cpu.d[1] = released.base + total;
-                abi::sem::cmp32(cpu, cpu.d[1], released.next_base);
-                if (cpu.z) {
-                    cpu.d[1] = released.next_size;
-                    abi::sem::add<32>(cpu, total, released.next_size);
-                }
-            }
-        }
+    XtrMenuMemory heap_memory() {
+        return {this, [](void* raw, Word address, Word bytes) -> Byte* {
+            auto& memory = static_cast<FrontendServices*>(raw)->runtime_.memory();
+#ifdef XTR_REFERENCE_CALLBACKS
+            if (auto* first = memory.host_ptr(address); first && bytes &&
+                memory.host_ptr(address + bytes - 1) == first + (bytes - 1)) return first;
+#else
+            if (auto* p = memory.span(address, bytes)) return p;
+#endif
+            throw Fatal{"unmapped FrontEnd allocation", address};
+        }};
+    }
 
-        bool contains(Word base, std::size_t size) const {
-            return xtr_asset_arena_contains(&pool_, base, size);
+    template<class Operation>
+    static void edit_heap_frame(Cpu& cpu, Operation apply) {
+#ifdef XTR_REFERENCE_CALLBACKS
+        XtrCallbackState frame{};
+        for (unsigned i = 0; i < 8; ++i) {
+            frame.a[i] = cpu.a[i];
+            frame.d[i] = cpu.d[i];
         }
-        Word largest() const noexcept { return xtr_asset_arena_largest(&pool_); }
-        bool claim(Word base, Word size) {
-            const auto status = xtr_asset_arena_claim(&pool_, base, size);
-            if (status == XTR_ARENA_NO_MEMORY) throw std::bad_alloc{};
-            return status == XTR_ARENA_OK;
+        frame.pc = cpu.pc;
+        xtr_callback_set_flags(&frame, cpu.ccr());
+        apply(frame);
+        for (unsigned i = 0; i < 8; ++i) {
+            cpu.a[i] = frame.a[i];
+            cpu.d[i] = frame.d[i];
         }
-
-    private:
-        XtrAssetArena pool_{};
-    };
+        cpu.pc = frame.pc;
+        cpu.set_ccr(xtr_callback_flags(&frame));
+#else
+        apply(cpu);
+#endif
+    }
 
     static void result(Cpu& cpu, Word value) noexcept {
         cpu.d[0] = value;
@@ -286,10 +262,9 @@ private:
     }
 
     void allocate(Cpu& cpu, bool recoverable = false) {
-        if (cpu.d[1] & ~0x50003u)
-            throw Fatal{"unsupported FrontEnd allocation flags", cpu.pc};
-        Arena& arena = cpu.d[1] & 2u ? low_ : fast_;
-        arena.allocate(runtime_, cpu, recoverable);
+        edit_heap_frame(cpu, [&](auto& frame) {
+            check_heap(xtr_front_heap_allocate(&heap_, heap_memory(), &frame, recoverable), frame.pc);
+        });
     }
 
     std::string name_at(Word address, bool allow_empty = false) {
@@ -400,8 +375,7 @@ private:
             result(cpu, static_cast<Word>(bytes.size()));
         } else {
             const Word dest = cpu.a[1];
-            if (!fixed_read(name, dest, bytes.size()) &&
-                !low_.contains(dest, bytes.size()) && !fast_.contains(dest, bytes.size()))
+            if (!fixed_read(name, dest, bytes.size()) && !xtr_front_heap_contains(&heap_, dest, bytes.size()))
                 throw Fatal{"FrontEnd read outside its allocation", dest};
             if (!runtime_.memory().load(dest, bytes.data(), bytes.size()))
                 throw Fatal{"unmapped FrontEnd file destination", dest};
@@ -472,8 +446,7 @@ private:
     abi::CallbackIO& runtime_;
     std::filesystem::path assets_;
     std::filesystem::path save_dir_;
-    Arena low_{0xf158, 0x1f0000};
-    Arena fast_{0x886d10, 0x9f1000};
+    XtrFrontHeap heap_{};
     std::span<const abi::u16> entropy_;
     std::size_t entropy_read_ = 0;
     std::mt19937 random_;

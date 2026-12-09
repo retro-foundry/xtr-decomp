@@ -1538,18 +1538,11 @@ private:
     XtrCourseService course_service(CourseAssets& assets) {
         return {menu_memory(), &assets,
             [](void* context, u32 bytes, XtrCoursePool pool) {
-                using Pool = xtr::FrontendServices::TrackPool;
-                auto& front = static_cast<CourseAssets*>(context)->front;
-                const auto target = pool == XTR_COURSE_REVERSE_FAST ? Pool::reverse_fast :
-                                    pool == XTR_COURSE_SAMPLES ? Pool::samples : Pool::fast;
-                return front.services_->allocate_track_chunk(bytes, target);
+                return static_cast<CourseAssets*>(context)->front.services_->allocate_track_chunk(bytes, pool);
             },
             [](void* context, XtrCallbackState* frame, u32 address, u32 bytes) {
                 auto& front = static_cast<CourseAssets*>(context)->front;
-                CallbackFrame state;
-                static_cast<XtrCallbackState&>(state) = *frame;
-                front.services_->release_chunk(state, address, bytes);
-                *frame = state;
+                front.services_->release_track_chunk(*frame, address, bytes);
             },
             [](void* context, XtrCourseAssetSlot slot, const char* path, XtrTrackAsset* asset) {
                 auto& bridge = *static_cast<CourseAssets*>(context);
@@ -1722,7 +1715,7 @@ private:
         const std::string name(reinterpret_cast<const char*>(raw), end - raw);
         const auto bytes = services_->read_data_asset("Modules/" + name, 0x86ce24);
         const auto length = static_cast<u32>(bytes.size());
-        const auto address = services_->allocate_track_chunk(length, xtr::FrontendServices::TrackPool::samples);
+        const auto address = services_->allocate_track_chunk(length, XTR_COURSE_SAMPLES);
         if (!address || !ram_.load(address, bytes.data(), length))
             throw FatalError{"could not stage the XTR race music module", record};
         runtime_.write32(race_module_pointer, address);

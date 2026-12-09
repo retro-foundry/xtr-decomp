@@ -1,4 +1,5 @@
 #include "asset_arena.h"
+#include "front_heap.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +85,74 @@ static void release(XtrAssetArena *arena, unsigned start)
     for (unsigned i = start; i < start + span; ++i) busy[i] = false;
 }
 
+typedef struct { uint8_t low[16], reverse[16]; } HeapWitness;
+
+static uint8_t *witness_span(void *context, uint32_t address, uint32_t bytes)
+{
+    HeapWitness *witness = context;
+    if (address >= XTR_FRONT_LOW_START && address + bytes <= XTR_FRONT_LOW_START + sizeof witness->low)
+        return witness->low + (address - XTR_FRONT_LOW_START);
+    const uint32_t end_base = XTR_FRONT_FAST_END - sizeof witness->reverse;
+    CHECK(address >= end_base && address + bytes <= XTR_FRONT_FAST_END);
+    return witness->reverse + (address - end_base);
+}
+
+static void verify_front_heap(void)
+{
+    XtrFrontHeap heap;
+    CHECK(xtr_front_heap_init(&heap));
+    HeapWitness witness;
+    for (unsigned i = 0; i < 16; ++i) witness.low[i] = witness.reverse[i] = 0xdd;
+    const XtrMenuMemory memory = {&witness, witness_span};
+    XtrCallbackState f = {0};
+    f.x = 1;
+    f.d[0] = 9;
+    f.d[1] = 2;
+    CHECK(xtr_front_heap_allocate(&heap, memory, &f, false) == XTR_FRONT_HEAP_OK);
+    CHECK(f.d[0] == XTR_FRONT_LOW_START && f.d[1] == 0 && f.a[0] == XTR_FRONT_LOW_START + 8);
+    CHECK(f.a[1] == XTR_FRONT_LOW_START - 8 && xtr_callback_flags(&f) == 0);
+    CHECK(xtr_front_heap_contains(&heap, f.d[0], 9) && !xtr_front_heap_contains(&heap, f.d[0], 10));
+    for (unsigned i = 0; i < 16; ++i) CHECK(witness.low[i] == (i < 8 ? 0 : 0xdd));
+    CHECK(xtr_front_heap_release(&heap, &f, XTR_FRONT_LOW_START, 16) == XTR_FRONT_HEAP_OK);
+    CHECK(f.d[0] == 16 && f.d[1] == XTR_FRONT_LOW_END - XTR_FRONT_LOW_START - 16);
+    CHECK(f.a[0] == XTR_FRONT_LOW_START - 8 && f.a[1] == XTR_FRONT_LOW_START && xtr_callback_flags(&f) == 0);
+    CHECK(!xtr_front_heap_contains(&heap, XTR_FRONT_LOW_START, 1));
+    CHECK(xtr_front_heap_release(&heap, &f, XTR_FRONT_LOW_START, 9) == XTR_FRONT_HEAP_BAD_RELEASE);
+
+    uint32_t tail;
+    CHECK(xtr_front_heap_allocate_track(&heap, memory, XTR_COURSE_REVERSE_FAST, 13, &tail) == XTR_FRONT_HEAP_OK);
+    CHECK(tail == XTR_FRONT_FAST_END - 16);
+    for (unsigned i = 0; i < 16; ++i) CHECK(witness.reverse[i] == (i < 12 ? 0 : 0xdd));
+    CHECK(xtr_front_heap_largest_fast(&heap) == XTR_FRONT_FAST_END - XTR_FRONT_FAST_START - 16);
+    CHECK(xtr_front_heap_release(&heap, &f, tail, 13) == XTR_FRONT_HEAP_OK);
+    CHECK(f.a[0] == XTR_FRONT_FAST_START - 8 && f.a[1] == XTR_FRONT_FAST_START && f.d[0] == 16 && f.d[1] == 0);
+    CHECK(xtr_callback_flags(&f) == XTR_FLAG_ZERO);
+
+    f.d[0] = 0;
+    f.d[1] = 0;
+    f.x = 1;
+    CHECK(xtr_front_heap_allocate(&heap, memory, &f, false) == XTR_FRONT_HEAP_EXHAUSTED);
+    CHECK(xtr_front_heap_allocate(&heap, memory, &f, true) == XTR_FRONT_HEAP_OK);
+    CHECK(f.d[0] == 0 && xtr_callback_flags(&f) == (XTR_FLAG_ZERO | XTR_FLAG_EXTEND));
+    f.d[1] = 0x20000;
+    CHECK(xtr_front_heap_allocate(&heap, memory, &f, true) == XTR_FRONT_HEAP_UNSUPPORTED_FLAGS);
+
+    f.d[4] = XTR_FRONT_LOW_START + 0x80;
+    f.d[5] = XTR_FRONT_FAST_START + 0x100;
+    f.d[6] = 0x80;
+    f.d[7] = 0x20;
+    CHECK(xtr_front_heap_claim(&heap, true, f.d[4], f.d[7]) == XTR_FRONT_HEAP_OK);
+    CHECK(xtr_front_heap_claim(&heap, false, f.d[5], f.d[6]) == XTR_FRONT_HEAP_OK);
+    CHECK(xtr_front_heap_release_race_image(&heap, &f) == XTR_FRONT_HEAP_OK);
+    CHECK(!xtr_front_heap_contains(&heap, f.d[4], f.d[7]) && xtr_front_heap_contains(&heap, f.d[5], f.d[6]));
+    CHECK(xtr_front_heap_claim(&heap, true, f.d[4], f.d[7]) == XTR_FRONT_HEAP_OK);
+    f.d[5] += 8;
+    CHECK(xtr_front_heap_release_race_image(&heap, &f) == XTR_FRONT_HEAP_NO_FAST_IMAGE);
+    CHECK(!xtr_front_heap_contains(&heap, f.d[4], f.d[7]));
+    xtr_front_heap_destroy(&heap);
+    puts("FrontEnd/Race heap pools, exact clearing, callback flags and image lifetime agree");
+}
+
 int main(void)
 {
     XtrAssetArena arena;
@@ -133,5 +202,6 @@ int main(void)
     CHECK(xtr_asset_arena_largest(&arena) == CELLS * 8u);
     xtr_asset_arena_destroy(&arena);
     puts("35000 deterministic allocation operations agree with the occupancy model");
+    verify_front_heap();
     return EXIT_SUCCESS;
 }
