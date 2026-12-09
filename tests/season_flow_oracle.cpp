@@ -1,5 +1,6 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
+#include "post_race.h"
 #include "season_flow.h"
 
 #include <cstdio>
@@ -85,6 +86,10 @@ struct Fixture {
             case 0x87b570:
                 lines.emplace_back(read_name(cpu.a[0]), static_cast<u16>(cpu.d[0]),
                                    static_cast<u16>(cpu.d[1]), static_cast<u16>(cpu.d[2]));
+                break;
+            case 0x87b5ce:
+                lines.emplace_back(std::string(1, static_cast<char>(cpu.d[0])),
+                                   static_cast<u16>(cpu.d[1]), static_cast<u16>(cpu.d[2]), 4);
                 break;
             case 0x87b6e2: case 0x87309a: break; // Clear overlay, or keep the fixture's sorted roster.
             case 0x86e486: case 0x871844: case 0x86e4da: case 0x86e52a: case 0x86e590:
@@ -317,6 +322,122 @@ void text(Fixture& a, Fixture& b) {
     }
     std::printf("%u standings and five garage readouts matched\n", count);
 }
+
+void post_race(Fixture& a, Fixture& b) {
+    constexpr u32 settings = XTR_SEASON_SETTINGS, course = 0x17200, record = 0x17300;
+    unsigned screens = 0;
+    for (u16 mode : {1, 2, 3, 4})
+        for (u16 count : {1, 4, 8})
+            for (bool dnf : {false, true}) {
+                for (auto* f : {&a, &b}) {
+                    auto& m = f->ram;
+                    const bool arena = mode == 4;
+                    f->put_name(course, arena ? "CITY ARENA D" : "CITY CIRCUIT");
+                    m.write32(0x878556, course);
+                    m.write16(settings, mode);
+                    m.write16(settings + 0xa, 1);
+                    m.write16(settings + 0xc, arena ? count - 1 : 0);
+                    m.write16(settings + 0xe, arena ? 0 : count - 1);
+                    m.write8(XTR_SEASON_FINAL_STANDINGS, 0);
+                    constexpr u16 laps[] = {0, 0xfff6, 5999, 6000, 6001, 18492, 32766, 0xffff};
+                    for (unsigned i = 0; i < 8; ++i) {
+                        const auto driver = roster + stride * i;
+                        f->put_name(0x878388u + i * 8u, "CAR" + std::to_string(i));
+                        m.write16(0x883d9cu + 2u * i, static_cast<u16>(7 - i));
+                        m.write16(driver, i % 2);
+                        m.write16(driver + 2, static_cast<u16>(i));
+                        m.write16(driver + 4, dnf ? 0xffff : 0);
+                        m.write16(driver + 0xc, laps[i]);
+                        m.write16(0x878334u + 2u * i, static_cast<u16>(i * 101));
+                        m.write32(0x878344u + 4u * i, 0x10000u + i * 239u);
+                        for (unsigned opponent = 0; opponent < 8; ++opponent)
+                            m.write8(driver + 0x1a + opponent, static_cast<u8>(0x78 + 3 * i - 5 * opponent));
+                    }
+                }
+                auto cpu = a.start(mode == 4 ? 0x872b2e : 0x872c7a);
+                a.run(cpu, [](u32 pc) { return pc == 0x8730de; });
+                const auto page = xtr_post_race_page(b.memory);
+                check(page == (mode == 4 ? XTR_POST_ARENA : mode == 2 ? XTR_POST_SEASON_RANKS : XTR_POST_RANKS),
+                      "Post-race page selection differs");
+                b.lines.clear();
+                check(xtr_draw_post_race(b.memory, page, Fixture::draw, &b), "C rejected the results fixture");
+                check(a.lines == b.lines, "Post-race text differs");
+                same(a, b, 0x878312, 2);
+                ++screens;
+            }
+
+    unsigned records = 0;
+    for (u16 old_time : {0, 1234, 4567, 0xffff})
+        for (u16 gate : {0, 1, 2, 3, 4, 5}) {
+            for (auto* f : {&a, &b}) {
+                auto& m = f->ram;
+                m.write16(settings + 0x60, gate == 1);
+                m.write8(settings + 0x67, gate == 2);
+                m.write8(settings + 0x69, gate == 3);
+                m.write8(settings + 0x4a, gate == 4);
+                m.write32(0x878560, record);
+                m.write32(record + 0x20, 0x58595a00);
+                m.write16(record + 0x24, old_time);
+                m.write8(0x877eea + 14 + 3, gate == 5);
+                for (unsigned i = 0; i < 8; ++i) {
+                    const auto driver = roster + stride * i;
+                    m.write16(driver, i == 1 || i == 4 || i == 6);
+                    m.write16(driver + 0xc, i == 1 ? 2000 : i == 4 ? 1234 : 0xfff6);
+                }
+            }
+            auto cpu = a.start(0x8730f8);
+            a.run(cpu, [](u32 pc) { return pc == stop || pc == 0x87318a; });
+            XtrInitials entry{};
+            const bool promoted = xtr_begin_initials(b.memory, &entry);
+            check(promoted == (cpu.pc == 0x87318a), "Lap record gate differs");
+            same(a, b, record + 0x24, 2);
+            if (promoted)
+                check(entry.player == (cpu.d[0] & 0xffffu) && entry.player == 1 &&
+                      entry.letter == 'A' && b.ram.peek32(record + 0x20) == 0, "Wrong record claimant");
+            ++records;
+        }
+
+    unsigned initials = 0;
+    for (unsigned player : {0u, 3u})
+        for (unsigned entered : {0u, 1u, 2u})
+            for (u8 letter : {'A', 'Z', '['})
+                for (u8 key : {0, 1, 2, 3, 16, 17})
+                    for (u16 state : {0, 1, 2}) {
+                        for (auto* f : {&a, &b}) {
+                            auto& m = f->ram;
+                            m.write32(record + 0x20, entered == 2 ? 0x41420000 : entered == 1 ? 0x41000000 : 0);
+                            m.write16(0x878b30, state == 1 ? 1 : 0);
+                            m.write8(0x876a7b, state == 2 ? 0xff : 0);
+                            m.write32(0x878b36, static_cast<u32>(key) << (8 * player));
+                        }
+                        auto cpu = a.start(0x873284);
+                        cpu.d[4] = 8 * player;
+                        cpu.d[5] = letter;
+                        cpu.d[6] = 14 + entered;
+                        cpu.d[7] = entered;
+                        cpu.a[1] = record + 0x20 + entered;
+                        a.runtime.step_block(cpu);
+                        a.run(cpu, [](u32 pc) { return pc == 0x873284 || pc == 0x87335a; });
+                        XtrInitials entry{record, player, entered, letter};
+                        const auto action = xtr_initials_tick(b.memory, &entry);
+                        same(a, b, record + 0x20, 4);
+                        same(a, b, 0x878b30, 2);
+                        same(a, b, 0x876a7b, 1);
+                        check(entry.entered == static_cast<u16>(cpu.d[7]) &&
+                              entry.letter == static_cast<u8>(cpu.d[5]) &&
+                              (action == XTR_INITIALS_DONE) == (cpu.pc == 0x87335a), "Initials state differs");
+                        b.lines.clear();
+                        if (action == XTR_INITIALS_ERASED)
+                            b.lines.emplace_back(" ", 15 + entry.entered, 16, 4);
+                        if (action != XTR_INITIALS_WAITING && action != XTR_INITIALS_DONE)
+                            b.lines.emplace_back(std::string(1, entry.letter == '[' ? '<' : entry.letter),
+                                                 14 + entry.entered, 16, 4);
+                        check(a.lines == b.lines, "Initials glyph update differs");
+                        ++initials;
+                    }
+    std::printf("%u result layouts, %u record gates and %u initials fields matched\n",
+                screens, records, initials);
+}
 }
 
 int main(int argc, char** argv) {
@@ -330,6 +451,7 @@ int main(int argc, char** argv) {
         tune(original, native);
         garage(original, native);
         text(original, native);
+        post_race(original, native);
         return 0;
     } catch (const FatalError& error) {
         std::fprintf(stderr, "%s at %06x\n", error.reason, error.address);

@@ -6,6 +6,7 @@ enum {
     FINAL_STANDINGS = 0x878564, ROW = 0x878312, TEXT_NUMBER = 0x877db7, HIT_CELL = 0x8784c7,
     ARENA_NAME = 0x877c6f, LAP_RECORD = 0x878560, BINDINGS = 0x877eea,
     INPUT_DELAY = 0x878b30, INPUTS = 0x878b36, FIRE_HELD = 0x876a7b,
+    RESULTS_CONFIRMED = 0x877a51, RESULTS_HELD = 0x877a52,
 };
 
 static uint8_t *at(XtrMenuMemory m, uint32_t address, uint32_t length)
@@ -36,7 +37,7 @@ XtrPostRacePage xtr_post_race_page(XtrMenuMemory m)
 {
     switch (word(m, PREFS)) {
     case 1: case 3: return XTR_POST_RANKS;
-    case 2: return byte(m, FINAL_STANDINGS) ? XTR_POST_STANDINGS : XTR_POST_CUP_RANKS;
+    case 2: return byte(m, FINAL_STANDINGS) ? XTR_POST_STANDINGS : XTR_POST_SEASON_RANKS;
     case 4: return XTR_POST_ARENA;
     default: return XTR_POST_UNSUPPORTED;
     }
@@ -93,7 +94,7 @@ static void race_ranks(XtrMenuMemory m, XtrPostRacePage page, XtrPreviewDraw dra
         write_word(m, ROW, row);
         draw(ctx, (XtrPreviewLine){PLACES + 4u * (dnf ? 8 : rank), 0, row, 0, false});
         draw(ctx, (XtrPreviewLine){name(m, driver), 4, row, human ? 4 : 0, false});
-        if (page == XTR_POST_CUP_RANKS) {
+        if (page == XTR_POST_SEASON_RANKS) {
             number(m, dnf ? 0 : word(m, POINTS + 2u * rank), true);
             draw(ctx, (XtrPreviewLine){TEXT_NUMBER + 2, 13, row, 3, false});
             number(m, dnf ? 0 : word(m, PAYOUT + 4u * rank + 2), true);
@@ -148,7 +149,7 @@ bool xtr_draw_post_race(XtrMenuMemory m, XtrPostRacePage page, XtrPreviewDraw dr
     if (page != XTR_POST_ARENA) count += word(m, PREFS + 0xe);
     if (!count || count > 8) return false;
     switch (page) {
-    case XTR_POST_RANKS: case XTR_POST_CUP_RANKS:
+    case XTR_POST_RANKS: case XTR_POST_SEASON_RANKS:
         for (unsigned i = 0; i < count; ++i)
             if (word(m, GRID + 2u * i) >= 8) return false;
         race_ranks(m, page, draw, ctx, count);
@@ -156,6 +157,18 @@ bool xtr_draw_post_race(XtrMenuMemory m, XtrPostRacePage page, XtrPreviewDraw dr
     case XTR_POST_ARENA: arena_scores(m, draw, ctx, count); return true;
     default: return false;
     }
+}
+
+void xtr_begin_results_confirm(XtrMenuMemory m)
+{
+    *at(m, RESULTS_HELD, 1) = 0xff;
+    *at(m, RESULTS_CONFIRMED, 1) = 0;
+}
+
+bool xtr_results_confirmed(XtrMenuMemory m)
+{
+    xtr_poll_menu_fire(m, XTR_MENU_RESULTS_FIRE);
+    return byte(m, RESULTS_CONFIRMED) != 0;
 }
 
 bool xtr_begin_initials(XtrMenuMemory m, XtrInitials *entry)

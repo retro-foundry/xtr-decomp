@@ -58,6 +58,7 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x870b0a, 0x870b9e), (0x870d16, 0x870d36), (0x870ee6, 0x870f5e),
               (0x870ff2, 0x871058), (0x871216, 0x8712e8), (0x8736ee, 0x873728), (0x8742e4, 0x87436c),
               (0x86dbce, 0x86dc16), (0x87157e, 0x871844), (0x8719c4, 0x871b90), (0x872f08, 0x873042),
+              (0x872b2e, 0x872f08), (0x8730f8, 0x873190), (0x873284, 0x87335a),
               (0x8734e0, 0x8737c2), (0x873984, 0x8739de), (0x873a50, 0x873a98), (0x873b4c, 0x873d1c),
               (0x873d1c, 0x873f54), (0x87b546, 0x87b5b6), (0x87b7c8, 0x87b802),
               (0x884428, 0x8844de), (0x8845f8, 0x8856c8), (0x88593a, 0x885940),
@@ -79,8 +80,10 @@ def build_race_rules_oracle(arecomp, build, contract):
     source = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
     code = tomllib.loads(source)['code']
     setup_actions = {0x86eaca, 0x86eaf6, 0x86eb04, 0x86eb3a, 0x86eb7c, 0x86eb8a, 0x86eb98, 0x86eba6, 0x86ebb4}
+    post_race = {0x872b2e, 0x872b44, 0x872b50, 0x872b5c, 0x872b70, 0x872b88, 0x872b94, 0x872bac,
+                 0x872be0, 0x872be4, 0x872bf6, 0x872c6c, 0x8732d6, 0x8732f6}
     entries = sorted({pc for pc in code['entry_points'] if in_lifts(pc, ranges)}
-                     | setup_actions | {0x870d16, 0x873c68, 0x912816})
+                     | setup_actions | post_race | {0x870d16, 0x873c68, 0x912816})
     manifest = contract / 'race-rules-oracle.toml'
     manifest.write_text(select_code(source, entries, ranges), encoding='utf8', newline='\n')
     fragment = build / 'race-rules-oracle'

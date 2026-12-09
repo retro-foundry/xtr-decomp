@@ -68,6 +68,7 @@
 #include "menu_text_abi.hpp"
 #include "menu_driver_abi.hpp"
 #include "menu_preview.h"
+#include "post_race.h"
 #include "season_flow.h"
 #include "finish_screen.h"
 #include "startup_catalog.h"
@@ -4248,6 +4249,74 @@ private:
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
+    void show_post_race(XtrPostRacePage page) {
+        runtime_.write32(0x876418, 0xdf60);
+        art_.clear_text();
+        post_race_page_ = page;
+        if (page == XTR_POST_STANDINGS) {
+            call(0x87309a);
+            if (!xtr_draw_season_standings(menu_memory(), paint_preview_line, this))
+                throw FatalError{"invalid XTR standings roster", XTR_SEASON_ROSTER};
+        } else if (!xtr_draw_post_race(menu_memory(), page, paint_preview_line, this)) {
+            throw FatalError{"invalid XTR results roster or race mode", menu_preferences};
+        }
+        xtr_begin_results_confirm(menu_memory());
+        cpu_.pc = 0x8730ea;
+    }
+
+    void draw_record_letter(unsigned col, u8 letter) {
+        if (!art_.glyph(letter == '[' ? '<' : letter, col, 16, 4))
+            throw FatalError{"unsupported native XTR initials glyph", cpu_.pc};
+    }
+
+    void open_post_race() {
+        call(0x86c65a);
+        art_.background(xtr::FrontendArt::Scene::Menu);
+        call(0x86c674);
+        art_.sponsor();
+        call(0x873042);
+        const auto memory = menu_memory();
+        const auto page = xtr_post_race_page(memory);
+        if (xtr_post_race_may_set_record(memory) && xtr_begin_initials(memory, &initials_)) {
+            call(0x86c674);
+            art_.lap_record();
+            art_.clear_text();
+            runtime_.write32(0x876418, 0xdf60);
+            print_preview_line({0x8784ca, 0, 12, 0, true});
+            draw_record_letter(14, initials_.letter);
+            cpu_.pc = 0x873284;
+        } else {
+            show_post_race(page);
+        }
+    }
+
+    void poll_record_initials() {
+        switch (xtr_initials_tick(menu_memory(), &initials_)) {
+        case XTR_INITIALS_WAITING: return;
+        case XTR_INITIALS_ERASED: draw_record_letter(15 + initials_.entered, ' '); break;
+        case XTR_INITIALS_LETTER: case XTR_INITIALS_ACCEPTED: break;
+        case XTR_INITIALS_DONE:
+            call(0x86c65a);
+            art_.background(xtr::FrontendArt::Scene::Menu);
+            call(0x86c674);
+            art_.sponsor();
+            services_->save_lap_times();
+            show_post_race(xtr_post_race_page(menu_memory()));
+            return;
+        }
+        draw_record_letter(14 + initials_.entered, initials_.letter);
+    }
+
+    void poll_post_race() {
+        if (!xtr_results_confirmed(menu_memory())) return;
+        if (post_race_page_ == XTR_POST_SEASON_RANKS) {
+            show_post_race(XTR_POST_STANDINGS);
+        } else {
+            runtime_.write32(0x876418, 0xa918);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        }
+    }
+
     void open_finish_screen(XtrFinishScreen screen) {
         if (screen != XTR_FINISH_AWARD) runtime_.write32(0x876418, 0xa918);
         call(0x86c65a);
@@ -4973,11 +5042,6 @@ private:
     bool native() {
         if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
         switch (cpu_.pc) {
-        case 0x9fb13c: // Patched lap-record completion stores the original $2600-byte block.
-            services_->save_lap_times();
-            for (auto& reg : cpu_.d) reg = runtime_.pop32(cpu_);
-            for (unsigned i = 0; i < 7; ++i) cpu_.a[i] = runtime_.pop32(cpu_);
-            break;
         case 0x86e272: open_main_menu(); break;
         case 0x86f5b2: open_title_screen(); break;
         case 0x86f674: update_title_screen(); break;
@@ -5524,6 +5588,9 @@ private:
         case 0x886402: reverse_cup_grid(); return true;
         case 0x87309a: order_cup_points(); return true;
         case 0x873042: score_frontend_results(); return true;
+        case 0x8729b2: open_post_race(); return true;
+        case 0x8730ea: poll_post_race(); return true;
+        case 0x873284: poll_record_initials(); return true;
         case 0x8734e0: open_finish_screen(XTR_FINISH_AWARD); return true;
         case 0x8736e2: poll_finish_screen(XTR_FINISH_AWARD); return true;
         case 0x873b4c: open_finish_screen(XTR_FINISH_UNQUALIFIED); return true;
@@ -5796,28 +5863,6 @@ private:
             if (!art_.buttons(static_cast<u16>(cpu_.d[0]), static_cast<u16>(cpu_.d[1])))
                 throw FatalError{"unsupported native FrontEnd button", cpu_.pc};
             break;
-        case 0x8733f8: // The result screen copies the publisher's indexed logo at (224,189).
-            art_.sponsor();
-            break;
-        case 0x873172: { // Original signed lap record comparison.
-            cpu_.a[1] = runtime_.read32(0x878560);
-            const auto lap = static_cast<u16>(cpu_.d[1]);
-            const auto record = runtime_.read16(cpu_.a[1] + 0x24);
-            sem::cmp16(cpu_, lap, record);
-            cpu_.pc = xtr_lap_is_faster(lap, record) ? 0x87317e : 0x873188;
-            return true;
-        }
-        case 0x872a1e: cpu_.pc = 0x872a32; return true; // Results screen beam wait and copper install.
-        case 0x872ab8: cpu_.pc = 0x872acc; return true; // Season results use the same SDL display.
-        case 0x872f08:
-            call(0x87309a);
-            art_.clear_text();
-            if (!xtr_draw_season_standings(menu_memory(), paint_preview_line, this))
-                throw FatalError{"invalid XTR standings roster", XTR_SEASON_ROSTER};
-            cpu_.pc = 0x8730de; // Existing results-confirm modal.
-            return true;
-        case 0x872aec: cpu_.pc = 0x872b00; return true; // Identical display setup on the Single Race result path.
-        case 0x8729fa: cpu_.pc = 0x872a0e; return true; // Leave results without waiting for the beam.
         case 0x873832: cpu_.pc = 0x873846; return true; // End-of-cup frontend display reset.
         case 0x873984:
             xtr_load_season_schedule(menu_memory());
@@ -5862,13 +5907,6 @@ private:
         case 0x871b08:
             if (xtr_next_garage_driver(menu_memory())) select_garage_menu();
             break;
-        case 0x873194: cpu_.pc = 0x8731a8; return true; // New lap record display state.
-        case 0x87320a: cpu_.pc = 0x87321e; return true;
-        case 0x87335a: cpu_.pc = 0x87336e; return true;
-        case 0x8733d2: cpu_.pc = 0x8733e6; return true;
-        case 0x87346c:
-            art_.lap_record();
-            break;
         case 0x87452e: {
             if (runtime_.read8(0x876598)) break; // Original low-memory music suppression.
             const auto address = cpu_.d[0];
@@ -5912,6 +5950,8 @@ private:
     xtr::RaceInput race_input_;
     XtrControlEditor control_editor_{};
     XtrInputFrame input_{};
+    XtrPostRacePage post_race_page_ = XTR_POST_UNSUPPORTED;
+    XtrInitials initials_{};
     xtr::RaceAudio race_audio_;
     XtrMusic music_{}, race_music_{};
     xtr::Palette race_palette_{};

@@ -1138,10 +1138,27 @@ artifacts. The countdown resume, both Season routes and three known
 race recovery regressions also passed. The main fragment fell from
 7,891 to 7,396 translated entries.
 
+## Race results and lap-record entry
+
+`src/post_race.c` draws the original race ranks, Season points and
+payouts, and Arena hit matrix. The SDL frontend draws the sponsor and
+lap-record panels directly from staged indexed art. C keeps the original
+release-then-press confirmation and routes Season from race ranks to
+standings, or straight to standings on the final round. It also selects
+the new record holder in human-driver order and edits the three initials.
+The existing host save service writes the original lap-time table.
+
+The original-code tests matched 24 results layouts, 24 record decisions
+and 324 initials fields. The Single Race, Season and Tortoise Cup return
+windows matched the pre-lift build for 1,572 frames, including matching
+PCM and sampled race state. The Road DNF and restart also passed the
+retained original gameplay and image comparisons. The main fragment
+fell from 2,041 to 1,613 translated entries.
+
 ## Still translated
 
-Parts of the FrontEnd, Race services, legacy display paths and
-Championship progression still use original recompiled blocks.
+Parts of the FrontEnd, Race services, and legacy display paths
+still use original recompiled blocks.
 Each can move independently as its data and call boundaries
 are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run
