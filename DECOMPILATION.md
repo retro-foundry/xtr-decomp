@@ -424,7 +424,15 @@ All 143 bundled tracks decode, index, load tiles and release in the C
 tests. Road Circuit and Floating City matched the translated reference
 for the wall grid, object/prototype buffers, relocated tiles, video and
 PCM. Both Season openings and the CU Land 2 pause sweep still pass.
-The outer course-file lifecycle and sound-bank load remain translated.
+
+C now owns the course-file lifecycle and the 30-slot effects bank as
+well. The first slot supplies the original silence word. The C loader
+uses the recorded per-slot flags, original sample bytes and word-length
+rounding. Two paired replays matched the relocated sound bank, course
+data, frame pixels and PCM. The original Road Circuit audio witness
+independently verifies all 29 samples, the engine loop and the four
+countdown waves. Translated callers still use the original placement
+of the shared course descriptor and the allocation footprint.
 
 ## Still translated
 

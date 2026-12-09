@@ -136,11 +136,14 @@ public:
         low_.claim(base, size);
     }
 
-    Word allocate_track_chunk(Word bytes) {
+    enum class TrackPool { fast, reverse_fast, samples };
+
+    Word allocate_track_chunk(Word bytes, TrackPool pool = TrackPool::fast) {
         Cpu request{};
         request.pc = 0x9fbe10;
         request.d[0] = bytes;
-        fast_.allocate(runtime_, request);
+        request.d[1] = pool == TrackPool::reverse_fast ? 0x40000u : 0;
+        (pool == TrackPool::samples ? low_ : fast_).allocate(runtime_, request, true);
         return request.d[0];
     }
 
@@ -151,9 +154,15 @@ public:
         arena.release(cpu);
     }
 
-    std::vector<Byte> read_track_asset(std::string_view name) const {
+    std::string track_resource_name(Word address) {
+        return address ? name_at(address, true) : std::string{};
+    }
+
+    std::vector<Byte> read_track_asset(std::string_view name, bool optional = false) const {
         const auto path = relative_asset_path(name, 0x9fbe10);
-        return asset_bytes(member_path(assets_, path), name, true);
+        const auto member = member_path(assets_, path);
+        if (optional && !std::filesystem::exists(member)) return {};
+        return asset_bytes(member, name, true);
     }
 
     void release_race_program(Cpu& cpu) {
@@ -172,7 +181,7 @@ private:
     public:
         Arena(Word begin, Word end) : head_(begin - 8), free_{{begin, end - begin}} {}
 
-        void allocate(Runtime& runtime, Cpu& cpu) {
+        void allocate(Runtime& runtime, Cpu& cpu, bool recoverable = false) {
             const Word requested = cpu.d[0];
             const Word size = aligned(requested);
             const bool reverse = (cpu.d[1] & 0x40000u) != 0;
@@ -182,6 +191,10 @@ private:
                 const auto tail = std::find_if(free_.rbegin(), free_.rend(), fits);
                 if (tail != free_.rend()) free = std::prev(tail.base());
             } else free = std::ranges::find_if(free_, fits);
+            if ((!size || free == free_.end()) && recoverable) {
+                result(cpu, 0);
+                return;
+            }
             if (!size || free == free_.end())
                 throw Fatal{"native FrontEnd arena exhausted", cpu.pc};
             const auto [start, available] = *free;
@@ -288,11 +301,11 @@ private:
         arena.allocate(runtime_, cpu);
     }
 
-    std::string name_at(Word address) {
+    std::string name_at(Word address, bool allow_empty = false) {
         std::string name;
         for (Word i = 0; i < 96; ++i) {
             const Byte byte = runtime_.read8(address + i);
-            if (!byte && !name.empty()) return name;
+            if (!byte && (allow_empty || !name.empty())) return name;
             if (byte < 0x20 || byte >= 0x7f)
                 throw Fatal{"invalid FrontEnd file name", address};
             name.push_back(static_cast<char>(byte));

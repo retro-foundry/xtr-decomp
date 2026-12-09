@@ -279,6 +279,89 @@ XtrTrackDecodeResult xtr_decode_track_chunks(XtrTrackDecode *decode, XtrTrackStr
     return XTR_TRACK_DECODED;
 }
 
+XtrCourseError xtr_load_track_file(XtrTrackDecode *decode, XtrTrackAsset file)
+{
+    /* $9fba46/$9fbdd0: FORM length does not bound the chunk cursor. */
+    XtrTrackStream stream = {file.bytes, file.size, 0};
+    const uint8_t *header = take(&stream, 12);
+    if (!header)
+        return XTR_COURSE_BAD_DATA;
+    if (memcmp(header, "FORM", 4) || memcmp(header + 8, "XTRK", 4))
+        return XTR_COURSE_WRONG_FORMAT;
+    switch (xtr_decode_track_chunks(decode, &stream)) {
+    case XTR_TRACK_SHORT_READ: return XTR_COURSE_BAD_DATA;
+    case XTR_TRACK_ALLOCATION_FAILED: return XTR_COURSE_NO_MEMORY;
+    case XTR_TRACK_NAMED_FAILED: return XTR_COURSE_RESOURCE_MISSING;
+    case XTR_TRACK_NO_BACKGROUND: // The original stops decoding on an empty BNAM.
+    case XTR_TRACK_DECODED: break;
+    }
+    const XtrTrackDecodeResult walls = xtr_index_track_walls(decode);
+    if (walls == XTR_TRACK_ALLOCATION_FAILED)
+        return XTR_COURSE_NO_MEMORY;
+    if (walls != XTR_TRACK_DECODED || !xtr_resolve_track_objects(decode))
+        return XTR_COURSE_BAD_DATA;
+    return XTR_COURSE_OK;
+}
+
+XtrCourseError xtr_load_track_sound(XtrTrackDecode *decode, XtrTrackAsset file,
+                                  uint32_t (*allocate_samples)(void *, uint32_t))
+{
+    /* $9fcb60/$9fcbd0: 29 six-byte rows fill slots 1 through 29.
+     * SBLK advertises a size, but the original reads exactly these rows. */
+    XtrTrackStream stream = {file.bytes, file.size, 0};
+    const uint8_t *chunk = take(&stream, 8);
+    if (!chunk || memcmp(chunk, "SBLK", 4))
+        return XTR_COURSE_BAD_DATA;
+    uint8_t *d = decode->descriptor;
+    const uint32_t table_bytes = XTR_TRACK_SOUND_RECORDS * XTR_TRACK_SOUND_RECORD_BYTES;
+    set32(d + SFX_RECORD_BYTES, table_bytes);
+    uint8_t *entries = new_buffer(decode, SFX_RECORDS, table_bytes);
+    if (!entries)
+        return XTR_COURSE_BAD_DATA; // The original sound loader returns error 3 on allocation failure.
+    memset(entries, 0, table_bytes);
+    for (unsigned slot = 1; slot < XTR_TRACK_SOUND_RECORDS; ++slot)
+        if (read_bytes(&stream, entries + slot * XTR_TRACK_SOUND_RECORD_BYTES + 4, 6) != XTR_TRACK_DECODED)
+            return XTR_COURSE_BAD_DATA;
+    chunk = take(&stream, 8);
+    if (!chunk || memcmp(chunk, "BODY", 4))
+        return XTR_COURSE_BAD_DATA;
+    const uint32_t bytes = be32(chunk + 4);
+    if (!bytes || bytes > UINT32_MAX - 2 || bytes > stream.size - stream.offset)
+        return XTR_COURSE_BAD_DATA;
+    set32(d + SFX_BODY_BYTES, bytes + 2);
+    const uint32_t samples = allocate_samples(decode->context, bytes + 2);
+    set32(d + SFX_BODY, samples);
+    if (!samples)
+        return XTR_COURSE_BAD_DATA;
+    uint8_t *body = decode->memory(decode->context, samples, bytes + 2);
+    memcpy(body, take(&stream, bytes), bytes);
+
+    /* $9fcce2, with playback flags from the original $9fcd2a table.
+     * Addresses advance in bytes while each player record stores words. */
+    static const uint8_t flags[XTR_TRACK_SOUND_RECORDS] = {
+        0, 0x91, 0x21, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+        9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9
+    };
+    uint32_t offset = 0;
+    for (unsigned slot = 0; slot < XTR_TRACK_SOUND_RECORDS; ++slot) {
+        uint8_t *entry = entries + slot * XTR_TRACK_SOUND_RECORD_BYTES;
+        const uint32_t length = be16(entry + 4);
+        if (length > bytes - offset)
+            return XTR_COURSE_BAD_DATA;
+        if (length) {
+            set32(entry, samples + offset);
+            set16(body + offset, 0);
+            set16(entry + 4, (uint16_t)((length + 1) / 2));
+            entry[10] = flags[slot];
+        } else {
+            set32(entry, samples + bytes);
+            set16(entry + 4, 1);
+        }
+        offset += length;
+    }
+    return XTR_COURSE_OK;
+}
+
 bool xtr_resolve_track_objects(XtrTrackDecode *decode)
 {
     /* $9fcd78: placed objects refer to prototypes, and prototypes have

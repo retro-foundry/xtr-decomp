@@ -35,6 +35,8 @@ std::uint32_t be32(const std::uint8_t* p) {
     return std::uint32_t(p[0]) << 24 | std::uint32_t(p[1]) << 16 | std::uint32_t(p[2]) << 8 | p[3];
 }
 
+unsigned be16(const std::uint8_t* p) { return unsigned(p[0]) << 8 | p[1]; }
+
 void put16(std::uint8_t* p, unsigned value) {
     p[0] = std::uint8_t(value >> 8);
     p[1] = std::uint8_t(value);
@@ -89,12 +91,10 @@ struct Track {
         return xtr_decode_track_chunks(&context, &stream);
     }
 
-    void index() {
+    void load(const Bytes& data) {
         auto context = decoder();
-        if (!xtr_resolve_track_objects(&context))
-            throw std::runtime_error("invalid object references in bundled course");
-        if (xtr_index_track_walls(&context) != XTR_TRACK_DECODED)
-            throw std::runtime_error("could not index walls in bundled course");
+        if (xtr_load_track_file(&context, {data.data(), data.size()}) != XTR_COURSE_OK)
+            throw std::runtime_error("could not load or index bundled course");
     }
 
     void load_tiles() {
@@ -148,7 +148,8 @@ struct Track {
         xtr_release_track_chunks(descriptor.data(), 0x400, [](void* context, std::uint32_t address, std::uint32_t size) {
             auto& live = static_cast<Track*>(context)->allocations;
             const auto item = live.find(address);
-            if (item == live.end() || item->second.size() != size)
+            const auto footprint = [](std::size_t bytes) { return (bytes + 7u) & ~std::size_t(7); };
+            if (item == live.end() || footprint(item->second.size()) != footprint(size))
                 throw std::runtime_error("course released the wrong allocation");
             live.erase(item);
         }, this);
@@ -187,6 +188,48 @@ void check_wall_slots(const std::map<std::string, fs::path>& paths) {
             throw std::runtime_error("a full cell lost the original wall order");
     course.release();
 }
+
+void check_sound_bank(const fs::path& assets, const std::map<std::string, fs::path>& paths) {
+    const auto data = read(assets / "Sounds/default.Sfx");
+    const auto load = [](Track& course, const Bytes& file) {
+        auto context = course.decoder();
+        return xtr_load_track_sound(&context, {file.data(), file.size()}, [](void* ctx, std::uint32_t size) {
+            return static_cast<Track*>(ctx)->decoder().allocate(ctx, size);
+        });
+    };
+    Track course{paths};
+    if (load(course, data) != XTR_COURSE_OK)
+        throw std::runtime_error("bundled sound bank did not load");
+    const auto body = be32(course.descriptor.data() + 0x14a);
+    const auto& samples = course.allocations.at(body);
+    const auto& slots = course.allocations.at(be32(course.descriptor.data() + 0x14e));
+    const auto size = be32(data.data() + 186);
+    Bytes expected(data.begin() + 190, data.end());
+    expected.resize(size + 2);
+    if (be32(slots.data()) != body + size || be16(slots.data() + 4) != 1 || slots[10] ||
+        slots.size() != 360 || samples.size() != size + 2)
+        throw std::runtime_error("incorrect silence record or sound bank dimensions");
+    unsigned offset = 0;
+    for (unsigned i = 1; i < 30; ++i) {
+        const auto* record = slots.data() + i * 12;
+        const auto* source = data.data() + 8 + (i - 1) * 6;
+        const unsigned length = be16(source);
+        if (be32(record) != body + offset || be16(record + 4) != (length + 1) / 2 ||
+            !std::equal(source + 2, source + 6, record + 6) ||
+            record[10] != (i == 1 ? 0x91 : i == 2 ? 0x21 : 9))
+            throw std::runtime_error("incorrect relocated sound record");
+        expected.at(offset) = expected.at(offset + 1) = 0;
+        offset += length;
+    }
+    if (expected != samples)
+        throw std::runtime_error("sound sample body disagrees with original clear-word boundaries");
+    course.release();
+
+    Bytes truncated(data.begin(), data.begin() + 189);
+    if (load(course, truncated) != XTR_COURSE_BAD_DATA)
+        throw std::runtime_error("sound loader accepted a truncated BODY header");
+    course.release();
+}
 }
 
 int main(int argc, char** argv) try {
@@ -198,16 +241,22 @@ int main(int argc, char** argv) try {
             if (entry.is_regular_file()) paths.emplace(lower(entry.path().lexically_relative(assets).generic_string()), entry.path());
 
     check_wall_slots(paths);
+    check_sound_bank(assets, paths);
+    {
+        Track course{paths};
+        auto decoder = course.decoder();
+        constexpr std::uint8_t wrong_type[]{'F', 'O', 'R', 'M', 0, 0, 0, 4, 'I', 'L', 'B', 'M'};
+        if (xtr_load_track_file(&decoder, {wrong_type, sizeof wrong_type}) != XTR_COURSE_WRONG_FORMAT)
+            throw std::runtime_error("track loader accepted a non-XTRK image");
+    }
     unsigned tested = 0;
     for (const auto& entry : fs::directory_iterator(assets / "Tracks")) {
         if (!entry.is_regular_file() || lower(entry.path().extension().string()) != ".trk") continue;
         try {
             auto data = read(entry.path());
             Track track{paths};
-            if (const auto result = track.decode(data); result != XTR_TRACK_DECODED)
-                throw std::runtime_error("decode returned " + std::to_string(result));
+            track.load(data);
             track.check(data);
-            track.index();
             track.load_tiles();
             track.release();
             data.resize(12 + 8 + XTR_TRACK_HEADER_BYTES - 1);
