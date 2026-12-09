@@ -36,11 +36,31 @@ directly in the chunky HUD. The atlas contains both original icon banks.
 The held slot selects the icon while rolling and when ready. After use,
 the original field phase controls the activated icon's blink.
 
-The item dispatcher, projectile updates, impacts and expiry still run
-statically translated. The arena impact route can also call the existing
-native standings sort. Verification matched the held icon's visible
+The projectile scheduler and all update dispatch arms call C. The item
+activation dispatcher, collision responses, shared expiry burst and
+moving ballistic impact tail still run statically translated. The arena
+impact route can also call the existing native standings sort.
+Verification matched the held icon's visible
 pixels against the original and exercised pickups on Road Circuit,
 Tropical Islands and Floating City, and a Season Race boost.
+
+The guided and ballistic paths in `src/race_effects.c` use the authored
+vectors and bearing table. Homing kind 3 uses the target car's fixed
+coordinates for steering and warning cadence. Kinds 2 and 12 track
+closest approach to a course waypoint, with a separate gameplay random
+draw for kind 12's cue. Kinds 4, 13 and 15 share ballistic height and
+gravity. The latter two return to the original contact-marker and
+replacement-object code on landing.
+
+`scripts/build_native.py --test` compiles a separate original-code test
+fragment from the checked Race bank. The projectile test compared 3,938
+preconditioned steps, including both race speeds, target warning, course
+edge, waypoint advance and wrap, rare cue, and both landing paths.
+Road three-shot, Season boost and Floating City impact replays matched
+4,729, 2,729 and 3,769 artifacts with their PCM windows. Those replays
+did not observe a live guided projectile. The original-code comparison
+covers these rarer steps separately and stops at the shared burst and
+moving impact continuations. The test fragment is not linked into the game.
 
 ## Rare race branches
 

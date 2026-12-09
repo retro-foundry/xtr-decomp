@@ -83,7 +83,7 @@ static bool check_projectiles(void)
     uint8_t slots[XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES] = {0};
     uint8_t *const a = slots + 2 * XTR_PROJECTILE_BYTES, *const b = slots + 7 * XTR_PROJECTILE_BYTES;
     uint8_t *const object = ram + FIRST;
-    const XtrEffectMemory memory_map = {ram, memory, VECTORS, 0};
+    const XtrEffectMemory memory_map = {ram, memory, VECTORS, 0, 0};
     set_word(a, 7);
     set_word(b, 6);
     XtrProjectileScan scan = {.remaining = 2};
@@ -159,7 +159,7 @@ int main(void)
     uint8_t slots[XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES] = {0};
     uint8_t *const a = slots + XTR_TRANSIENT_BYTES, *const b = slots + 3 * XTR_TRANSIENT_BYTES;
     uint8_t *const first = ram + FIRST, *const second = ram + SECOND;
-    const XtrEffectMemory effect = {ram, memory, VECTORS, ART};
+    const XtrEffectMemory effect = {ram, memory, VECTORS, ART, 0};
     XtrTransientState state = {.active_last = 1, .object_last = 2};
 
     /* Empty slots do not consume the entry count, and a retiring

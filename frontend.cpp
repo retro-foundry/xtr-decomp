@@ -2052,7 +2052,7 @@ private:
             [](void* context, u32 address, u32 bytes) {
                 return static_cast<Frontend*>(context)->track_memory(address, bytes);
             },
-            0x8e2d7c, runtime_.read32(0x8e154a),
+            0x8e2d7c, runtime_.read32(0x8e154a), 0x8e38bc,
         };
     }
 
@@ -2084,6 +2084,19 @@ private:
         cpu_.pc = projectile_step_end;
     }
 
+    void finish_projectile_motion(const XtrEffectMemory& memory, const XtrProjectileMove& move) {
+        cpu_.a[0] = memory.vectors;
+        if (!move.on_course) {
+            expire_race_projectile();
+            return;
+        }
+        cpu_.a[1] = read_ram32_68020(runtime_, cpu_.a[2] + 2);
+        cpu_.d[0] = (move.x << 16) | (move.x >> 17);
+        cpu_.d[1] = (move.z << 16) | (move.z >> 17);
+        cpu_.x = (move.z & 0x10000u) != 0;
+        sem::logic_flags16(cpu_, static_cast<u16>(cpu_.d[1]));
+    }
+
     void step_race_projectile(const XtrEffectMemory& memory, u8* slot, u16 kind) {
         const auto clock = xtr_tick_projectile_clock(slot);
         sem::sub<16>(cpu_, clock.previous_life, 1);
@@ -2091,26 +2104,29 @@ private:
             expire_race_projectile();
             return;
         }
-        // Original dispatch table in Race. Only listed variants have moved
-        // to C here. The rest return to the same boundary after their step.
+        // The original table aliases several item types to the same motion.
         const auto entry = runtime_.read32(0x918928 + 4u * sign_extend_16(kind));
         switch (entry) {
         case 0x918468:
         case 0x9186b8: {
-            cpu_.a[0] = memory.vectors;
             const auto move = xtr_move_straight_projectile(memory, slot, entry == 0x918468 ? 122 : 125);
             cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | move.heading;
-            if (!move.on_course) {
-                expire_race_projectile();
-                break;
-            }
-            cpu_.a[1] = read_ram32_68020(runtime_, cpu_.a[2] + 2);
-            cpu_.d[0] = (move.x << 16) | (move.x >> 17);
-            cpu_.d[1] = (move.z << 16) | (move.z >> 17);
-            cpu_.x = (move.z & 0x10000u) != 0;
-            sem::logic_flags16(cpu_, static_cast<u16>(cpu_.d[1]));
+            finish_projectile_motion(memory, move);
             break;
         }
+        case 0x9184b6: {
+            cpu_.a[4] = read_ram32_68020(runtime_, cpu_.a[2] + 0x0c);
+            const auto move = xtr_tick_homing_projectile(memory, slot, runtime_.read16(0x8e1540));
+            cpu_.d[3] = (cpu_.d[3] & 0xffff0000u) | move.heading;
+            finish_projectile_motion(memory, move);
+            break;
+        }
+        case 0x9185f6:
+            xtr_roll_waypoint_cue(track_memory(0x91cd88, 4), track_memory(0x9202b0, 1));
+            [[fallthrough]];
+        case 0x91860a:
+            xtr_tick_waypoint_projectile(memory, slot, runtime_.read32(0x8e1fbe), runtime_.read16(0x8e1f9e));
+            break;
         case 0x918706:
             xtr_flash_projectile(memory, slot, runtime_.read16(0x8e14c4), 0x9076b4, 0x9077d6);
             break;
@@ -2120,13 +2136,23 @@ private:
             cpu_.a[4] = read_ram32_68020(runtime_, cpu_.a[2] + 0x1e);
             xtr_tick_car_effect(memory, slot, track_memory(projectile_count, 2), 0x8e1592, entry != 0x9187a8);
             break;
+        case 0x9187d0:
+        case 0x918844: {
+            const bool moving = entry == 0x918844;
+            const auto arc = xtr_tick_ballistic_projectile(memory, slot, track_memory(projectile_count, 2), moving);
+            cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | arc.move.heading;
+            finish_projectile_motion(memory, arc.move);
+            if (moving && arc.landed) {
+                cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | arc.height;
+                cpu_.pc = 0x918892; // Original contact marker and replacement object setup.
+                until(projectile_step_end);
+            }
+            break;
+        }
         case projectile_step_end:
             break;
         default:
-            if (!entry) throw FatalError{"invalid XTR projectile kind", cpu_.a[2]};
-            cpu_.pc = entry;
-            until(projectile_step_end);
-            break;
+            throw FatalError{"invalid XTR projectile kind", cpu_.a[2]};
         }
     }
 

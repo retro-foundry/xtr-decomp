@@ -1,4 +1,6 @@
 #include "race_effects.h"
+#include "race_ai.h"
+#include "race_random.h"
 
 enum {
     SLOT_KIND = 0, SLOT_OBJECT = 2, SLOT_FRAME = 6, SLOT_DELAY = 8, SLOT_RISE = 10,
@@ -278,9 +280,12 @@ bool xtr_tick_race_dust(uint8_t dust[XTR_DUST_CARS * XTR_DUST_BANK_BYTES], uint3
 }
 
 enum {
-    SHOT_KIND = 0, SHOT_OBJECT = 2, SHOT_HEADING = 10, SHOT_X = 16, SHOT_Z = 20,
+    SHOT_KIND = 0, SHOT_OBJECT = 2, SHOT_SPEED = 8, SHOT_HEADING = 10,
+    SHOT_TARGET = 12, SHOT_WAYPOINT = 12, SHOT_Y_VELOCITY = 12, SHOT_X = 16, SHOT_Z = 20,
+    SHOT_CUE_CLOCK = 24, SHOT_CLOSEST = 24, SHOT_Y = 24,
     SHOT_LIFE = 28, SHOT_OWNER = 30, SHOT_DELAY = 34,
     CAR_EFFECT = 0x20, CAR_EFFECT_ACTIVE = 0x2c, CAR_PROFILE = 0x30, CAR_HANDLING = 0x40,
+    CAR_FIXED_X = 0x6c, CAR_FIXED_Z = 0x70, CAR_CUE = 0xb4,
 };
 
 int xtr_next_projectile(XtrProjectileScan *scan, const uint8_t slots[XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES])
@@ -321,16 +326,15 @@ uint32_t xtr_retire_projectile(uint8_t slot[XTR_PROJECTILE_BYTES], uint8_t activ
     return object;
 }
 
-XtrProjectileMove xtr_move_straight_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
-                                             uint16_t speed)
+static XtrProjectileMove move_projectile(XtrEffectMemory memory, uint8_t *slot, int32_t speed, bool bounded)
 {
     const uint16_t heading = word(slot + SHOT_HEADING);
     const uint32_t vector = memory.vectors + (uint32_t)(2 * signed_word(heading));
     const int32_t sine = signed_word(word(memory.memory(memory.context, vector, 2)));
     const int32_t cosine = signed_word(word(memory.memory(memory.context, vector + 0x168, 2)));
-    const uint32_t x = longword(slot + SHOT_X) + (uint32_t)(sine * (int32_t)speed);
-    const uint32_t z = longword(slot + SHOT_Z) - (uint32_t)(cosine * (int32_t)speed);
-    const bool on_course = !((x | z) & UINT32_C(0x80000000));
+    const uint32_t x = longword(slot + SHOT_X) + (uint32_t)(sine * speed);
+    const uint32_t z = longword(slot + SHOT_Z) - (uint32_t)(cosine * speed);
+    const bool on_course = !bounded || !((x | z) & UINT32_C(0x80000000));
     if (on_course) {
         uint8_t *object = memory.memory(memory.context, longword(slot + SHOT_OBJECT), XTR_EFFECT_OBJECT_BYTES);
         set_long(slot + SHOT_X, x);
@@ -339,6 +343,116 @@ XtrProjectileMove xtr_move_straight_projectile(XtrEffectMemory memory, uint8_t s
         set_word(object + OBJECT_Z, (uint16_t)(z >> 17));
     }
     return (XtrProjectileMove){x, z, heading, on_course};
+}
+
+XtrProjectileMove xtr_move_straight_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
+                                             uint16_t speed)
+{
+    return move_projectile(memory, slot, speed, true);
+}
+
+static uint16_t read_angle(void *context, int32_t offset)
+{
+    const XtrEffectMemory *memory = context;
+    return word(memory->memory(memory->context, memory->angles + (uint32_t)offset, 2));
+}
+
+static int32_t half_delta(uint32_t target, uint32_t origin)
+{
+    const int32_t delta = signed_word((uint16_t)((target - origin) >> 16));
+    return delta >= 0 ? delta / 2 : (delta - 1) / 2;
+}
+
+XtrProjectileMove xtr_tick_homing_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
+                                             uint16_t race_mode)
+{
+    /* $9184b6: target position differences are reduced before squaring.
+     * The warning belongs to the target car, not the launching car. */
+    uint8_t *car = memory.memory(memory.context, longword(slot + SHOT_TARGET), CAR_CUE + 1);
+    const int32_t dx = half_delta(longword(car + CAR_FIXED_X), longword(slot + SHOT_X));
+    const int32_t dz = half_delta(longword(car + CAR_FIXED_Z), longword(slot + SHOT_Z));
+    const int32_t distance = dx * dx + dz * dz;
+    const int32_t period = distance <= 130 * 130 ? 2 : distance <= 220 * 220 ? 5 :
+                           distance <= 290 * 290 ? 10 : distance <= 380 * 380 ? 15 : 20;
+    const uint16_t clock = (uint16_t)(word(slot + SHOT_CUE_CLOCK) + 1u);
+    const bool cue = signed_word(clock) >= period;
+    set_word(slot + SHOT_CUE_CLOCK, cue ? 0 : clock);
+    if (cue) car[CAR_CUE] = 14;
+
+    const int32_t heading = word(slot + SHOT_HEADING);
+    int32_t turn = xtr_bearing_from_delta(dx, dz, read_angle, &memory) - heading;
+    if (turn > 360) turn -= 720;
+    if (turn <= -360) turn += 720; /* A tie turns in the positive direction. */
+    if (turn > 4) turn = 4;
+    if (turn < -4) turn = -4;
+    set_word(slot + SHOT_HEADING, (uint16_t)((heading + turn + 720) % 720));
+    return move_projectile(memory, slot, race_mode & 0x8000u ? 61 : 67, true);
+}
+
+void xtr_roll_waypoint_cue(uint8_t seed[4], uint8_t *cue)
+{
+    /* Only kind 12 performs this draw, before sharing kind 2's motion. */
+    uint32_t state = longword(seed);
+    const uint16_t draw = xtr_race_random(&state, 400);
+    set_long(seed, state);
+    if (!draw) *cue = 8;
+}
+
+void xtr_tick_waypoint_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
+                                 uint32_t waypoints, uint16_t count)
+{
+    /* $91860a: these follow the course points even across a sign change.
+     * Advance only when distance rises by at least 100 since its minimum. */
+    const XtrProjectileMove move = move_projectile(memory, slot, 72, false);
+    const uint16_t x = (uint16_t)(move.x >> 17), z = (uint16_t)(move.z >> 17);
+    uint16_t index = word(slot + SHOT_WAYPOINT);
+    uint32_t address = waypoints + (uint32_t)(4 * signed_word(index));
+    const uint8_t *point = memory.memory(memory.context, address, 4);
+    const int32_t dx = signed_word((uint16_t)(x - word(point)));
+    const int32_t dz = signed_word((uint16_t)(z - word(point + 2)));
+    const uint32_t distance = (uint32_t)(dx * dx) + (uint32_t)(dz * dz);
+    const uint32_t closest = longword(slot + SHOT_CLOSEST);
+    const uint32_t sign = UINT32_C(0x80000000);
+    if ((distance ^ sign) <= (closest ^ sign)) {
+        set_long(slot + SHOT_CLOSEST, distance);
+        return;
+    }
+    if (((distance - closest) ^ sign) < (100u ^ sign))
+        return;
+
+    set_long(slot + SHOT_CLOSEST, INT32_MAX);
+    ++index;
+    address += 4;
+    if (signed_word(index) >= signed_word(count)) {
+        index = 0;
+        address = waypoints;
+    }
+    set_word(slot + SHOT_WAYPOINT, index);
+    point = memory.memory(memory.context, address, 4);
+    set_word(slot + SHOT_HEADING, xtr_bearing_from_delta(signed_word((uint16_t)(word(point) - x)),
+                                                       signed_word((uint16_t)(word(point + 2) - z)),
+                                                       read_angle, &memory));
+}
+
+XtrProjectileArc xtr_tick_ballistic_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
+                                               uint8_t active_last[2], bool moving)
+{
+    const XtrProjectileMove move = move_projectile(memory, slot,
+                                                  moving ? signed_word(word(slot + SHOT_SPEED)) : 20, false);
+    const uint16_t height = (uint16_t)(word(slot + SHOT_Y) + word(slot + SHOT_Y_VELOCITY));
+    const bool landed = (height & 0x8000u) != 0;
+    if (!landed || !moving) {
+        uint8_t *object = memory.memory(memory.context, longword(slot + SHOT_OBJECT), XTR_EFFECT_OBJECT_BYTES);
+        if (landed) {
+            xtr_retire_projectile(slot, active_last);
+            set_word(object + OBJECT_HEIGHT, 0);
+        } else {
+            set_word(slot + SHOT_Y, height);
+            set_word(object + OBJECT_HEIGHT, height >> 7);
+            decrement(slot + SHOT_Y_VELOCITY, 37);
+        }
+    }
+    return (XtrProjectileArc){move, height, landed};
 }
 
 void xtr_tick_car_effect(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],

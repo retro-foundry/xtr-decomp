@@ -18,7 +18,7 @@ enum {
 typedef struct {
     void *context;
     uint8_t *(*memory)(void *, uint32_t address, uint32_t bytes);
-    uint32_t vectors, decay_sprite_bank;
+    uint32_t vectors, decay_sprite_bank, angles;
 } XtrEffectMemory;
 
 typedef struct {
@@ -43,6 +43,12 @@ typedef struct {
     bool on_course;
 } XtrProjectileMove;
 
+typedef struct {
+    XtrProjectileMove move;
+    uint16_t height;
+    bool landed;
+} XtrProjectileArc;
+
 bool xtr_tick_transient_effects(XtrEffectMemory memory, XtrTransientState *state,
                               uint8_t slots[XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES]);
 bool xtr_tick_race_dust(uint8_t dust[XTR_DUST_CARS * XTR_DUST_BANK_BYTES], uint32_t field, uint16_t effect_clock);
@@ -51,6 +57,14 @@ XtrProjectileClock xtr_tick_projectile_clock(uint8_t slot[XTR_PROJECTILE_BYTES])
 uint32_t xtr_retire_projectile(uint8_t slot[XTR_PROJECTILE_BYTES], uint8_t active_last[2]);
 XtrProjectileMove xtr_move_straight_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
                                              uint16_t speed);
+XtrProjectileMove xtr_tick_homing_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
+                                             uint16_t race_mode);
+void xtr_tick_waypoint_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
+                                 uint32_t waypoints, uint16_t count);
+void xtr_roll_waypoint_cue(uint8_t seed[4], uint8_t *cue);
+/* Shared flight. The moving variant leaves landing to the impact handler. */
+XtrProjectileArc xtr_tick_ballistic_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
+                                               uint8_t active_last[2], bool moving);
 void xtr_tick_car_effect(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
                          uint8_t active_last[2], uint32_t handling_table, bool restore_handling);
 void xtr_flash_projectile(XtrEffectMemory memory, const uint8_t slot[XTR_PROJECTILE_BYTES],

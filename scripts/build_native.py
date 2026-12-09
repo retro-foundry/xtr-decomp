@@ -7,8 +7,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tomllib
 
-from prepare_recomp import ROOT, in_lifts, lift_boundaries, prepare
+from prepare_recomp import ROOT, in_lifts, lift_boundaries, prepare, select_code
 
 
 def run(*command, cwd=ROOT):
@@ -44,6 +45,21 @@ def verify_lifts(generated):
                 pc = int(value, 16)
                 if pc not in entries and in_lifts(pc, spans):
                     raise RuntimeError(f'{stem} jumps to {pc:#x}, inside a C lift without an entry')
+
+
+def build_projectile_oracle(arecomp, build, contract):
+    # Compile the original arms from the same already-checked Race bank.
+    # Leave expiry and the moving impact tail outside this test boundary.
+    ranges = ((0x9184b6, 0x9186b8), (0x9187d0, 0x918892), (0x918904, 0x918918),
+              (0x918ac8, 0x918b6e), (0x91cd50, 0x91cd88))
+    source = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
+    code = tomllib.loads(source)['code']
+    entries = [pc for pc in code['entry_points'] if in_lifts(pc, ranges)]
+    manifest = contract / 'projectile-oracle.toml'
+    manifest.write_text(select_code(source, entries, ranges), encoding='utf8', newline='\n')
+    fragment = build / 'projectile-oracle'
+    run(arecomp, 'fragment', manifest, '--output', fragment)
+    return fragment
 
 
 def framework_source(build, provided):
@@ -97,6 +113,9 @@ def build_native(args):
     options = [f'-DXTR_FRAMEWORK_DIR={framework}', f'-DXTR_FRONTEND_ROUTE_FRAGMENT_DIR={fragment}',
                f'-DXTR_FRONTEND_ROUTE_CONTRACT_DIR={ROOT / "recomp"}',
                f'-DXTR_BUILD_TESTS={"ON" if args.test else "OFF"}']
+    if args.test:
+        oracle = build_projectile_oracle(arecomp, build, manifest.parent)
+        options.append(f'-DXTR_PROJECTILE_ORACLE_DIR={oracle}')
     if args.sdl3_dir:
         options.append(f'-DSDL3_DIR={args.sdl3_dir.resolve()}')
     run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
@@ -115,7 +134,7 @@ def build_native(args):
              'xtr_race_checkpoints_test', 'xtr_race_results_test', 'xtr_race_export_test',
              'xtr_race_setup_test', 'xtr_race_heap_test', 'xtr_race_lifecycle_test',
              'xtr_race_field_test', 'xtr_race_palette_test', 'xtr_race_object_motion_test',
-             'xtr_race_effects_test'] if args.test else []
+             'xtr_race_effects_test', 'xtr_projectile_oracle_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

@@ -68,11 +68,6 @@ def exclude_lifts(recipe, code, spans):
     for lo, hi in spans:
         if lo not in original_entries or not any(lo < end and hi > start for start, end in ranges):
             raise ValueError(f'Lift {lo:#x}:{hi:#x} does not start on a translation entry')
-    head, _ = recipe.split('\n[[code.range]]\n', 1)
-    entries = ', '.join(hex(pc) for pc in original_entries if not in_lifts(pc, spans))
-    head, substitutions = re.subn(r'^entry_points\s*=.*$', f'entry_points = [{entries}]', head, flags=re.M)
-    if substitutions != 1:
-        raise ValueError('Unexpected translation entry-list layout')
     remaining = []
     for start, end in ranges:
         for lo, hi in spans:
@@ -85,8 +80,18 @@ def exclude_lifts(recipe, code, spans):
             start = hi
         if start < end:
             remaining.append((start, end))
+    entries = [pc for pc in original_entries if not in_lifts(pc, spans)]
+    return select_code(recipe, entries, remaining)
+
+
+def select_code(recipe, entries, ranges):
+    head, _ = recipe.split('\n[[code.range]]\n', 1)
+    addresses = ', '.join(map(hex, entries))
+    head, substitutions = re.subn(r'^entry_points\s*=.*$', f'entry_points = [{addresses}]', head, flags=re.M)
+    if substitutions != 1:
+        raise ValueError('Unexpected translation entry-list layout')
     return head + '\n' + ''.join(
-        f'\n[[code.range]]\nstart = {start:#x}\nend = {end:#x}\n' for start, end in remaining
+        f'\n[[code.range]]\nstart = {start:#x}\nend = {end:#x}\n' for start, end in ranges
     )
 
 

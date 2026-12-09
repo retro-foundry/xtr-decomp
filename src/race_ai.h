@@ -19,6 +19,9 @@ typedef struct {
     bool set_reverse_ticks;
 } XtrAiDrive;
 
+/* Race's authored atan table gives a bearing from signed word deltas. */
+uint16_t xtr_bearing_from_delta(int32_t dx, int32_t dz, XtrAiReadAngle read, void *context);
+
 /* Coordinates are the high words of the car position and the route target
  * in half-grid units. Headings use 720 steps per revolution. */
 uint16_t xtr_ai_bearing(uint16_t car_x, uint16_t car_z, uint16_t target_x,

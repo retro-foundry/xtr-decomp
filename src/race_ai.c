@@ -16,17 +16,14 @@ static unsigned leading_zeros(uint32_t magnitude)
     return zeros + !(magnitude >> 31);
 }
 
-uint16_t xtr_ai_bearing(uint16_t car_x, uint16_t car_z, uint16_t target_x,
-                        uint16_t target_z, XtrAiReadAngle read, void *context)
+uint16_t xtr_bearing_from_delta(int32_t dx, int32_t dz, XtrAiReadAngle read, void *context)
 {
-    const int dx = signed_word((uint16_t)(target_x - (car_x >> 1)));
-    const int dz = signed_word((uint16_t)(target_z - (car_z >> 1)));
     if (dz == 0)
         return dx < 0 ? 540 : 180;
     if (dx == 0)
         return dz < 0 ? 0 : 360;
 
-    const int32_t slope = ((int32_t)dx * 4096) / dz;
+    const int32_t slope = (dx * 4096) / dz;
     const bool add_angle = slope < 0;
     const uint32_t magnitude = add_angle ? (uint32_t)-slope : (uint32_t)slope;
     const int32_t scale_entry = (int32_t)(4 * leading_zeros(magnitude)) - 4;
@@ -37,6 +34,13 @@ uint16_t xtr_ai_bearing(uint16_t car_x, uint16_t car_z, uint16_t target_x,
     const unsigned angle = (uint16_t)((sample * 360u) >> 8) >> 5;
     const unsigned base = (dx < 0 ? 360u : 0u) + (add_angle ? 0u : 360u);
     return (uint16_t)(add_angle ? base + angle : base - angle);
+}
+
+uint16_t xtr_ai_bearing(uint16_t car_x, uint16_t car_z, uint16_t target_x,
+                        uint16_t target_z, XtrAiReadAngle read, void *context)
+{
+    return xtr_bearing_from_delta(signed_word((uint16_t)(target_x - (car_x >> 1))),
+                                  signed_word((uint16_t)(target_z - (car_z >> 1))), read, context);
 }
 
 XtrAiDrive xtr_ai_drive(uint16_t target, uint16_t steering_heading,
