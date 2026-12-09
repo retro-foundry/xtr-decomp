@@ -30,7 +30,7 @@ int main(void)
         fixture.calls[0] != XTR_MENU_REGISTER_COURSE)
         return EXIT_FAILURE;
     static const XtrMenuRaceOperation launch[] = {
-        XTR_MENU_REGISTER_COURSE, XTR_MENU_CHOOSE_WEATHER,
+        XTR_MENU_REGISTER_COURSE, XTR_MENU_LOAD_RACE_MODULE,
         XTR_MENU_RELEASE_DISPLAY, XTR_MENU_MARK_RACE_PENDING
     };
     fixture = (Fixture){.course = true};

@@ -38,6 +38,7 @@ typedef struct {
 /* The caller owns the immutable module for the duration of playback. */
 bool xtr_music_start(XtrMusic *, const uint8_t *, size_t, unsigned order, unsigned muted);
 void xtr_music_stop(XtrMusic *);
+bool xtr_music_seek(XtrMusic *, unsigned order);
 void xtr_music_tick(XtrMusic *);
 void xtr_music_mix(XtrMusic *, int16_t *interleaved, size_t frames);
 

@@ -21,7 +21,7 @@ set(ARECOMP_WITH_SDL OFF CACHE BOOL "" FORCE)
 add_subdirectory("${XTR_FRAMEWORK_DIR}" recomp EXCLUDE_FROM_ALL)
 
 add_library(xtr_race_rules STATIC
-    src/launch_input.c src/race_clock.c src/lap_record.c src/race_sfx.c src/race_steering.c
+    src/launch_input.c src/race_clock.c src/lap_record.c src/race_sfx.c src/race_sound_transport.c src/race_steering.c
     src/race_throttle.c src/race_surface.c src/race_motion.c src/race_car_motion.c src/race_car_recovery.c
     src/race_ground.c src/race_wall.c src/race_driver_notice.c src/race_extra_view.c src/race_control_scan.c
     src/race_start_signal.c src/race_hud.c src/race_pause.c src/race_display_scratch.c
@@ -57,6 +57,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_race_sfx_test tests/race_sfx.c)
   target_link_libraries(xtr_race_sfx_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_sfx COMMAND xtr_race_sfx_test)
+  add_executable(xtr_race_sound_transport_test tests/race_sound_transport.c)
+  target_link_libraries(xtr_race_sound_transport_test PRIVATE xtr_race_rules)
+  add_test(NAME xtr_race_sound_transport COMMAND xtr_race_sound_transport_test)
   add_executable(xtr_race_steering_test tests/race_steering.c)
   target_link_libraries(xtr_race_steering_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_steering COMMAND xtr_race_steering_test)

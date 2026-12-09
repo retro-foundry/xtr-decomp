@@ -88,6 +88,14 @@ void xtr_music_stop(XtrMusic *music)
     music->module = NULL;
 }
 
+bool xtr_music_seek(XtrMusic *music, unsigned order)
+{
+    if (!music->playing || order >= music->orders) return false;
+    music->order = order;
+    music->row = music->tick = 0;
+    return true;
+}
+
 static unsigned note_index(const uint16_t *table, unsigned period)
 {
     unsigned n = 0;

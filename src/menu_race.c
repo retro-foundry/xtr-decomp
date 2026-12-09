@@ -4,7 +4,7 @@ bool xtr_menu_prepare_race(XtrMenuRaceService service, void *context)
 {
     if (!service(context, XTR_MENU_REGISTER_COURSE))
         return false;
-    service(context, XTR_MENU_CHOOSE_WEATHER);
+    service(context, XTR_MENU_LOAD_RACE_MODULE);
     service(context, XTR_MENU_RELEASE_DISPLAY);
     service(context, XTR_MENU_MARK_RACE_PENDING);
     return true;

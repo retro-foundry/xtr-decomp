@@ -31,6 +31,12 @@ public:
         for (auto& voice : voices_) voice.sample.clear();
     }
 
+    void relinquish_physical(unsigned mask) noexcept {
+        // The game's scheduler table lists physical voices 3, 2, 1, 0.
+        for (unsigned i = 0; i < voices_.size(); ++i)
+            if (mask & (1u << (voices_.size() - 1 - i))) voices_[i].sample.clear();
+    }
+
     void update(arecomp::Runtime& rt) {
         using namespace arecomp;
         const auto cars = rt.read32(0x9202ac);

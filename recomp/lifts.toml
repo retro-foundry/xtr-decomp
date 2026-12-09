@@ -20,6 +20,16 @@ spans = [{start = 0x87452e, end = 0x87544e}]
 entries = [0x87452e, 0x874582]
 
 [[lift]]
+name = "Race module selection, startup, voice ownership and tracker sound"
+source = "src/race_sound_transport.c"
+spans = [{start = 0x86ce24, end = 0x86cf82}, {start = 0x86e612, end = 0x86e642},
+         {start = 0x86e642, end = 0x86e65a},
+         {start = 0x86ebde, end = 0x86ebf6}, {start = 0x86ec86, end = 0x86ece0},
+         {start = 0x91fa90, end = 0x91fc54}, {start = 0x91fcfa, end = 0x91fd88},
+         {start = 0x92010e, end = 0x92029e}, {start = 0x920310, end = 0x9210e4}]
+entries = [0x86ce24, 0x86cf4e, 0x86e612, 0x86e62a, 0x86e642, 0x86ebde, 0x86ec86, 0x91fa90, 0x91fcfa, 0x92010e]
+
+[[lift]]
 name = "Cold Cup, Season, vehicle and module catalogue loader"
 source = "src/startup_catalog.c"
 spans = [{start = 0x86db24, end = 0x86dc16}, {start = 0x884428, end = 0x8844de},

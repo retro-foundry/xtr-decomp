@@ -21,12 +21,12 @@ static uint8_t *load(const char *path, size_t *size)
     return data;
 }
 
-static void inspect_theme(const char *path, unsigned ticks)
+static void inspect_module(const char *path, unsigned ticks, unsigned mask)
 {
     size_t size;
     uint8_t *data = load(path, &size);
     XtrMusic music;
-    CHECK(xtr_music_start(&music, data, size, 0, 0));
+    CHECK(xtr_music_start(&music, data, size, 0, mask));
     for (unsigned t = 0; t < ticks; ++t) {
         unsigned order = music.order, row = music.row;
         xtr_music_tick(&music);
@@ -77,6 +77,12 @@ static void catalogue(const char *assets)
             xtr_music_tick(&a);
             CHECK(a.tick == 0 && a.row == 1);
             CHECK(a.voice[0].output_period == 508 && a.voice[0].volume == 53);
+        } else {
+            const unsigned before = a.voice[0].output_period;
+            const int64_t clock = a.tick_clock;
+            CHECK(xtr_music_seek(&a, modules[i].order));
+            CHECK(a.order == modules[i].order && !a.row && !a.tick);
+            CHECK(a.tick_clock == clock && a.voice[0].output_period == before);
         }
         xtr_music_stop(&a);
         int16_t pcm[12];
@@ -89,8 +95,9 @@ static void catalogue(const char *assets)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 2 || argc == 3);
-    if (argc == 3) inspect_theme(argv[1], (unsigned)strtoul(argv[2], NULL, 10));
+    CHECK(argc >= 2 && argc <= 4);
+    if (argc >= 3) inspect_module(argv[1], (unsigned)strtoul(argv[2], NULL, 10),
+                                  argc == 4 ? (unsigned)strtoul(argv[3], NULL, 10) : 0);
     else catalogue(argv[1]);
     return 0;
 }

@@ -42,9 +42,9 @@ inline void queue_race_notice(M68kState& cpu, XtrEffectMemory memory) {
     else cpu.z = 1; // Disabled BTST changes only Z.
 }
 
-template<class Call>
+template<class Call, class Notice>
 void settle_arena_hit(M68kState& cpu, XtrEffectMemory memory, const XtrArenaAward& award,
-                      u32 finish_return, Call call) {
+                      u32 finish_return, Call call, Notice notice) {
     switch (award.credit) {
     case XTR_CREDIT_REGULAR_RACE:
         sem::logic_flags16(cpu, award.race_mode);
@@ -76,14 +76,15 @@ void settle_arena_hit(M68kState& cpu, XtrEffectMemory memory, const XtrArenaAwar
     } else {
         effect_word(cpu.d[2], static_cast<u16>(sem::add<16>(cpu, award.total, 1)));
         sem::cmp16(cpu, cpu.d[2], award.target);
-        if (award.credit == XTR_CREDIT_MATCH_POINT) queue_race_notice(cpu, memory);
+        if (award.credit == XTR_CREDIT_MATCH_POINT) notice(cpu, memory);
     }
 }
 
-template<class Call>
-void credit_arena_car_contact(M68kState& cpu, XtrEffectMemory memory, bool self_higher, Call call) {
+template<class Call, class Notice = decltype(&queue_race_notice)>
+void credit_arena_car_contact(M68kState& cpu, XtrEffectMemory memory, bool self_higher, Call call,
+                             Notice notice = queue_race_notice) {
     const auto owner = cpu.a[self_higher ? 4 : 1], victim = cpu.a[self_higher ? 1 : 4];
     const auto award = xtr_award_arena_hit(memory, owner, victim);
-    settle_arena_hit(cpu, memory, award, self_higher ? 0x913f9a : 0x913e84, call);
+    settle_arena_hit(cpu, memory, award, self_higher ? 0x913f9a : 0x913e84, call, notice);
 }
 }

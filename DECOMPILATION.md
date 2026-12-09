@@ -25,8 +25,27 @@ title/menu restart. Road Circuit had no residual theme in 641 fields,
 and the full Cup comparison matched all 1,161 requested gameplay,
 frame and effects-PCM artifacts. All 60 tests passed. The comparison
 does not claim identical analog filter or sub-field playback. The
-in-race soundtrack transport is still missing. The main fragment fell
-from 3,576 to 3,092 translated blocks.
+main fragment fell from 3,576 to 3,092 translated blocks.
+
+## Race tracker music
+
+`src/race_sound_transport.c` and `src/tracker.c` replace the configuration,
+module loading adapter, voice-sharing rules and playback behind the Race
+sound path. Setup can select None, a fixed tune or Random. A loaded
+module reserves physical voices 0 and 1, then starts at the green
+signal. Effects stay on 2 and 3. The effect scheduler lists its four
+voices in reverse physical order. The bridge applies the ownership
+change in that order so the engine loop is not cut off. Race notices
+can seek to the cue's configured order without recreating the tracker.
+
+The Death-Lock Road Circuit replay matched the original period and volume
+state for both sounding voices across 71 consecutive rows. The SDL replay
+kept both PCM stems through all 288 sampled fields after the first notes
+and across 197 paused fields, then stopped Race audio on exit. The
+existing menu theme oracle and full no-music Tortoise Cup comparison
+passed unchanged. All 61 tests passed. The original trace did not
+qualify every module effect, race mode or mixing waveform. The main
+fragment fell from 3,092 to 2,306 translated blocks.
 
 ## Cold FrontEnd and title
 
@@ -1081,9 +1100,9 @@ race recovery regressions also passed. The main fragment fell from
 
 ## Still translated
 
-Most of the FrontEnd and some Race services, legacy display paths,
-Championship progression, and the in-race music transport still use original recompiled
-blocks. Each can move independently as its data and call boundaries
+Parts of the FrontEnd, Race services, legacy display paths and
+Championship progression still use original recompiled blocks.
+Each can move independently as its data and call boundaries
 are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run
 and the original modes have coverage.

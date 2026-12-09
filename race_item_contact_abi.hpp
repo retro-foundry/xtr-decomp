@@ -75,8 +75,9 @@ inline ItemHitRoute item_hit_route(u32 entry) {
     }
 }
 
-template<class Call>
-bool primary_item_response(M68kState& cpu, XtrEffectMemory memory, u32 entry, Call call) {
+template<class Call, class Notice = decltype(&queue_race_notice)>
+bool primary_item_response(M68kState& cpu, XtrEffectMemory memory, u32 entry, Call call,
+                           Notice notice = queue_race_notice) {
     const auto route = item_hit_route(entry);
     XtrItemHit hit{};
     xtr_begin_item_hit(memory, cpu.a[4], cpu.a[1], route.kind, &hit);
@@ -110,7 +111,7 @@ bool primary_item_response(M68kState& cpu, XtrEffectMemory memory, u32 entry, Ca
         }
         sem::sub<16>(cpu, hit.projectile_last, 1);
     }
-    settle_arena_hit(cpu, memory, hit.award, route.finish_return, call);
+    settle_arena_hit(cpu, memory, hit.award, route.finish_return, call, notice);
     if (!spawn_projectile_effect(cpu, memory, route.kind == XTR_HIT_SHORT_BURST ? 0x914dda : 0x914cfc))
         return false;
     if (!trigger_car_wreck(cpu, memory))

@@ -56,6 +56,7 @@
 #include "track_chunks.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
+#include "race_sound_transport.h"
 #include "tracker.h"
 #include "race_display.hpp"
 #include "race_pause.hpp"
@@ -253,8 +254,17 @@ public:
     xtr::RaceAudio::Field mix_music() {
         static_assert(xtr::RaceAudio::sample_rate == XTR_MUSIC_RATE);
         xtr::RaceAudio::Field pcm;
-        xtr_music_mix(&music_, pcm.data(), pcm.size() / 2);
+        xtr_music_mix(race_started_ ? &race_music_ : &music_, pcm.data(), pcm.size() / 2);
         return pcm;
+    }
+
+    void write_music_witness(std::ostream& out, unsigned field) {
+        const auto& module = race_started_ ? race_music_ : music_;
+        out << field << ' ' << race_started_ << ' ' << module.playing << ' '
+            << static_cast<std::int16_t>(ram_.peek16(module_choice)) << ' '
+            << module.muted << ' ' << module.order << ' ' << module.row << ' '
+            << module.tick << ' ' << module.tempo << ' ' << (race_started_ && race_paused()) << '\n';
+        if (!out) throw std::runtime_error("Could not write XTR music-state capture");
     }
 
     std::string course_name() const {
@@ -1052,7 +1062,76 @@ private:
         if (active) {
             cpu_.a[6] = 0xdff000;
             runtime_.write8(0x920302, 0);
+            xtr_music_stop(&race_music_);
         }
+    }
+
+    void apply_sound_transport(const XtrRaceSoundTransport& state, unsigned voices) {
+        runtime_.write8(0x920300, state.flags);
+        const auto muted = runtime_.read8(0x9217d1);
+        runtime_.write8(0x9217d1, (muted & ~voices) | (state.music_mute & voices));
+        for (unsigned i = 0; i < 4; ++i)
+            if (voices & (1u << i)) runtime_.write8(0x9202b2 + 8u * i, state.sfx_voice[i]);
+    }
+
+    void prepare_race_sound() {
+        const auto state = xtr_prepare_race_sound(cpu_.d[1], static_cast<u8>(cpu_.d[0]),
+                                                  static_cast<std::int16_t>(runtime_.read16(0x8e141c)));
+        xtr_music_stop(&race_music_);
+        runtime_.write32(0x920304, cpu_.a[0]);
+        runtime_.write8(0x9202b1, static_cast<u8>(cpu_.d[2]));
+        runtime_.write32(0x9217de, state.module);
+        runtime_.write8(0x920301, 0);
+        runtime_.write16(0x9202fc, 0);
+        runtime_.write16(0x9202fe, 0);
+        apply_sound_transport(state, XTR_AUDIO_VOICES);
+
+        auto cars = 0x8e16dau;
+        sem::cmp16(cpu_, runtime_.read16(0x8e1414), 0);
+        if (!cpu_.z) {
+            sem::cmp16(cpu_, runtime_.read16(0x8e1416), 1);
+            if (cpu_.z) cars += runtime_.read16(0x8e1418) * 0xe2u;
+        }
+        cpu_.a[0] = cars;
+        cpu_.a[5] = 0x9202ca;
+        cpu_.a[6] = 0xdff000;
+        runtime_.write32(0x9202ac, cars);
+        runtime_.write8(0x920302, 0xff);
+    }
+
+    void toggle_race_music() {
+        const auto pointer = runtime_.read32(0x9217de);
+        sem::logic_flags32(cpu_, pointer);
+        if (!pointer) return;
+
+        XtrRaceSoundTransport state{};
+        state.module = pointer;
+        state.flags = runtime_.read8(0x920300);
+        cpu_.z = !(state.flags & XTR_TRACKER_ENABLED);
+        xtr_toggle_race_sound(&state);
+        apply_sound_transport(state, XTR_TRACKER_VOICES);
+        race_audio_.relinquish_physical(XTR_TRACKER_VOICES);
+        if (!(state.flags & XTR_TRACKER_ENABLED)) {
+            xtr_music_stop(&race_music_);
+            return;
+        }
+        const auto size = runtime_.read32(0x876800);
+        if (!size || pointer != runtime_.read32(0x8767fc) ||
+            !xtr_music_start(&race_music_, track_memory(pointer, size), size, 0, state.music_mute))
+            throw FatalError{"invalid XTR race music module", pointer};
+        runtime_.write32(0x9217c4, pointer);
+        runtime_.write8(0x9217c8, 6);
+        runtime_.write8(0x9217c9, 0);
+        runtime_.write8(0x9217ca, 0);
+        runtime_.write16(0x9217d2, 0);
+        runtime_.write16(0x9217d8, 125);
+        sem::logic_flags16(cpu_, 0);
+    }
+
+    void queue_race_music_notice() {
+        xtr::queue_race_notice(cpu_, race_effect_memory());
+        if (race_music_.playing)
+            xtr_music_seek(&race_music_, runtime_.read8(0x9202b1));
     }
 
     void leave_race_display() {
@@ -3046,8 +3125,7 @@ private:
         const auto update = xtr_countdown_tick(&countdown);
 
         // Maintain the caller's 68k state while this part of the IRQ still
-        // still has translated callers. C owns the signal phases, durations
-        // and cue requests. The green signal retains its existing music call.
+        // has translated callers. C owns the signal phases, durations and cues.
         cpu_.a[0] = runtime_.read32(0x91c738 + 4 * phase);
         if (phase == 4 || phase < 0) {
             if (phase == -1) sem::sub<32>(cpu_, old_y, 0x01010101);
@@ -3670,6 +3748,78 @@ private:
         return static_cast<Frontend*>(context)->apply_menu_race_service(op);
     }
 
+    static constexpr u32 race_module_pointer = 0x8767fc, race_module_length = 0x876800;
+    static constexpr u32 module_catalogue = 0x883dec, module_record_bytes = 0x22;
+    static constexpr u32 module_count = 0x87c8b0, module_choice = menu_preferences + 0x12;
+
+    void release_race_module_asset() {
+        const auto address = cpu_.d[0] = runtime_.read32(race_module_pointer);
+        sem::logic_flags32(cpu_, address);
+        if (!address) return;
+        services_->release_race_block(cpu_, address, runtime_.read32(race_module_length));
+        runtime_.write32(race_module_pointer, 0);
+        runtime_.write32(race_module_length, 0);
+        sem::logic_flags32(cpu_, 0);
+    }
+
+    void load_race_module() {
+        constexpr u32 last_module = 0x86cf82;
+        cpu_.a[0] = menu_preferences;
+        const auto flags = runtime_.read8(menu_preferences + 0x10);
+        const auto previous = runtime_.read16(last_module);
+        const auto count = runtime_.read16(module_count);
+        auto choice = runtime_.read16(module_choice);
+        cpu_.z = !(flags & XTR_TRACKER_ENABLED);
+        if (cpu_.z) {
+            runtime_.write32(menu_preferences + 0x14, 0);
+            call(0x86c65a);
+            release_race_module_asset();
+            call(0x86c674);
+            return;
+        }
+        if (static_cast<std::int16_t>(choice) < 0) {
+            // Select a real module, avoiding an immediate repeat when a choice exists.
+            if (count <= 2) choice = count ? count - 1 : 0;
+            else {
+                do {
+                    cpu_.d[0] = count - 1;
+                    call(0x87bfaa);
+                    choice = static_cast<u16>(cpu_.d[0] + 1);
+                } while (choice == previous);
+            }
+        }
+        cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | choice;
+        sem::cmp16(cpu_, choice, previous);
+        if (!choice || choice >= count) {
+            runtime_.write32(menu_preferences + 0x14, 0);
+            return;
+        }
+        if (choice == previous && runtime_.read32(race_module_pointer)) {
+            runtime_.write32(menu_preferences + 0x14, runtime_.read32(race_module_pointer));
+            return;
+        }
+        runtime_.write16(last_module, choice);
+        call(0x86c65a);
+        release_race_module_asset();
+        const auto record = module_catalogue + choice * module_record_bytes;
+        const auto* raw = track_memory(record, 32);
+        const auto* end = std::find(raw, raw + 32, 0);
+        const std::string name(reinterpret_cast<const char*>(raw), end - raw);
+        const auto bytes = services_->read_data_asset("Modules/" + name, 0x86ce24);
+        const auto length = static_cast<u32>(bytes.size());
+        const auto address = services_->allocate_track_chunk(length, xtr::FrontendServices::TrackPool::samples);
+        if (!address || !ram_.load(address, bytes.data(), length))
+            throw FatalError{"could not stage the XTR race music module", record};
+        runtime_.write32(race_module_pointer, address);
+        runtime_.write32(race_module_length, length);
+        runtime_.write8(menu_preferences + 0x11, runtime_.read8(record + 32));
+        call(0x86d396);
+        call(0x86c674);
+        cpu_.a[0] = menu_preferences;
+        runtime_.write32(menu_preferences + 0x14, address);
+        sem::logic_flags32(cpu_, address);
+    }
+
     bool apply_menu_race_service(XtrMenuRaceOperation op) {
         switch (op) {
         case XTR_MENU_REGISTER_COURSE: {
@@ -3684,8 +3834,8 @@ private:
             sem::logic_flags32(cpu_, course);
             return course != 0;
         }
-        case XTR_MENU_CHOOSE_WEATHER:
-            call(0x86ce24);
+        case XTR_MENU_LOAD_RACE_MODULE:
+            load_race_module();
             break;
         case XTR_MENU_RELEASE_DISPLAY:
             call(0x86c65a);
@@ -4726,6 +4876,43 @@ private:
         case 0x86e5dc:
             cpu_.pc = xtr::menu_draw_entry;
             return true;
+        case 0x86e612: case 0x86e62a: case 0x86e642: case 0x86ebde:
+            sem::cmp16(cpu_, runtime_.read16(0x876a76), 0);
+            if (cpu_.z) {
+                cpu_.a[0] = cpu_.pc == 0x86e612 ? 0x876ac8 : cpu_.pc == 0x86e62a ? 0x876b10 :
+                            cpu_.pc == 0x86e642 ? 0x876b84 : 0x876a80;
+                call(xtr::menu_open_entry);
+            }
+            break;
+        case 0x86eb3a: {
+            cpu_.a[0] = menu_preferences;
+            const auto step = runtime_.read16(0x876a76);
+            const auto current = runtime_.read16(module_choice);
+            sem::add<16>(cpu_, current, step);
+            const auto choice = xtr_adjust_module(static_cast<std::int16_t>(current),
+                static_cast<std::int16_t>(step), runtime_.read16(module_count), runtime_.read8(menu_preferences + 0x10));
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | step;
+            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | static_cast<u16>(choice.selection);
+            runtime_.write16(module_choice, choice.selection);
+            runtime_.write8(menu_preferences + 0x10, choice.flags);
+            sem::logic_flags16(cpu_, static_cast<u16>(choice.selection));
+            if (!choice.selection) cpu_.z = 0;
+            break;
+        }
+        case 0x86ec86: {
+            const auto choice = runtime_.read16(module_choice);
+            const auto label = static_cast<std::int16_t>(choice) < 0 ? 0x876fa6u :
+                               module_catalogue + choice * module_record_bytes + 4u;
+            const auto* name = track_memory(label, 12);
+            auto* line = track_memory(0x876f99, 13);
+            const auto chars = std::find(name, name + 12, 0) - name;
+            std::copy_n(name, chars, line);
+            std::fill(line + chars, line + 12, ' ');
+            line[12] = 0;
+            cpu_.a[0] = 0x876f98;
+            sem::logic_flags8(cpu_, 0);
+            break;
+        }
         case xtr::menu_draw_entry: draw_menu_rows(); break;
         case xtr::menu_measure_text: measure_menu_text(); break;
         case xtr::menu_center_rows: center_menu_rows(); break;
@@ -4865,9 +5052,12 @@ private:
             exchange_race_draw_banks();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
-        case 0x91face: cpu_.pc = 0x91fae6; return true; // Leave the original sound state writes in RAM.
-        case 0x91fb04: cpu_.pc = 0x91fb5a; return true;
-        case 0x91fbf0: cpu_.pc = 0x91fc20; return true;
+        case 0x91fa90: prepare_race_sound(); break;
+        case 0x91fcf0:
+            sem::logic_flags16(cpu_, runtime_.read16(0x912c16));
+            if (!cpu_.z) toggle_race_music();
+            break;
+        case 0x91fcfa: toggle_race_music(); break;
         case 0x91ddb6:
             tick_race_clock();
             return true;
@@ -4985,7 +5175,8 @@ private:
             return true;
         case 0x914666: case 0x914702: case 0x91479e: case 0x9147e8: case 0x91486a: case 0x914906:
             if (!xtr::primary_item_response(cpu_, race_effect_memory(), cpu_.pc,
-                                           [&](u32 entry, u32 continuation) { race_phase(entry, continuation); }))
+                                           [&](u32 entry, u32 continuation) { race_phase(entry, continuation); },
+                                           [&](auto&, auto) { queue_race_music_notice(); }))
                 throw FatalError{"invalid XTR primary item response", cpu_.pc};
             return true;
         case 0x914a1e:
@@ -4999,7 +5190,7 @@ private:
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x91fd88:
-            xtr::queue_race_notice(cpu_, race_effect_memory());
+            queue_race_music_notice();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x9134a0: {
@@ -5013,7 +5204,8 @@ private:
         case 0x913e20: case 0x913f36: {
             const bool self_higher = cpu_.pc == 0x913f36;
             xtr::credit_arena_car_contact(cpu_, race_effect_memory(), self_higher,
-                                          [&](u32 entry, u32 continuation) { race_phase(entry, continuation); });
+                                          [&](u32 entry, u32 continuation) { race_phase(entry, continuation); },
+                                          [&](auto&, auto) { queue_race_music_notice(); });
             cpu_.pc = self_higher ? 0x9141a4 : pop_ram32_68020(runtime_, cpu_);
             return true;
         }
@@ -5345,11 +5537,6 @@ private:
             race_audio_.commit(runtime_);
             cpu_.a[6] = 0xdff000;
             break;
-        case 0x92037c: cpu_.pc = 0x920384; return true; // Mixer-filter port write.
-        case 0x92039e: // Keep the music tempo, but there is no CIA timer or Paula output.
-            runtime_.write16(0x9217d8, 125);
-            cpu_.pc = 0x9203be;
-            return true;
         case 0x9fb5dc: // Select the witnessed 68020 renderer profile, skipping the displaced instruction tail.
             cpu_.d[0] = 4;
             cpu_.pc = runtime_.pop32(cpu_) + 4;
@@ -5387,6 +5574,11 @@ private:
             break;
         }
         case 0x86c65a: break;
+        case 0x86ce24: load_race_module(); break;
+        case 0x86cf4e:
+            release_race_module_asset();
+            cpu_.a[6] = 0xdff000;
+            break;
         case 0x86c674: // Leaving a modal routine resets the input buffer.
             runtime_.write8(0x8785f1, 0);
             cpu_.a[6] = 0xdff000;
@@ -5506,7 +5698,6 @@ private:
         case xtr::FrontendServices::exec_base - 0x27c: // No guest instruction cache.
         case 0x87b148: // Marker coordinates in the original sprite headers.
         case 0x870d8c: // Track preview title frame.
-        case 0x9203c0: // Stop module DMA.
             break;
         case 0x9fb2dc:
             begin_race();
@@ -5532,7 +5723,7 @@ private:
     bool trace_items_ = false;
     xtr::RaceInput race_input_;
     xtr::RaceAudio race_audio_;
-    XtrMusic music_{};
+    XtrMusic music_{}, race_music_{};
     xtr::Palette race_palette_{};
     std::optional<xtr::LiveRaceDisplay> race_display_;
     std::vector<u8> race_frame_;
@@ -5736,7 +5927,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     unsigned i = 0, race_presents = 0;
     std::optional<SdlView> view;
     if (present) view.emplace();
-    std::ofstream audio, music_audio;
+    std::ofstream audio, music_audio, music_state;
     bool capture_tiles = std::getenv("XTR_TEST_TRACK_TILES") != nullptr;
     bool capture_sound_bank = std::getenv("XTR_TEST_COURSE_SOUND") != nullptr;
     const bool capture_projection = std::getenv("XTR_TEST_RACE_PROJECTION") != nullptr;
@@ -5754,6 +5945,10 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     };
     const auto audio_from = open_pcm("XTR_TEST_AUDIO_FROM", "race-s16le.pcm", audio);
     const auto music_from = open_pcm("XTR_TEST_MUSIC_FROM", "music-s16le.pcm", music_audio);
+    if (music_from) {
+        music_state.open(output / "music-state.txt", std::ios::binary);
+        if (!music_state) throw std::runtime_error("Could not create XTR music-state capture");
+    }
     auto write_pcm = [](std::ofstream& stream, const xtr::RaceAudio::Field& pcm) {
         std::array<u16, xtr::RaceAudio::Field{}.size()> bytes;
         std::transform(pcm.begin(), pcm.end(), bytes.begin(), [](auto sample) {
@@ -5795,7 +5990,10 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         }
         if (music_from) {
             const auto pcm = frontend.mix_music();
-            if (field >= music_from) write_pcm(music_audio, pcm);
+            if (field >= music_from) {
+                write_pcm(music_audio, pcm);
+                frontend.write_music_witness(music_state, field);
+            }
         }
         const bool show = view && (!frontend.race_started() || frontend.race_paused() ||
                                    frontend.race_frames() != previous_frame);
