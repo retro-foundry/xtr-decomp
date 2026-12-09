@@ -5,7 +5,7 @@
 #include "menu_driver.h"
 
 namespace xtr {
-constexpr arecomp::u32 driver_setup_entry = 0x86fe40;
+constexpr arecomp::u32 driver_open_entry = 0x86fe16;
 constexpr arecomp::u32 driver_leave_entry = 0x870186;
 constexpr arecomp::u32 driver_modal_entry = 0x8701ca;
 constexpr arecomp::u32 driver_poll_entry = 0x870260;
@@ -49,21 +49,6 @@ inline bool start_driver_grid(arecomp::Runtime& rt, arecomp::M68kState& cpu, Xtr
     cpu.a[1] = grid.begin_mode;
     push_ram32_68020(rt, cpu, driver_start_grid_return);
     cpu.pc = cpu.a[1];
-    return true;
-}
-
-inline bool set_up_driver_menu(arecomp::M68kState& cpu, XtrMenuMemory memory) {
-    using namespace arecomp;
-    XtrDriverSetup setup;
-    if (!xtr_driver_setup(memory, &setup)) return false;
-    // Live-out state after the baseline's SDL display bypass.
-    cpu.d[0] = sem::add<32>(cpu, setup.last_marker, 8);
-    cpu.d[1] = setup.count;
-    cpu.d[7] = sem::sub<16>(cpu, setup.count, 1);
-    cpu.a[0] = 0x877b14;
-    cpu.a[1] = XTR_DRIVER_SELECTED + setup.first;
-    cpu.a[2] = 0x877a7e;
-    sem::logic_flags32(cpu, 0xd66c);
     return true;
 }
 

@@ -161,7 +161,7 @@ public:
         return xtr_menu_select_button(&overlay_, selected, mode);
     }
 
-    void compose(Screen& screen, const DriverGrid& grid) const noexcept {
+    void compose(Screen& screen, const XtrDriverGrid& grid) const noexcept {
         const auto& backdrop = scene_ == Scene::Title ? title_ : scene_ == Scene::Driver ? driver_ :
                                scene_ == Scene::TrackPreview ? preview_ : scene_ == Scene::CupAward ? award_ :
                                scene_ == Scene::Bonus ? bonus_ : menu_;

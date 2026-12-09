@@ -226,15 +226,15 @@ public:
             race_display_->compose(screen, race_frame_, race_palette_, ram_);
             return;
         }
-        xtr::DriverGrid grid;
+        XtrDriverGrid grid{};
         if (art_.scene() == xtr::FrontendArt::Scene::Driver) {
             const auto first = runtime_.read16(0x877aea);
             grid.count = runtime_.read16(0x877aec);
-            if (first % 2 || grid.count > grid.players.size() || first / 2 + grid.count > 8)
+            if (first % 2 || grid.count > XTR_DRIVER_PADS || first / 2 + grid.count > XTR_DRIVER_COUNT)
                 throw FatalError{"invalid original driver selection table", 0x877aea};
             for (unsigned i = 0; i < grid.count; ++i) {
                 const unsigned driver = runtime_.read16(0x877af4 + first + 2 * i);
-                if (driver >= 8) throw FatalError{"invalid original driver index", 0x877af4 + first + 2 * i};
+                if (driver >= XTR_DRIVER_COUNT) throw FatalError{"invalid original driver index", 0x877af4 + first + 2 * i};
                 grid.players[i] = {driver, runtime_.read8(0x877b0c + first + i) != 0};
             }
         }
@@ -5211,14 +5211,21 @@ private:
             break;
         case 0x8710ae: tick_track_picker(); break;
         case 0x87118c: redraw_track_picker(); break;
-        case xtr::driver_setup_entry:
-            if (!xtr::set_up_driver_menu(cpu_, menu_memory()))
+        case xtr::driver_open_entry:
+            call(0x86c65a);
+            art_.background(xtr::FrontendArt::Scene::Driver);
+            call(0x86c674);
+            if (!xtr_driver_setup(menu_memory()))
                 throw FatalError{"invalid original driver setup", XTR_DRIVER_LOCAL_COUNT};
-            break;
+            sem::logic_flags32(cpu_, 0xd66c);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case xtr::driver_leave_entry:
             xtr_leave_driver_menu(menu_memory());
             sem::logic_flags32(cpu_, 0);
-            cpu_.pc = 0x8701bc; // Release the screen assets before returning to the dispatcher.
+            call(0x86c65a);
+            call(0x86c674);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case xtr::driver_poll_entry:
             if (!xtr::poll_driver_menu(runtime_, cpu_, menu_memory()))
@@ -5947,7 +5954,6 @@ private:
         case xtr::FrontendServices::racing_library - 0x4e: {
             using Scene = xtr::FrontendArt::Scene;
             if (cpu_.a[0] == XTR_BOOT_MENU_ART) art_.background(Scene::Menu);
-            else if (cpu_.a[0] == runtime_.read32(0x8765f4)) art_.background(Scene::Driver);
             else throw FatalError{"unknown native FrontEnd background source", cpu_.a[0]};
             break;
         }
@@ -6025,7 +6031,6 @@ private:
             xtr_music_stop(&music_);
             break;
         case xtr::FrontendServices::exec_base - 0x27c: // No guest instruction cache.
-        case 0x87b148: // Marker coordinates in the original sprite headers.
         case 0x870d8c: // Track preview title frame.
             break;
         case 0x9fb2dc:

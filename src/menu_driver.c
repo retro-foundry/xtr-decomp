@@ -41,13 +41,6 @@ static void set_long(XtrMenuMemory m, uint32_t addr, uint32_t value)
     set_word(m, addr + 2, (uint16_t)value);
 }
 
-static void asset_views(XtrMenuMemory m, uint32_t base, uint32_t table,
-                        uint32_t stride, unsigned count)
-{
-    for (unsigned i = 0; i < count; ++i)
-        set_long(m, table + 4 * i, base + stride * i);
-}
-
 XtrPlayerCountAction xtr_select_player_count(XtrMenuMemory m, uint16_t count)
 {
     if (word(m, MENU_STEP)) return XTR_PLAYERS_IGNORE_ADJUSTMENT;
@@ -66,7 +59,7 @@ XtrPlayerCountAction xtr_select_player_count(XtrMenuMemory m, uint16_t count)
     return XTR_PLAYERS_OPEN_MODES;
 }
 
-bool xtr_driver_setup(XtrMenuMemory m, XtrDriverSetup *setup)
+bool xtr_driver_setup(XtrMenuMemory m)
 {
     const bool second = *at(m, XTR_DRIVER_LINK_ROLE, 1) != 0;
     const uint16_t first = second ? word(m, FIRST_GROUP) : 0;
@@ -86,15 +79,8 @@ bool xtr_driver_setup(XtrMenuMemory m, XtrDriverSetup *setup)
     for (uint16_t i = 0; i < count; ++i)
         set_word(m, XTR_DRIVER_SELECTED + first + 2u * i, i);
 
-    const uint32_t markers = longword(m, 0x8766ca);
-    asset_views(m, markers + 8, 0x877a5e, 0xe0, XTR_DRIVER_COUNT);
-    asset_views(m, longword(m, 0x8766e8), 0x877a7e, 0x9c0, XTR_DRIVER_COUNT + 1);
-    asset_views(m, longword(m, 0x876702), 0x877aa2, 0x1400, XTR_DRIVER_COUNT + 1);
-    asset_views(m, longword(m, 0x876756), 0x877ac6, 0x500, XTR_DRIVER_COUNT + 1);
-
     *at(m, XTR_DRIVER_DONE, 1) = 0;
     set_long(m, XTR_DRIVER_DISPLAY, 0xd66c);
-    *setup = (XtrDriverSetup){count, first, markers + 7u * 0xe0};
     return true;
 }
 

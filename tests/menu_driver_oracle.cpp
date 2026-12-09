@@ -17,6 +17,7 @@ constexpr u32 stop = 0x17100;
 constexpr u32 settings = 0x8785f2, controls = 0x878b36, wait = 0x878b30;
 constexpr u32 send_drivers = 0x86e082, receive_drivers = 0x86e0aa;
 constexpr u32 free_screen = 0x8701bc;
+constexpr u32 original_driver_setup = 0x86fe40, art_aliases = 0x877a5e;
 
 void check(bool ok, const char* why) {
     if (!ok) throw std::runtime_error(why);
@@ -107,6 +108,14 @@ struct Fixture {
     }
 };
 
+void compare_memory(const Fixture& original, const Fixture& native, u32 addr, unsigned size, unsigned sample) {
+    for (unsigned i = 0; i < size; ++i) {
+        if (original.ram.peek8(addr + i) == native.ram.peek8(addr + i)) continue;
+        std::fprintf(stderr, "Driver case %u RAM differs at %06x\n", sample, addr + i);
+        throw std::runtime_error("Driver tables differ");
+    }
+}
+
 void compare(const Fixture& original, const Fixture& native, const M68kState& a, const M68kState& b,
              unsigned sample) {
     if (a.pc != b.pc || a.ccr() != b.ccr()) {
@@ -121,11 +130,7 @@ void compare(const Fixture& original, const Fixture& native, const M68kState& a,
         throw std::runtime_error("Driver registers differ");
     }
     const auto same = [&](u32 addr, unsigned size) {
-        for (unsigned i = 0; i < size; ++i) {
-            if (original.ram.peek8(addr + i) == native.ram.peek8(addr + i)) continue;
-            std::fprintf(stderr, "Driver case %u RAM differs at %06x\n", sample, addr + i);
-            throw std::runtime_error("Driver tables differ");
-        }
+        compare_memory(original, native, addr, size, sample);
     };
     same(XTR_DRIVER_DONE, 0x164);
     same(XTR_DRIVER_DISPLAY, 4);
@@ -147,12 +152,18 @@ void verify_setup(Fixture& original, Fixture& native) {
                     f->ram.write16(settings + 10, static_cast<u16>(role ? first : count));
                     f->ram.write16(settings + 12, static_cast<u16>(role ? count : 0));
                 }
-                auto a = original.start(xtr::driver_setup_entry, sample);
-                auto b = native.start(xtr::driver_setup_entry, sample);
+                auto a = original.start(original_driver_setup, sample);
                 original.run_original(a, [](u32 pc) { return pc == stop; });
-                check(xtr::set_up_driver_menu(b, native.memory), "Driver setup rejected a valid fixture");
-                b.pc = native.runtime.pop32(b);
-                compare(original, native, a, b, sample++);
+                check(xtr_driver_setup(native.memory), "Driver setup rejected a valid fixture");
+                // There is no guest sprite/blitter now. The artwork pointer table
+                // is untouched, while the driver-selection state still matches.
+                for (u32 pc = art_aliases; pc < XTR_DRIVER_FIRST; ++pc)
+                    check(native.ram.peek8(pc) == static_cast<u8>(sample + (pc - XTR_DRIVER_DONE) * 159u),
+                          "C setup still writes retired artwork aliases");
+                compare_memory(original, native, XTR_DRIVER_DONE, art_aliases - XTR_DRIVER_DONE, sample);
+                compare_memory(original, native, XTR_DRIVER_FIRST,
+                               XTR_DRIVER_DONE + 0x164 - XTR_DRIVER_FIRST, sample);
+                compare_memory(original, native, XTR_DRIVER_DISPLAY, 4, sample++);
             }
     std::printf("%u roster initializations matched\n", sample);
 }

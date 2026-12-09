@@ -40,11 +40,6 @@ typedef struct {
 } XtrDriverPoll;
 
 typedef struct {
-    uint16_t count, first;
-    uint32_t last_marker;
-} XtrDriverSetup;
-
-typedef struct {
     uint16_t mode, engine_class, local, linked, requested_opponents, opponents;
     uint8_t engine_override;
     uint32_t begin_mode;
@@ -55,7 +50,7 @@ typedef enum {
 } XtrPlayerCountAction;
 
 XtrPlayerCountAction xtr_select_player_count(XtrMenuMemory memory, uint16_t count);
-bool xtr_driver_setup(XtrMenuMemory memory, XtrDriverSetup *setup);
+bool xtr_driver_setup(XtrMenuMemory memory);
 bool xtr_poll_drivers(XtrMenuMemory memory, XtrDriverPoll *poll);
 uint32_t xtr_fill_computer_drivers(XtrMenuMemory memory);
 void xtr_leave_driver_menu(XtrMenuMemory memory);
