@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
-#include "race_start_signal_abi.hpp"
+#include "native_frame_oracle.hpp"
+#include "race_match_control.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <array>
@@ -96,7 +97,8 @@ void compare(Fixture& original, Fixture& native, u32 entry, unsigned sample, u16
     auto actual = native.initialize_cpu(entry, sample, argument);
     for (unsigned i = 0; i < 4096 && expected.pc != stop; ++i) original.runtime.step_block(expected);
     check(expected.pc == stop, "Original countdown entry did not return");
-    check(xtr::run_start_signal_action(actual, native.memory), "Native countdown rejected a valid fixture");
+    check(run_native_frame(actual, [&](auto* frame) { return xtr_match_start_signal(frame, native.memory); }),
+          "Native countdown rejected a valid fixture");
     actual.pc = native.runtime.pop32(actual);
     if (expected.pc != actual.pc || expected.ccr() != actual.ccr()) {
         std::fprintf(stderr, "Entry %06x sample %u CCR %02x expected %02x\n",
@@ -129,7 +131,7 @@ void compare_grid(Fixture& original, Fixture& native) {
                     for (unsigned pattern = 0; pattern < 8; ++pattern) {
                         original.initialize_grid(count, humans, phase, ticks, pattern);
                         native.initialize_grid(count, humans, phase, ticks, pattern);
-                        compare(original, native, xtr::sample_start_grid, cases++, 0);
+                        compare(original, native, XTR_MATCH_SAMPLE_GRID, cases++, 0);
                         compare_ram(original, native, roster, 8 * car_bytes);
                         compare_ram(original, native, packed, 8);
                         for (unsigned i = 0; i < humans; ++i) boosted += native.ram.peek16(roster + i * car_bytes + 8) == 220;
@@ -137,7 +139,7 @@ void compare_grid(Fixture& original, Fixture& native) {
     for (unsigned cue = 0; cue < 256; ++cue) {
         original.initialize_grid(4, 1, 1, 5, 0);
         native.initialize_grid(4, 1, 1, 5, 0);
-        compare(original, native, xtr::broadcast_start_cue, cue, static_cast<u16>(0xc800u | cue));
+        compare(original, native, XTR_MATCH_START_CUE, cue, static_cast<u16>(0xc800u | cue));
         compare_ram(original, native, roster, 8 * car_bytes);
         compare_ram(original, native, cue_address, 1);
         check(native.ram.peek8(cue_address) == cue, "Missing countdown cue");
@@ -162,17 +164,17 @@ void compare_graphics(Fixture& original, Fixture& native) {
                 compare_ram(original, native, redraw, 2);
             };
             for (u16 signal = 0; signal < 5; ++signal) {
-                compare(original, native, xtr::show_start_signal, draws++, signal);
+                compare(original, native, XTR_MATCH_SHOW_SIGNAL, draws++, signal);
                 buffers_match();
             }
-            compare(original, native, xtr::clear_start_signal, clears++, 0xbeef);
+            compare(original, native, XTR_MATCH_CLEAR_SIGNAL, clears++, 0xbeef);
             buffers_match();
             const u16 old_color = native.ram.peek16(draw);
             const u16 old_second_color = native.ram.peek16(draw + 0x84);
-            compare(original, native, xtr::install_start_palette, round_trips, 0x1234);
+            compare(original, native, XTR_MATCH_INSTALL_LIGHTS, round_trips, 0x1234);
             buffers_match();
             check(native.ram.peek16(art - 2) == 0, "Palette installation did not paint signal zero");
-            compare(original, native, xtr::restore_start_palette, round_trips++, 0xca01);
+            compare(original, native, XTR_MATCH_RESTORE_LIGHTS, round_trips++, 0xca01);
             buffers_match();
             check(native.ram.peek16(draw) == old_color && native.ram.peek16(draw + 0x84) == old_second_color &&
                   native.ram.peek16(redraw) == 1, "Palette restoration did not restore the colors and redraw flag");

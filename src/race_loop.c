@@ -1,5 +1,6 @@
 #include "race_loop.h"
 #include "race_car_tick.h"
+#include "race_match_control.h"
 #include "race_field.h"
 
 enum {
@@ -148,7 +149,7 @@ static void poll_controls(const XtrRaceLoop *l)
     if (!sample) return;
     logic(f, 16, remaining);
     f->a[6] = LEGACY_DISPLAY_TOKEN;
-    phase(l, 0x911a8a, 0x91d22e);
+    phase(l, XTR_MATCH_READ_CONTROLLERS, 0x91d22e);
     const uint16_t linked = read16(l, LINK_MODE);
     logic(f, 16, linked);
     if (linked) {
@@ -172,7 +173,7 @@ static void play_field(const XtrRaceLoop *l)
     const uint16_t start = read16(l, START_PHASE);
     lo_word(&f->d[0], start);
     compare_word(f, start, GREEN);
-    if (start != GREEN) phase(l, 0x91c726, 0x91d16c);
+    if (start != GREEN) phase(l, XTR_MATCH_COUNTDOWN, 0x91d16c);
     stage(l, XTR_RACE_FIELD_PALETTE);
     phase(l, HUD_ENTRY, 0x91d174);
     tick_notice(l);
@@ -194,12 +195,12 @@ static void play_field(const XtrRaceLoop *l)
 
     const uint16_t phase_after_updates = read16(l, START_PHASE);
     logic(f, 16, phase_after_updates);
-    if ((int16_t)phase_after_updates > 0) phase(l, 0x91c926, 0x91d258);
+    if ((int16_t)phase_after_updates > 0) phase(l, XTR_MATCH_SAMPLE_GRID, 0x91d258);
     else phase(l, XTR_CAR_FIELD_BEGIN, 0x91d260); /* Cars and computer drivers. */
     stage(l, XTR_RACE_FIELD_RESULTS);
     f->a[6] = LEGACY_DISPLAY_TOKEN;
     phase(l, 0x91fdb6, 0x91d434);
-    phase(l, 0x91ddb6, 0x91d438);
+    phase(l, XTR_MATCH_CLOCK, 0x91d438);
 }
 
 static void pause_field(const XtrRaceLoop *l)

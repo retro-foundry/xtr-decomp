@@ -2,7 +2,7 @@
 #include "frontend_art.hpp"
 #include "frontend_init_contract.hpp"
 #include "frontend_services.hpp"
-#include "race_clock.h"
+#include "race_match_control.h"
 #include "track_picker.h"
 #include "lap_record.h"
 #include "race_driving.h"
@@ -28,8 +28,6 @@
 #include "race_track_contact_abi.hpp"
 #include "race_car_tick.h"
 #include "race_recovery_update.h"
-#include "race_control_scan_abi.hpp"
-#include "race_start_signal_abi.hpp"
 #include "race_hud_abi.hpp"
 #include "race_arena_abi.hpp"
 #include "race_raster.h"
@@ -2208,8 +2206,8 @@ private:
                 const auto signal = runtime_.read16(0x90d8c2);
                 cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | signal;
                 sem::logic_flags16(cpu_, signal);
-                cpu_.pc = xtr::show_start_signal;
-                if (!xtr::run_start_signal_action(cpu_, memory))
+                cpu_.pc = XTR_MATCH_SHOW_SIGNAL;
+                if (!xtr_match_start_signal(&cpu_, memory))
                     throw FatalError{"invalid refreshed XTR countdown signal", cpu_.pc};
             }
         }
@@ -3084,84 +3082,6 @@ private:
             std::fprintf(stderr, "Guest PC $%08x, native entry $%08x, return $%08x, A0 $%08x, D0 $%08x\n",
                          cpu_.pc, last_native_entry_, ram_.peek32(cpu_.a[7]), cpu_.a[0], cpu_.d[0]);
             throw;
-        }
-    }
-
-    void tick_race_clock() {
-        XtrRaceClock clock{runtime_.read32(0x8e14ca), runtime_.read16(0x8e14ac),
-                           runtime_.read16(0x8e14aa), runtime_.read16(0x8e14a8),
-                           runtime_.read16(0x912c14)};
-        const auto old_field = clock.field_in_second;
-        const auto old_cooldown = clock.input_cooldown;
-        xtr_race_clock_tick(&clock);
-        runtime_.write32(0x8e14ca, clock.fields);
-        runtime_.write16(0x8e14ac, clock.field_in_second);
-        if (old_field == 49) {
-            runtime_.write16(0x8e14a8, clock.frames_last_second);
-            runtime_.write16(0x8e14aa, clock.frames_this_second);
-        }
-        sem::add<16>(cpu_, old_field, 1);
-        sem::logic_flags16(cpu_, old_cooldown);
-        if (!cpu_.n) {
-            runtime_.write16(0x912c14, clock.input_cooldown);
-            sem::sub<16>(cpu_, old_cooldown, 1);
-        }
-        cpu_.pc = runtime_.pop32(cpu_);
-    }
-
-    void tick_countdown() {
-        const auto phase = static_cast<std::int16_t>(cpu_.d[0]);
-        if (phase < -2 || phase > 5)
-            throw FatalError{"invalid XTR countdown phase", cpu_.pc};
-        const auto old_ticks = runtime_.read16(0x90ecc6);
-        const auto old_y = runtime_.read32(0x91b722);
-        const auto old_extra_y = runtime_.read8(0x91b726);
-        XtrCountdown countdown{phase, old_ticks, old_y, old_extra_y};
-        const auto update = xtr_countdown_tick(&countdown);
-
-        // Maintain the caller's 68k state while this part of the IRQ still
-        // has translated callers. C owns the signal phases, durations and cues.
-        cpu_.a[0] = runtime_.read32(0x91c738 + 4 * phase);
-        if (phase == 4 || phase < 0) {
-            if (phase == -1) sem::sub<32>(cpu_, old_y, 0x01010101);
-            else sem::add<32>(cpu_, old_y, 0x01010101);
-            runtime_.write32(0x91b722, countdown.light_y);
-            if (phase == -2) {
-                sem::add<8>(cpu_, old_extra_y, 1);
-                runtime_.write8(0x91b726, countdown.extra_light_y);
-            }
-            call(0x91b634);
-            sem::cmp<32>(cpu_, countdown.light_y, phase == -1 ? 0x20202020 : 0x40404040);
-        } else {
-            sem::sub<16>(cpu_, old_ticks, 1);
-            runtime_.write16(0x90ecc6, static_cast<u16>(old_ticks - 1u));
-        }
-        if (countdown.phase != phase) {
-            runtime_.write16(0x90ecc4, static_cast<u16>(countdown.phase));
-            sem::logic_flags16(cpu_, static_cast<u16>(countdown.phase));
-        }
-        switch (update.action) {
-        case XTR_COUNTDOWN_INSTALL_LIGHTS:
-            cpu_.pc = xtr::install_start_palette;
-            return;
-        case XTR_COUNTDOWN_SHOW_SIGNAL:
-            runtime_.write16(0x90ecc6, countdown.ticks);
-            cpu_.d[0] = update.signal;
-            sem::logic_flags<32>(cpu_, update.signal);
-            call(xtr::show_start_signal);
-            if (countdown.phase == 0) {
-                sem::logic_flags16(cpu_, runtime_.read16(0x8e1410));
-                if (!cpu_.z) call(0x91fcfa);
-            }
-            cpu_.d[0] = (cpu_.d[0] & 0xffffff00u) | update.cue;
-            sem::logic_flags<8>(cpu_, update.cue);
-            cpu_.pc = xtr::broadcast_start_cue;
-            return;
-        case XTR_COUNTDOWN_RESTORE_LIGHTS:
-            cpu_.pc = xtr::restore_start_palette;
-            return;
-        default:
-            cpu_.pc = runtime_.pop32(cpu_);
         }
     }
 
@@ -4295,11 +4215,13 @@ private:
             if (!cpu_.z) toggle_race_music();
             break;
         case 0x91fcfa: toggle_race_music(); break;
-        case 0x91ddb6:
-            tick_race_clock();
+        case XTR_MATCH_CLOCK:
+            xtr_match_tick_clock(&cpu_, race_effect_memory());
             return true;
-        case 0x91c726:
-            tick_countdown();
+        case XTR_MATCH_COUNTDOWN:
+            if (!xtr_match_tick_countdown(&cpu_, race_effect_memory(),
+                    [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); }))
+                throw FatalError{"invalid XTR countdown phase", cpu_.pc};
             return true;
         case xtr::race_hud_entry:
             if (!xtr::update_race_hud(cpu_, race_effect_memory()))
@@ -4470,29 +4392,9 @@ private:
             case XTR_CAR_TICK_BAD_VIEW: throw FatalError{"invalid XTR extra view", cpu_.pc};
             default: throw FatalError{"invalid XTR car entry", cpu_.pc};
             }
-        case xtr::scan_race_controls_entry: {
-            XtrControlSignals signals{.pot_lines = 0xffff, .parallel_lines = 0xff};
-            for (unsigned socket = 0; socket < 2; ++socket) {
-                const auto port = input_.port[socket];
-                xtr::RaceInput digital;
-                digital.set(port & 4, port & 8, port & 1, port & 2,
-                            (port & 16) && (socket != 1 || !awaiting_race_release_));
-                signals.joystick[socket] = digital.joystick;
-                signals.fire[socket] = digital.fire;
-                if (port & 32) signals.pot_lines &= socket ? ~0x4000u : ~0x400u;
-                constexpr unsigned serial_bits[]{7, 5, 4, 3, 2};
-                for (unsigned p = 0; p < 5; ++p)
-                    if (port & (32u << p)) signals.serial_pad[socket] |= 1u << serial_bits[p];
-            }
-            for (unsigned socket = 0; socket < 2; ++socket) {
-                const auto port = input_.port[2 + socket];
-                signals.parallel_lines ^= (port & 15u) << (socket * 4u);
-                signals.parallel_fire[socket] = (port & 16) != 0;
-            }
-            xtr::sample_race_controls(cpu_, race_effect_memory(), signals);
-            cpu_.pc = pop_data32(runtime_, cpu_);
+        case XTR_MATCH_READ_CONTROLLERS:
+            xtr_match_read_ports(&cpu_, race_effect_memory(), input_.port, awaiting_race_release_);
             return true;
-        }
         case XTR_RECOVERY_LIFT: case XTR_RECOVERY_WAIT_PHASE: case XTR_RECOVERY_DELAY_PHASE:
         case XTR_RECOVERY_BEGIN: case XTR_RECOVERY_TRAVEL: case XTR_RECOVERY_DROP: case XTR_RECOVERY_HAZARD: {
             static constexpr XtrRecoveryEffects effects{
@@ -4730,13 +4632,13 @@ private:
             clear_race_frontend_keys();
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case xtr::sample_start_grid:
-        case xtr::broadcast_start_cue:
-        case xtr::install_start_palette:
-        case xtr::restore_start_palette:
-        case xtr::show_start_signal:
-        case xtr::clear_start_signal:
-            if (!xtr::run_start_signal_action(cpu_, race_effect_memory()))
+        case XTR_MATCH_SAMPLE_GRID:
+        case XTR_MATCH_START_CUE:
+        case XTR_MATCH_INSTALL_LIGHTS:
+        case XTR_MATCH_RESTORE_LIGHTS:
+        case XTR_MATCH_SHOW_SIGNAL:
+        case XTR_MATCH_CLEAR_SIGNAL:
+            if (!xtr_match_start_signal(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR start signal or launch grid", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;

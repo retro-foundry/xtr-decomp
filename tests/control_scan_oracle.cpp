@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
-#include "race_control_scan_abi.hpp"
+#include "native_frame_oracle.hpp"
+#include "race_match_control.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <array>
@@ -116,7 +117,7 @@ struct Fixture {
         }
         cpu.a[6] = 0xdff000;
         cpu.a[7] = stack;
-        cpu.pc = xtr::scan_race_controls_entry;
+        cpu.pc = XTR_MATCH_READ_CONTROLLERS;
         cpu.set_ccr(static_cast<u8>(sample & 31u));
         runtime.push32(cpu, stop);
         return cpu;
@@ -150,8 +151,9 @@ void run_cases(Fixture& original, Fixture& native) {
                         .parallel_fire = {bool(variation & 4), bool(variation & 0x10)},
                     };
                     original.run_original(expected, signals);
-                    xtr::sample_race_controls(actual, native.memory, signals);
-                    actual.pc = native.runtime.pop32(actual);
+                    auto frame = to_native_frame(actual);
+                    xtr_match_read_inputs(&frame, native.memory, &signals);
+                    from_native_frame(actual, frame);
                     check(actual.pc == expected.pc && actual.ccr() == expected.ccr(), "Controller sampler flags or continuation mismatch");
                     for (unsigned i = 0; i < 8; ++i) {
                         if (expected.d[i] == actual.d[i] && expected.a[i] == actual.a[i]) continue;
