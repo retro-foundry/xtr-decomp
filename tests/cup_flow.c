@@ -14,12 +14,13 @@ int main(void)
     XtrCupScore roster[XTR_CUP_FIELD_SIZE] = {0};
     roster[0] = (XtrCupScore){true, false, true, 2, 20};
     if (xtr_cup_intro(0, 0, false, roster) != XTR_CUP_PREVIEW ||
-        xtr_cup_intro(1, 1, false, roster) != XTR_CUP_PREVIEW ||
-        xtr_cup_intro(1, 0, true, roster) != XTR_CUP_BONUS_INTRO ||
+        xtr_cup_intro(1, 1, false, roster) != XTR_CUP_SKIP_COURSE ||
+        xtr_cup_intro(1, 1, true, roster) != XTR_CUP_BONUS_INTRO ||
+        xtr_cup_intro(1, 0, true, roster) != XTR_CUP_SKIP_COURSE ||
         xtr_cup_intro(1, 0, false, roster) != XTR_CUP_SKIP_COURSE)
         return EXIT_FAILURE;
     roster[7].human = true;
-    if (xtr_cup_intro(1, 0, false, roster) != XTR_CUP_BONUS_INTRO)
+    if (xtr_cup_intro(1, 1, false, roster) != XTR_CUP_BONUS_INTRO)
         return EXIT_FAILURE;
     if (xtr_cup_after_preview(true, false) != XTR_CUP_CANCEL ||
         xtr_cup_after_preview(false, false) != XTR_CUP_RESEED ||

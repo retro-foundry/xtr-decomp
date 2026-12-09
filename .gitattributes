@@ -4,5 +4,7 @@
 *.json text eol=lf
 data/** -text
 data/**/.* -text
+data/art/*.idx binary
+data/art/*.rgb binary
 data/art/layouts/*.idx binary
 .githooks/* text eol=lf

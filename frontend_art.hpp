@@ -28,23 +28,27 @@ inline DriverArt::DriverArt(const std::filesystem::path& directory) {
 
 class FrontendArt {
     template <std::size_t N> using Indices = std::array<std::uint8_t, N>;
+    static void load_palette(const std::filesystem::path& path, Palette& palette) {
+        Indices<256 * 3> rgb;
+        load_exact_file(path, rgb);
+        for (std::size_t i = 0; i < palette.size(); ++i)
+            palette[i] = 0xff000000u | std::uint32_t(rgb[i * 3]) << 16 |
+                         std::uint32_t(rgb[i * 3 + 1]) << 8 | rgb[i * 3 + 2];
+    }
+
     struct Background {
         Indices<width * screen_height> pixels;
         Palette palette;
 
         void load(const std::filesystem::path& directory, const std::string& stem) {
             load_exact_file(directory / (stem + ".idx"), pixels);
-            Indices<256 * 3> rgb;
-            load_exact_file(directory / (stem + ".rgb"), rgb);
-            for (std::size_t i = 0; i < palette.size(); ++i)
-                palette[i] = 0xff000000u | std::uint32_t(rgb[i * 3]) << 16 |
-                             std::uint32_t(rgb[i * 3 + 1]) << 8 | rgb[i * 3 + 2];
+            load_palette(directory / (stem + ".rgb"), palette);
         }
     };
 
 public:
     enum class Scene { Title, Menu, Driver, TrackPicker, TrackPreview, RaceResults, GameOver, LapRecord,
-                       CupAward, SeasonGarage };
+                       CupAward, SeasonGarage, Bonus };
 
     explicit FrontendArt(const std::filesystem::path& directory)
         : directory_(directory), driver_art_(directory) {
@@ -95,6 +99,7 @@ public:
 
     void game_over() {
         load_exact_file(directory_ / "game_over.idx", game_over_);
+        load_palette(directory_ / "game_over.rgb", game_over_palette_);
         scene_ = Scene::GameOver;
     }
 
@@ -111,6 +116,14 @@ public:
         }
         place_ = 0;
         background(Scene::CupAward);
+    }
+
+    void bonus() {
+        if (!bonus_loaded_) {
+            bonus_.load(directory_, "bonus");
+            bonus_loaded_ = true;
+        }
+        background(Scene::Bonus);
     }
 
     void award_place(unsigned index) {
@@ -146,7 +159,9 @@ public:
 
     void compose(Screen& screen, const DriverGrid& grid) const noexcept {
         const auto& backdrop = scene_ == Scene::Title ? title_ : scene_ == Scene::Driver ? driver_ :
-                               scene_ == Scene::TrackPreview ? preview_ : scene_ == Scene::CupAward ? award_ : menu_;
+                               scene_ == Scene::TrackPreview ? preview_ : scene_ == Scene::CupAward ? award_ :
+                               scene_ == Scene::Bonus ? bonus_ : menu_;
+        const auto& palette = scene_ == Scene::GameOver ? game_over_palette_ : backdrop.palette;
         auto indices = backdrop.pixels;
         if (scene_ == Scene::Driver) driver_art_.draw(indices, grid);
         if (scene_ == Scene::TrackPicker || scene_ == Scene::TrackPreview || scene_ == Scene::RaceResults ||
@@ -167,7 +182,7 @@ public:
         if (const auto place = cup_place())
             stamp<128, 68>(indices, 96, 72, cup_positions_.data() + (place - 1) * 128 * 68);
         for (std::size_t i = 0; i < screen.size(); ++i)
-            screen[i] = backdrop.palette[indices[i]];
+            screen[i] = palette[indices[i]];
         if (has_layout_ && (scene_ == Scene::TrackPreview || scene_ == Scene::TrackPicker)) {
             for (unsigned y = 0; y < 160; ++y)
                 for (unsigned x = 0; x < 160; ++x)
@@ -194,7 +209,7 @@ public:
                 for (unsigned y = 0; y < 8; ++y)
                     for (unsigned x = 0; x < 8; ++x)
                         if (const unsigned index = glyph[y * 8 + x])
-                            screen[(row * 8 + y) * width + 32 + col * 8 + x] = backdrop.palette[240 + index];
+                            screen[(row * 8 + y) * width + 32 + col * 8 + x] = palette[240 + index];
             }
     }
 
@@ -230,12 +245,13 @@ private:
     struct Cell { std::uint8_t character{}, style{}; };
     std::filesystem::path directory_;
     DriverArt driver_art_;
-    Background title_, menu_, driver_, preview_, award_;
+    Background title_, menu_, driver_, preview_, award_, bonus_;
     Indices<224 * 35> preview_box_;
     Indices<160 * 100> preview_world_;
     Indices<160 * 160> preview_layout_;
     Indices<80 * 65> sponsor_;
     Indices<192 * 95> game_over_;
+    Palette game_over_palette_;
     Indices<192 * 133> lap_record_;
     Indices<3 * 128 * 68> cup_positions_;
     bool has_world_ = false;
@@ -243,6 +259,7 @@ private:
     bool last_layout_ready_ = false;
     std::string last_layout_;
     bool award_loaded_ = false;
+    bool bonus_loaded_ = false;
     unsigned place_ = 0;
     unsigned season_driver_ = 0;
     Indices<5 * 80 * 64> font_;

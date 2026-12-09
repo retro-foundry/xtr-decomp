@@ -92,10 +92,19 @@ entries = [0x871462, 0x871526, 0x87156a, 0x87156e, 0x87157e, 0x8716ca, 0x8719c4,
 [[lift]]
 name = "Cup round loop, qualification and result scoring"
 source = "src/cup_flow.c"
-spans = [{start = 0x873042, end = 0x87309a}, {start = 0x8737a2, end = 0x8737c2},
+spans = [{start = 0x873042, end = 0x87309a},
          {start = 0x87394a, end = 0x873984}, {start = 0x873a2a, end = 0x873b4c}]
-entries = [0x873042, 0x8737a2, 0x87394a, 0x873a2a, 0x873a50, 0x873a98, 0x873a9c,
+entries = [0x873042, 0x87394a, 0x873a2a, 0x873a50, 0x873a98, 0x873a9c,
            0x873ab8, 0x873ad2, 0x873ad6, 0x873ae8, 0x873b28, 0x873b4a]
+
+[[lift]]
+name = "Podium, qualification failure and bonus presentation"
+source = "src/finish_screen.c"
+spans = [{start = 0x8734e0, end = 0x8736ee}, {start = 0x873728, end = 0x8737c2},
+         {start = 0x873b4c, end = 0x873c68}, {start = 0x8743d6, end = 0x87444a}]
+# The bonus screen was never in the static fragment. Its entry and field poll
+# are native from the first playable implementation.
+entries = [0x8734e0, 0x8736e2, 0x873b4c, 0x873c08]
 
 [[lift]]
 name = "wall grid traversal and collision sweep handoff"

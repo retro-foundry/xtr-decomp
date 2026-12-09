@@ -822,8 +822,8 @@ bonus eligibility checks and the per-course opponent presets. The standings
 and garage draw directly into the chunky front end. Purchases preserve the
 original prices, caps, signed balances and once-per-visit turbo limit.
 Leaving the garage transfers the active driver's tuning to the next race.
-The SDL driver keeps the original field waits. The season selector, bonus
-intro and award presentation still use translated code.
+The SDL driver keeps the original field waits. The season selector still
+uses translated code.
 
 The original code oracle matched 48 progression transitions, 72 opponent
 presets, 400 garage purchase cases, 14 garage exits, 90 input polls and the
@@ -833,6 +833,27 @@ Islands 1 launch. Paired checks matched 447 Season fields and 650 Tortoise
 Cup fields, including frame indices and PCM. The main fragment went from
 7,396 to 6,658 translated blocks. A complete Season and live bonus ending
 have not been replayed.
+
+## Cup and Season ending screens
+
+`src/finish_screen.c` owns the podium, qualification failure and bonus
+screens and their distinct Fire latches. The SDL adapter draws the original
+captions and indexed artwork without allocating old display buffers or
+waiting on the Amiga beam. The bonus and qualification screens use their own
+original palettes. In Cup, a bonus course with zero at `$8785f4` skips
+straight to the next course or award. A nonzero setting checks eligibility
+before opening the bonus intro.
+
+All 57 tests passed. The original-code oracle matched 48 screen setups,
+192 input polls and 54 Cup bonus decisions. The unmodified four-race
+Tortoise Cup matched the previous native build over 650 fields and 1,161
+artifacts, including graphics and PCM through the award and menu return.
+Both Season openings still pass. With eligibility isolated in debugger
+fixtures, the bonus and qualification failure screens each matched all
+81,920 original pixels. Fire returned from the qualification screen to the
+menu and advanced the bonus screen through its preview into a driveable
+Road Circuit 1B. This does not qualify a naturally earned bonus or a
+full Season.
 
 ## Course chunk decoder
 

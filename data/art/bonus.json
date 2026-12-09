@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "source": "Gfx/Bonus.raw",
+  "source_sha256": "23543a99a4dcd13f85a7fbdbe4949403d3b28e0b0df3aa662c138e5806692ec1",
+  "program_sha256": "27ae1158cfb68c22463c2d21ec9ae7f52fa0fe1afae905d10fa078594d04a265",
+  "palette_list": "0xbb8c",
+  "award_reference_colors": 206,
+  "width": 320,
+  "height": 256,
+  "indices_sha256": "c811fe4fecf8d0e47b5151d6f4458751164e635d5b8f9d60b5a12c74d206a353",
+  "palette_sha256": "4d0454706f1850baa3e19e7e74dc2161d8b299aca9f3ac9312ab50023cf2f4a3"
+}

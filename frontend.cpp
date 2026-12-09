@@ -65,6 +65,7 @@
 #include "menu_driver_abi.hpp"
 #include "menu_preview.h"
 #include "season_flow.h"
+#include "finish_screen.h"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -878,7 +879,7 @@ private:
         // The driver and preview callbacks originally wait in tight loops
         // while a physical VBlank interrupt refreshes their control words.
         return cpu_.pc == dispatcher || xtr::driver_menu_yield(cpu_.pc) || cpu_.pc == 0x87070c ||
-               cpu_.pc == 0x8730ea || cpu_.pc == 0x873c08 || cpu_.pc == 0x8736e2 || // Result modal Fire polls.
+               cpu_.pc == 0x8730ea || cpu_.pc == 0x873c08 || cpu_.pc == 0x8736e2 || cpu_.pc == 0x873ce0 ||
                cpu_.pc == 0x87156e || // Season garage control loop.
                cpu_.pc == 0x8742b2 || // Race launch error acknowledgement.
                cpu_.pc == 0x873284 || // Lap record name input.
@@ -3816,7 +3817,7 @@ private:
         const auto preset = runtime_.read16(menu_preferences + 2);
         const bool unrestricted = runtime_.read8(menu_preferences + 0x68) != 0;
         std::array<XtrCupScore, XTR_CUP_FIELD_SIZE> roster{};
-        if (kind == 1 && !preset && !unrestricted)
+        if (kind == 1 && preset && !unrestricted)
             for (unsigned i = 0; i < roster.size(); ++i)
                 roster[i] = cup_driver(menu_driver(i));
         switch (xtr_cup_intro(kind, preset, unrestricted, roster.data())) {
@@ -3870,13 +3871,30 @@ private:
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
-    void choose_cup_award() {
-        call(0x87309a);
-        std::array<bool, XTR_CUP_QUALIFYING_PLACES> humans;
-        for (unsigned i = 0; i < humans.size(); ++i)
-            humans[i] = runtime_.read16(runtime_.read32(0x878314 + i * 4u)) != 0;
-        const auto place = xtr_cup_best_human(humans.data());
-        cpu_.d[0] = place < humans.size() ? place : 0; // Original zero-indexed award art.
+    void open_finish_screen(XtrFinishScreen screen) {
+        if (screen != XTR_FINISH_AWARD) runtime_.write32(0x876418, 0xa918);
+        call(0x86c65a);
+        switch (screen) {
+        case XTR_FINISH_AWARD: art_.cup_award(); break;
+        case XTR_FINISH_UNQUALIFIED:
+            art_.background(xtr::FrontendArt::Scene::Menu);
+            art_.game_over();
+            break;
+        case XTR_FINISH_BONUS: art_.bonus(); break;
+        }
+        call(0x86c674);
+        if (screen == XTR_FINISH_AWARD) call(0x87309a);
+        const auto presentation = xtr_begin_finish_screen(menu_memory(), screen);
+        if (screen == XTR_FINISH_AWARD) art_.award_place(presentation.place);
+        if (presentation.has_caption) print_preview_line(presentation.caption);
+        cpu_.pc = screen == XTR_FINISH_AWARD ? 0x8736e2 : screen == XTR_FINISH_BONUS ? 0x873ce0 : 0x873c08;
+    }
+
+    void poll_finish_screen(XtrFinishScreen screen) {
+        if (!xtr_finish_screen_confirmed(menu_memory(), screen)) return;
+        xtr_close_finish_screen(menu_memory(), screen);
+        call(0x86c65a);
+        call(0x86c674);
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
@@ -5065,7 +5083,12 @@ private:
         case 0x886402: reverse_cup_grid(); return true;
         case 0x87309a: order_cup_points(); return true;
         case 0x873042: score_frontend_results(); return true;
-        case 0x8737a2: choose_cup_award(); return true;
+        case 0x8734e0: open_finish_screen(XTR_FINISH_AWARD); return true;
+        case 0x8736e2: poll_finish_screen(XTR_FINISH_AWARD); return true;
+        case 0x873b4c: open_finish_screen(XTR_FINISH_UNQUALIFIED); return true;
+        case 0x873c08: poll_finish_screen(XTR_FINISH_UNQUALIFIED); return true;
+        case 0x873c68: open_finish_screen(XTR_FINISH_BONUS); return true;
+        case 0x873ce0: poll_finish_screen(XTR_FINISH_BONUS); return true;
         case 0x87394a: init_cup_cursor(); return true;
         case 0x873a2a:
             runtime_.write8(cup_opening_grid, 0xff);
@@ -5287,7 +5310,6 @@ private:
             if (cpu_.a[0] == runtime_.read32(0x87659a)) art_.background(Scene::Title);
             else if (cpu_.a[0] == runtime_.read32(0x8765da)) art_.background(Scene::Menu);
             else if (cpu_.a[0] == runtime_.read32(0x8765f4)) art_.background(Scene::Driver);
-            else if (cpu_.a[0] && cpu_.a[0] == runtime_.read32(0x8765c6)) art_.cup_award();
             else throw FatalError{"unknown native FrontEnd background source", cpu_.a[0]};
             break;
         }
@@ -5330,14 +5352,6 @@ private:
         case 0x872aec: cpu_.pc = 0x872b00; return true; // Identical display setup on the Single Race result path.
         case 0x8729fa: cpu_.pc = 0x872a0e; return true; // Leave results without waiting for the beam.
         case 0x873832: cpu_.pc = 0x873846; return true; // End-of-cup frontend display reset.
-        case 0x873676: cpu_.pc = 0x87368a; return true; // Set the Cup award display state.
-        case 0x87369a: cpu_.pc = 0x8736ae; return true; // Leave the Cup award for the original menu.
-        case 0x873728: // Original choice of 1st, 2nd or 3rd at (96,72).
-            art_.award_place(static_cast<u16>(cpu_.d[0]));
-            break;
-        case 0x873b4c: cpu_.pc = 0x873b60; return true; // Game Over display state changes.
-        case 0x873bc8: cpu_.pc = 0x873bdc; return true;
-        case 0x873c14: cpu_.pc = 0x873c28; return true;
         case 0x873984:
             xtr_load_season_schedule(menu_memory());
             cpu_.a[1] = runtime_.read32(XTR_SEASON_COURSE_LIST);
@@ -5385,9 +5399,6 @@ private:
         case 0x87320a: cpu_.pc = 0x87321e; return true;
         case 0x87335a: cpu_.pc = 0x87336e; return true;
         case 0x8733d2: cpu_.pc = 0x8733e6; return true;
-        case 0x8743d6:
-            art_.game_over();
-            break;
         case 0x87346c:
             art_.lap_record();
             break;
@@ -5395,7 +5406,7 @@ private:
         case 0x87b148: // Marker coordinates in the original sprite headers.
         case 0x870d8c: // Track preview title frame.
         case 0x9203c0: // Stop module DMA.
-        case 0x87452e: // Original module DMA start and stop, silent standalone preview.
+        case 0x87452e: // FrontEnd module transport is still silent in the standalone player.
         case 0x874582:
             break;
         case 0x9fb2dc:

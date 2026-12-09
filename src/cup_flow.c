@@ -17,8 +17,10 @@ bool xtr_cup_advance(XtrCupCursor *cursor)
 XtrCupIntro xtr_cup_intro(uint16_t course_kind, uint16_t preset,
                          bool unrestricted, const XtrCupScore roster[XTR_CUP_FIELD_SIZE])
 {
-    if (course_kind != 1 || preset != 0)
+    if (course_kind != 1)
         return XTR_CUP_PREVIEW;
+    if (!preset)
+        return XTR_CUP_SKIP_COURSE;
     if (unrestricted)
         return XTR_CUP_BONUS_INTRO;
     /* A computer driver's streak does not admit a player to the bonus course. */
