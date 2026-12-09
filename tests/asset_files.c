@@ -1,5 +1,8 @@
 #include "asset_files.h"
 #include "front_assets.h"
+#include "frontend_services.h"
+#include "menu_ram.h"
+#include "native_storage.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,6 +80,99 @@ static void put_name(void *memory, const char *name)
     memcpy(span(memory, NAME, XTR_FRONT_ASSET_NAME), name, strlen(name) + 1);
 }
 
+static uint8_t *service_span(void *context, uint32_t address, uint32_t size)
+{
+    return xtr_storage_write_span(context, address, size);
+}
+
+static uint32_t service_read32(void *context, uint32_t address)
+{
+    return xtr_storage_peek32(context, address);
+}
+
+static bool service_write(void *context, uint32_t address, const uint8_t *bytes, size_t size)
+{
+    return xtr_storage_load(context, address, bytes, size);
+}
+
+static void verify_services(const char *assets, const char *base)
+{
+    char save[4096];
+    child(save, base, "service-save");
+    const XtrAssetRoots roots = {assets, NULL, save};
+    XtrNativeStorage memory;
+    CHECK(xtr_storage_create(&memory));
+    const XtrMenuMemory data = {&memory, service_span};
+    const XtrFrontServiceMemory m = {data, service_read32, service_write};
+    XtrFrontServices s;
+    const uint16_t entropy[] = {0x8824, 0x7265};
+    CHECK(xtr_front_services_open(&s, m, roots, entropy, 2, 0));
+    CHECK(xtr_menu_read32(data, 4) == XTR_FRONT_EXEC_BASE);
+    XtrCallbackState f = {.a[7] = 0x9f1dfc, .d[1] = 0xffbbfeee, .x = 1};
+    XtrFrontServiceFault fault;
+    CHECK(!xtr_front_service_call(&s, &f, &fault) && f.a[7] == 0x9f1dfc);
+    f.pc = XTR_FRONT_ENTROPY;
+    CHECK(xtr_front_service_call(&s, &f, &fault) && !fault.reason);
+    CHECK(f.d[1] == 0xffbb8824 && f.pc == XTR_FRONT_ENTROPY + 6 && f.a[7] == 0x9f1dfc && f.n && f.x);
+    uint16_t word;
+    CHECK(!xtr_front_service_entropy(&s, &word).reason && word == 0x7265);
+    f.pc = XTR_FRONT_ENTROPY;
+    CHECK(xtr_front_service_call(&s, &f, &fault) && fault.reason && fault.address == XTR_FRONT_ENTROPY);
+    CHECK(s.calls == 1 && s.entropy_read == 2 && f.pc == XTR_FRONT_ENTROPY);
+
+    const uint32_t stack = f.a[7], resume = 0x86c674;
+    xtr_menu_write32(data, stack, resume);
+    f.pc = XTR_FRONT_OPEN_LIBRARY;
+    f.a[1] = NAME;
+    f.d[0] = 0;
+    CHECK(xtr_storage_load(&memory, NAME, (const uint8_t *)"XTremeRacing.library", sizeof "XTremeRacing.library"));
+    CHECK(xtr_front_service_call(&s, &f, &fault) && !fault.reason && f.d[0] == XTR_RACING_LIBRARY);
+    CHECK(f.pc == resume && f.a[7] == stack + 4 && s.calls == 2);
+
+    f.pc = XTR_FRONT_ALLOCATE;
+    f.d[0] = 13;
+    f.d[1] = 0x10002;
+    f.a[7] = stack;
+    f.a[6] = 0;
+    CHECK(xtr_front_service_call(&s, &f, &fault) && fault.reason && f.a[7] == stack && s.calls == 2);
+    f.a[6] = XTR_FRONT_EXEC_BASE;
+    memset(service_span(&memory, XTR_FRONT_LOW_START, 16), 0xcc, 16);
+    CHECK(xtr_front_service_call(&s, &f, &fault) && !fault.reason && f.pc == resume);
+    const uint32_t allocated = f.d[0];
+    CHECK(allocated == XTR_FRONT_LOW_START && xtr_front_heap_contains(&s.heap, allocated, 13));
+    CHECK(xtr_menu_read32(data, allocated + 8) == 0 && xtr_menu_read32(data, allocated + 12) == 0xcccccccc);
+    f.pc = XTR_FRONT_FREE;
+    f.a[1] = allocated;
+    f.a[7] = stack;
+    f.d[0] = 13;
+    CHECK(xtr_front_service_call(&s, &f, &fault) && !fault.reason && f.pc == resume && s.calls == 4);
+    CHECK(!xtr_front_heap_contains(&s.heap, allocated, 1));
+
+    f.pc = XTR_FRONT_AVAILABLE;
+    f.d[1] = 0x20004;
+    f.a[7] = stack;
+    CHECK(xtr_front_service_call(&s, &f, &fault) && !fault.reason && f.d[0] == XTR_FRONT_FAST_END - XTR_FRONT_FAST_START);
+    f.pc = XTR_FRONT_FILE_READ;
+    f.a[0] = NAME;
+    f.a[1] = 0x877eea;
+    f.a[6] = XTR_RACING_LIBRARY;
+    f.a[7] = stack;
+    f.d[1] = 0;
+    CHECK(xtr_storage_load(&memory, NAME, (const uint8_t *)".controls", sizeof ".controls"));
+    CHECK(xtr_front_service_call(&s, &f, &fault) && !fault.reason && f.pc == resume && f.d[0] == 0);
+    CHECK(xtr_menu_read32(data, 0x877eea) == 0xcdcdcdcd && s.calls == 6);
+    uint8_t disk[0x2600];
+    uint8_t *laps = service_span(&memory, 0x878b3c, sizeof disk);
+    laps[0] = 0x11;
+    CHECK(xtr_front_service_save_lap_times(&s));
+    laps[sizeof disk - 1] = 0xa9;
+    CHECK(xtr_front_service_save_lap_times(&s));
+    CHECK(xtr_front_service_read_setting(&s, ".laptimes", disk, sizeof disk) == XTR_FILE_OK);
+    CHECK(!memcmp(laps, disk, sizeof disk));
+    xtr_front_services_close(&s);
+    xtr_storage_destroy(&memory);
+}
+
 static void verify_front_assets(const char *fixture_root)
 {
     char assets[4096], dir[4096];
@@ -149,6 +245,7 @@ static void verify_front_assets(const char *fixture_root)
     xtr_front_heap_destroy(&heap);
     free(memory);
     puts("FrontEnd track and sound catalogue, file-size flags and read destinations passed");
+    verify_services(assets, fixture_root);
 }
 
 int main(int argc, char **argv)

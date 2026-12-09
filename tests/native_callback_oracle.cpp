@@ -1,8 +1,10 @@
 #include "native_callback.hpp"
+#include "frontend_services.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <array>
 #include <cstdio>
+#include <random>
 #include <stdexcept>
 
 namespace {
@@ -111,6 +113,29 @@ void check_storage() {
         check(fault.read && fault.address == 1, "Wrong read alignment context");
     }
 }
+
+void check_service_entropy() {
+    native::HostStorage game;
+    const XtrFrontServiceMemory binding{
+        {&game, [](void* ctx, uint32_t address, uint32_t size) {
+             return static_cast<native::HostStorage*>(ctx)->span(address, size);
+         }},
+        nullptr, nullptr,
+    };
+    for (uint32_t seed : {0u, 5489u, 0x585452u, 0xffffffffu}) {
+        XtrFrontServices services{};
+        check(xtr_front_services_open(&services, binding, {}, nullptr, 0, seed), "Could not open native services");
+        std::mt19937 baseline(seed);
+        bool identical = true;
+        for (unsigned i = 0; i < 4096; ++i) {
+            std::uint16_t word;
+            const auto fault = xtr_front_service_entropy(&services, &word);
+            identical = identical && !fault.reason && word == static_cast<std::uint16_t>(baseline());
+        }
+        xtr_front_services_close(&services);
+        check(identical, "Native service entropy differs from the previous host sequence");
+    }
+}
 }
 
 int main() {
@@ -121,7 +146,9 @@ int main() {
         compare_wide<16>();
         compare_wide<32>();
         check_storage();
+        check_service_entropy();
         std::puts("Native callback arithmetic, packed access and storage boundaries match the reference.");
+        std::puts("16,384 host entropy words match the previous MT19937 sequence.");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;
