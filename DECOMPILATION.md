@@ -1444,3 +1444,18 @@ and rejection of an invalid viewport. All 70 tests passed, and four
 paired replays matched 2,590 fields including a four-player race and
 Death Match. Both original opening Race publications and the live
 power-up checks still pass.
+
+## Menu presentation in C
+
+The C scene compositor selects the backdrop and palette, paints the
+driver and preview panels, results, Game Over, lap record, cup award,
+garage and bonus art, and finishes with buttons and text. A course map
+keeps its preview palette even when placed over the picker, and the
+original foreground text stays above it. The C++ art class still owns
+file lookup, lazy loading and state transitions.
+
+All 71 tests passed. Setup, driver selection, track layouts, Season
+garage and Cup-award replays matched 2,297 fields. The retained
+original title and menu navigation and driver checks passed their
+qualified regions. The Cup and picker layouts matched all 25,600
+panel pixels per checked field.

@@ -2,7 +2,7 @@
 
 #include "chunky.hpp"
 #include "frontend_driver.hpp"
-#include "menu_art.h"
+#include "menu_present.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -33,14 +33,14 @@ class FrontendArt {
     static void load_palette(const std::filesystem::path& path, Palette& palette) {
         Indices<256 * 3> rgb;
         load_exact_file(path, rgb);
-        for (std::size_t i = 0; i < palette.size(); ++i)
-            palette[i] = 0xff000000u | std::uint32_t(rgb[i * 3]) << 16 |
-                         std::uint32_t(rgb[i * 3 + 1]) << 8 | rgb[i * 3 + 2];
+        xtr_menu_unpack_palette(palette.data(), rgb.data());
     }
 
     struct Background {
         Indices<width * screen_height> pixels;
         Palette palette;
+
+        XtrMenuBackdrop view() const noexcept { return {pixels.data(), palette.data()}; }
 
         void load(const std::filesystem::path& directory, const std::string& stem) {
             load_exact_file(directory / (stem + ".idx"), pixels);
@@ -49,8 +49,12 @@ class FrontendArt {
     };
 
 public:
-    enum class Scene { Title, Menu, Driver, TrackPicker, TrackPreview, RaceResults, GameOver, LapRecord,
-                       CupAward, SeasonGarage, Bonus };
+    enum class Scene {
+        Title = XTR_SCENE_TITLE, Menu = XTR_SCENE_MENU, Driver = XTR_SCENE_DRIVER,
+        TrackPicker = XTR_SCENE_PICKER, TrackPreview = XTR_SCENE_PREVIEW, RaceResults = XTR_SCENE_RESULTS,
+        GameOver = XTR_SCENE_GAME_OVER, LapRecord = XTR_SCENE_LAP_RECORD, CupAward = XTR_SCENE_CUP_AWARD,
+        SeasonGarage = XTR_SCENE_SEASON_GARAGE, Bonus = XTR_SCENE_BONUS,
+    };
 
     explicit FrontendArt(const std::filesystem::path& directory)
         : directory_(directory), driver_art_(directory) {
@@ -162,43 +166,15 @@ public:
     }
 
     void compose(Screen& screen, const XtrDriverGrid& grid) const noexcept {
-        const auto& backdrop = scene_ == Scene::Title ? title_ : scene_ == Scene::Driver ? driver_ :
-                               scene_ == Scene::TrackPreview ? preview_ : scene_ == Scene::CupAward ? award_ :
-                               scene_ == Scene::Bonus ? bonus_ : menu_;
-        const auto& palette = scene_ == Scene::GameOver ? game_over_palette_ : backdrop.palette;
-        auto indices = backdrop.pixels;
-        if (scene_ == Scene::Driver) driver_art_.draw(indices, grid);
-        if (scene_ == Scene::TrackPicker || scene_ == Scene::TrackPreview || scene_ == Scene::RaceResults ||
-            scene_ == Scene::SeasonGarage) {
-            stamp<224, 35>(indices, 48, 6, preview_box_.data());
-            if (scene_ == Scene::TrackPreview && has_world_) stamp<160, 100>(indices, 80, 64, preview_world_.data());
-        }
-        if (scene_ == Scene::SeasonGarage) driver_art_.draw_season_driver(indices, season_driver_);
-        if (scene_ == Scene::RaceResults)
-            for (unsigned y = 0; y < 65; ++y)
-                std::copy_n(sponsor_.data() + y * 80, 80, indices.data() + (189 + y) * width + 224);
-        if (scene_ == Scene::GameOver)
-            for (unsigned y = 0; y < 95; ++y)
-                std::copy_n(game_over_.data() + y * 192, 192, indices.data() + (80 + y) * width + 64);
-        if (scene_ == Scene::LapRecord)
-            for (unsigned y = 0; y < 133; ++y)
-                std::copy_n(lap_record_.data() + y * 192, 192, indices.data() + (61 + y) * width + 64);
-        if (const auto place = cup_place())
-            stamp<128, 68>(indices, 96, 72, cup_positions_.data() + (place - 1) * 128 * 68);
-        if (controls_icon_)
-            for (unsigned y = 0; y < 24; ++y)
-                std::copy_n(controls_.data() + ((controls_icon_ - 1) * 24 + y) * 32, 32,
-                            indices.data() + (72 + y) * width + 256);
-        for (std::size_t i = 0; i < screen.size(); ++i)
-            screen[i] = palette[indices[i]];
-        if (has_layout_ && (scene_ == Scene::TrackPreview || scene_ == Scene::TrackPicker)) {
-            for (unsigned y = 0; y < 160; ++y)
-                for (unsigned x = 0; x < 160; ++x)
-                    screen[(y + 60) * width + x + 80] = preview_.palette[preview_layout_[y * 160 + x]];
-        }
-        if (scene_ == Scene::Menu)
-            xtr_menu_draw_buttons(&overlay_, screen.data(), buttons_.data(), small_buttons_.data(), backdrop.palette.data());
-        xtr_menu_draw_text(&overlay_, screen.data(), font_.data(), palette.data());
+        const XtrMenuSceneArt art{
+            title_.view(), menu_.view(), driver_.view(), preview_.view(), award_.view(), bonus_.view(),
+            driver_art_.sources(), preview_box_.data(), has_world_ ? preview_world_.data() : nullptr,
+            has_layout_ ? preview_layout_.data() : nullptr,
+            sponsor_.data(), game_over_.data(), lap_record_.data(), cup_positions_.data(), controls_.data(),
+            game_over_palette_.data(), font_.data(), buttons_.data(), small_buttons_.data(),
+        };
+        xtr_menu_present(screen.data(), &art, {static_cast<XtrMenuScene>(scene_), &overlay_, &grid,
+                                              season_driver_, place_, controls_icon_});
     }
 
 private:

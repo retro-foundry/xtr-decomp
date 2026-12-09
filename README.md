@@ -11,7 +11,7 @@ Amiga chipset, and the game no longer needs the Amiga framework to build.
 Its C storage and rules still use the original data layouts behind a C++
 bridge. Whole-game coverage is outstanding.
 
-The SDL window, direct chunky presentation and keyboard mapping live in C,
+The SDL window, direct chunky menu and race presentation, and keyboard mapping live in C,
 as do the starting lights,
 launch boost, race field clock, input cooldown, Single Race picker,
 lap-record decisions, race sound scheduling and mixing, steering, throttle,
