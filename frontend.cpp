@@ -351,6 +351,18 @@ public:
         save(track, 0x5c);
         save(tiles, size * 4);
         save(surface, 0x20000);
+        if (std::getenv("XTR_TEST_TRACK_INDEX")) {
+            // Paired loader checks use the same arena and compare these
+            // derived buffers, including the original relocated references.
+            const auto wall_grid = runtime_.read32(track + 0x60);
+            if (!wall_grid) throw FatalError{"missing track wall grid", track};
+            save(wall_grid, XTR_TRACK_WALL_GRID_BYTES);
+            save(track + 0xca, 0x48); // Shape, variant and animated shape lists.
+            const auto objects = runtime_.read16(track + 0xbe);
+            const auto prototypes = runtime_.read16(track + 0xc0);
+            if (objects) save(runtime_.read32(track + 0xc2), 16u * objects);
+            if (prototypes) save(runtime_.read32(track + 0xc6), 36u * prototypes);
+        }
         if (!out) throw std::runtime_error("Could not write native track witness " + path.string());
     }
 
@@ -941,15 +953,9 @@ private:
         throw FatalError{"track loader buffer is outside RAM", address};
     }
 
-    void decode_track_chunks() {
-        const auto file = runtime_.read32(cpu_.a[7] + 4);
-        const auto header = runtime_.read32(cpu_.a[7] + 8);
-        const auto library = cpu_.a[4];
+    XtrTrackDecode course_decoder(TrackChunkBridge& bridge, u32 library, u8* header = nullptr) {
         const auto descriptor = runtime_.read32(library + 0x518);
-        const auto length = runtime_.read32(file + 8);
-        TrackChunkBridge bridge{*this, {}};
-        XtrTrackStream stream{track_memory(runtime_.read32(file + 4), length), length, runtime_.read32(file)};
-        XtrTrackDecode decode{
+        return {
             &bridge,
             [](void* context, u32 bytes) {
                 return static_cast<TrackChunkBridge*>(context)->frontend.services_->allocate_track_chunk(bytes);
@@ -963,14 +969,42 @@ private:
                 *asset = {bridge.named_asset.data(), bridge.named_asset.size()};
                 return true;
             },
-            track_memory(descriptor, XTR_TRACK_DESCRIPTOR_BYTES), track_memory(header, XTR_TRACK_HEADER_BYTES),
+            track_memory(descriptor, XTR_TRACK_DESCRIPTOR_BYTES), header,
             track_memory(library + 0x418, XTR_TRACK_TILES_NAME_BYTES),
             track_memory(library + 0x4f8, XTR_TRACK_SOUND_NAME_BYTES), runtime_.read32(library + 0x51c),
         };
+    }
+
+    void decode_track_chunks() {
+        const auto file = runtime_.read32(cpu_.a[7] + 4);
+        const auto header = runtime_.read32(cpu_.a[7] + 8);
+        const auto library = cpu_.a[4];
+        const auto length = runtime_.read32(file + 8);
+        TrackChunkBridge bridge{*this, {}};
+        XtrTrackStream stream{track_memory(runtime_.read32(file + 4), length), length, runtime_.read32(file)};
+        auto decode = course_decoder(bridge, library, track_memory(header, XTR_TRACK_HEADER_BYTES));
         const auto result = xtr_decode_track_chunks(&decode, &stream);
         runtime_.write32(file, static_cast<u32>(stream.offset));
         if (result == XTR_TRACK_SHORT_READ) runtime_.write32(library + 0x35c, 3);
         else if (result == XTR_TRACK_NAMED_FAILED) runtime_.write32(library + 0x35c, 2);
+        cpu_.d[0] = result == XTR_TRACK_DECODED;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void resolve_track_objects() {
+        TrackChunkBridge bridge{*this, {}};
+        auto decode = course_decoder(bridge, cpu_.a[4]);
+        if (!xtr_resolve_track_objects(&decode))
+            throw FatalError{"XTR course object references exceed their descriptor", cpu_.pc};
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void index_track_walls() {
+        TrackChunkBridge bridge{*this, {}};
+        auto decode = course_decoder(bridge, cpu_.a[4]);
+        const auto result = xtr_index_track_walls(&decode);
+        if (result == XTR_TRACK_SHORT_READ)
+            throw FatalError{"XTR course wall lies outside the collision grid", cpu_.pc};
         cpu_.d[0] = result == XTR_TRACK_DECODED;
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
@@ -2813,6 +2847,8 @@ private:
             return true;
         case 0x9fbb36: release_track_chunks(); return true;
         case 0x9fbe10: decode_track_chunks(); return true;
+        case 0x9fcd78: resolve_track_objects(); return true;
+        case 0x9fcfce: index_track_walls(); return true;
         case xtr::FrontendServices::racing_library - 0x42: // Track preferences and resource callback registration.
             library_service(0x9fd268);
             return true;

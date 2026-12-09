@@ -9,7 +9,7 @@ enum {
     PALETTE_RANGE_COUNT = 0xa4, PATH = 0xa6, JUMPS = 0xaa, WEAPONS = 0xae,
     ROUTE = 0xb2, WALLS = 0xb6, PATH_COUNT = 0xba, ROUTE_COUNT = 0xbc,
     OBJECT_COUNT = 0xbe, PROTOTYPE_COUNT = 0xc0, OBJECTS = 0xc2, PROTOTYPES = 0xc6,
-    SHAPES = 0xca, VARIANTS = 0xe2, BACKGROUND = 0x70, BACKGROUND_COLUMNS = 0x74,
+    SHAPES = 0xca, VARIANTS = 0xe2, ANIMATED_SHAPES = 0xfa, BACKGROUND = 0x70, BACKGROUND_COLUMNS = 0x74,
     DEFAULT_TILE = 0x112, TITLE = 0x116, HEADER_OPTIONS = 0x13e, CAMERA_COUNT = 0x144,
     CAMERAS = 0x146, SFX_BODY = 0x14a, SFX_RECORDS = 0x14e, TILE_BANKS = 0x152,
     WALL_COUNT = 0x16e, BACKGROUND_BYTES = 0x172, ANIMATION_BYTES = 0x176,
@@ -279,6 +279,122 @@ XtrTrackDecodeResult xtr_decode_track_chunks(XtrTrackDecode *decode, XtrTrackStr
     return XTR_TRACK_DECODED;
 }
 
+bool xtr_resolve_track_objects(XtrTrackDecode *decode)
+{
+    /* $9fcd78: placed objects refer to prototypes, and prototypes have
+     * separate shape and variant lists. Zero is an absent reference. */
+    uint8_t *d = decode->descriptor;
+    const uint32_t prototype_base = be32(d + PROTOTYPES);
+    const unsigned object_count = be16(d + OBJECT_COUNT), prototype_count = be16(d + PROTOTYPE_COUNT);
+    if (prototype_count > PROTOTYPE_SLOTS)
+        return false;
+    if (object_count) {
+        uint8_t *objects = decode->memory(decode->context, be32(d + OBJECTS), object_count * 16u + 4u);
+        for (unsigned i = 0; i < object_count; ++i) {
+            uint8_t *reference = objects + 16u * i + 8u;
+            const uint32_t number = be32(reference);
+            if (number > PROTOTYPE_SLOTS)
+                return false;
+            if (number)
+                set32(reference, prototype_base + PROTOTYPE_BYTES * (number - 1u));
+        }
+    }
+    if (!prototype_count)
+        return true;
+    uint8_t *prototypes = decode->memory(decode->context, prototype_base, PROTOTYPE_BYTES * PROTOTYPE_SLOTS);
+    for (unsigned i = 0; i < prototype_count; ++i) {
+        uint8_t *prototype = prototypes + PROTOTYPE_BYTES * i;
+        const uint32_t shape = be32(prototype + 0x1a), variant = be32(prototype + 0x1e);
+        if (shape > PROTOTYPE_SLOTS || variant > PROTOTYPE_SLOTS)
+            return false;
+        if (shape)
+            set32(prototype + 0x1a, be32(d + SHAPES + (shape - 1u) * 4u));
+        if (variant)
+            set32(prototype + 0x1e, be32(d + VARIANTS + (variant - 1u) * 4u));
+    }
+    unsigned animations = 0;
+    for (unsigned i = 0; i < prototype_count; ++i) {
+        const uint32_t shape = be32(d + SHAPES + i * 4u);
+        if (shape && be16(decode->memory(decode->context, shape, 2)) > 1)
+            set32(d + ANIMATED_SHAPES + animations++ * 4u, shape);
+    }
+    return true;
+}
+
+static int32_t signed_word(uint16_t word)
+{
+    return word & 0x8000u ? (int32_t)word - 65536 : word;
+}
+
+static int32_t sign(int32_t value)
+{
+    return (value > 0) - (value < 0);
+}
+
+static bool index_wall(uint8_t *grid, uint8_t wall, const uint8_t *endpoints)
+{
+    /* $9fd066: signed word endpoints, with the course's 1024-unit Z
+     * margin removed. Rasterize units, adding a wall once on cell entry.
+     * The original walks up to but not including the second endpoint. */
+    int32_t x = signed_word(be16(endpoints));
+    int32_t z = signed_word((uint16_t)(be16(endpoints + 2) - 1024u));
+    const int32_t dx = signed_word(be16(endpoints + 4)) - x;
+    const int32_t dz = signed_word((uint16_t)(be16(endpoints + 6) - 1024u)) - z;
+    const int32_t step_x = sign(dx), step_z = sign(dz);
+    const int32_t span_x = dx ? dx * step_x : 1, span_z = dz ? dz * step_z : 1;
+    const bool z_major = span_z > span_x;
+    const int32_t major = z_major ? span_z : span_x, minor = z_major ? span_x : span_z;
+    int32_t error = 2 * minor - major;
+    int32_t last_x = -1, last_z = -1;
+    for (int32_t step = 0; step < major; ++step) {
+        const int32_t cell_x = x / 256, cell_z = z / 256;
+        if (cell_x != last_x || cell_z != last_z) {
+            const int32_t cell = cell_z * 32 + cell_x;
+            if (cell < 0 || cell >= XTR_TRACK_WALL_GRID_BYTES / 16)
+                return false;
+            uint8_t *slots = grid + 16 * cell;
+            for (unsigned slot = 0; slot < 16; ++slot) {
+                if (slots[slot] != 0xff)
+                    continue;
+                slots[slot] = wall;
+                break;
+            }
+            last_x = cell_x;
+            last_z = cell_z;
+        }
+        while (error >= 0) {
+            if (z_major) x += step_x;
+            else z += step_z;
+            error -= 2 * major;
+        }
+        if (z_major) z += step_z;
+        else x += step_x;
+        error += 2 * minor;
+    }
+    return true;
+}
+
+XtrTrackDecodeResult xtr_index_track_walls(XtrTrackDecode *decode)
+{
+    /* $9fcfce: 32 columns, sixteen byte-sized slots per cell. 0xff
+     * means empty, and a full cell retains the first sixteen entries. */
+    uint8_t *grid = new_buffer(decode, WALL_LOOKUP, XTR_TRACK_WALL_GRID_BYTES);
+    if (!grid)
+        return XTR_TRACK_ALLOCATION_FAILED;
+    memset(grid, 0xff, XTR_TRACK_WALL_GRID_BYTES);
+    const uint8_t *d = decode->descriptor;
+    const uint32_t count = be32(d + WALL_COUNT);
+    if (!count)
+        return XTR_TRACK_DECODED;
+    if (count > UINT16_MAX)
+        return XTR_TRACK_SHORT_READ;
+    const uint8_t *walls = decode->memory(decode->context, be32(d + WALLS), count * 16u);
+    for (uint32_t index = 0; index < count; ++index)
+        if (!index_wall(grid, (uint8_t)index, walls + index * 16u))
+            return XTR_TRACK_SHORT_READ;
+    return XTR_TRACK_DECODED;
+}
+
 void xtr_release_track_chunks(uint8_t *d, uint32_t tile_margin_bytes,
                               void (*release)(void *, uint32_t, uint32_t), void *context)
 {
@@ -319,7 +435,7 @@ void xtr_release_track_chunks(uint8_t *d, uint32_t tile_margin_bytes,
     DROP(ANIMATIONS, be32(d + ANIMATION_BYTES), 0);
     DROP(SURFACE_MAP, XTR_TRACK_SURFACE_BYTES, 0);
     DROP(WALLS, be32(d + WALL_COUNT) * 16u, 0);
-    DROP(WALL_LOOKUP, 0x2000u, 0);
+    DROP(WALL_LOOKUP, XTR_TRACK_WALL_GRID_BYTES, 0);
     DROP(TILE_MAP, XTR_TRACK_TILE_COUNT * 4u + tile_margin_bytes, tile_margin_bytes / 2u);
 #undef DROP
 }

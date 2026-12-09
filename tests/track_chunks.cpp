@@ -35,6 +35,16 @@ std::uint32_t be32(const std::uint8_t* p) {
     return std::uint32_t(p[0]) << 24 | std::uint32_t(p[1]) << 16 | std::uint32_t(p[2]) << 8 | p[3];
 }
 
+void put16(std::uint8_t* p, unsigned value) {
+    p[0] = std::uint8_t(value >> 8);
+    p[1] = std::uint8_t(value);
+}
+
+void put32(std::uint8_t* p, std::uint32_t value) {
+    put16(p, value >> 16);
+    put16(p + 2, value);
+}
+
 struct Track {
     const std::map<std::string, fs::path>& paths;
     std::map<std::uint32_t, Bytes> allocations;
@@ -45,9 +55,8 @@ struct Track {
     std::array<std::uint8_t, XTR_TRACK_TILES_NAME_BYTES> tiles{};
     std::array<std::uint8_t, XTR_TRACK_SOUND_NAME_BYTES> sound{};
 
-    XtrTrackDecodeResult decode(const Bytes& data) {
-        XtrTrackStream stream{data.data(), data.size(), 12};
-        XtrTrackDecode decoder{
+    XtrTrackDecode decoder() {
+        return {
             this,
             [](void* ctx, std::uint32_t size) {
                 auto& self = *static_cast<Track*>(ctx);
@@ -58,7 +67,9 @@ struct Track {
             },
             [](void* ctx, std::uint32_t address, std::uint32_t size) -> std::uint8_t* {
                 auto& allocation = static_cast<Track*>(ctx)->allocations.at(address);
-                return allocation.size() == size ? allocation.data() : nullptr;
+                if (allocation.size() < size)
+                    throw std::runtime_error("track read exceeds allocation");
+                return allocation.data();
             },
             [](void* ctx, const char* relative, XtrTrackAsset* output) {
                 auto& self = *static_cast<Track*>(ctx);
@@ -70,7 +81,20 @@ struct Track {
             },
             descriptor.data(), header.data(), tiles.data(), sound.data(), 0x400,
         };
-        return xtr_decode_track_chunks(&decoder, &stream);
+    }
+
+    XtrTrackDecodeResult decode(const Bytes& data) {
+        XtrTrackStream stream{data.data(), data.size(), 12};
+        auto context = decoder();
+        return xtr_decode_track_chunks(&context, &stream);
+    }
+
+    void index() {
+        auto context = decoder();
+        if (!xtr_resolve_track_objects(&context))
+            throw std::runtime_error("invalid object references in bundled course");
+        if (xtr_index_track_walls(&context) != XTR_TRACK_DECODED)
+            throw std::runtime_error("could not index walls in bundled course");
     }
 
     void check(const Bytes& data) const {
@@ -106,6 +130,38 @@ struct Track {
         if (!allocations.empty()) throw std::runtime_error("course left a decoded buffer allocated");
     }
 };
+
+void check_wall_slots(const std::map<std::string, fs::path>& paths) {
+    Track course{paths};
+    auto context = course.decoder();
+    constexpr unsigned count = 21;
+    const auto address = context.allocate(context.context, count * 16);
+    put32(course.descriptor.data() + 0xb6, address);
+    put32(course.descriptor.data() + 0x16e, count);
+    auto& walls = course.allocations.at(address);
+    const auto wall = [&](unsigned i, unsigned x0, unsigned z0, unsigned x1, unsigned z1) {
+        auto* p = walls.data() + i * 16;
+        put16(p, x0);
+        put16(p + 2, z0 + 1024);
+        put16(p + 4, x1);
+        put16(p + 6, z1 + 1024);
+    };
+    wall(0, 0, 0, 256, 0);   // The endpoint's next cell is excluded.
+    wall(1, 8, 512, 8, 0);   // Steep and reverse, including its starting cell.
+    wall(2, 256, 0, 256, 0); // A degenerate wall gets one sample.
+    for (unsigned i = 3; i < count; ++i)
+        wall(i, 768, 512, 769, 513);
+    if (xtr_index_track_walls(&context) != XTR_TRACK_DECODED)
+        throw std::runtime_error("could not index the wall-grid fixture");
+    const auto& grid = course.allocations.at(be32(course.descriptor.data() + 0x60));
+    if (grid[0] != 0 || grid[1] != 1 || grid[2] != 0xff ||
+        grid[16] != 2 || grid[17] != 0xff || grid[32 * 16] != 1 || grid[64 * 16] != 1)
+        throw std::runtime_error("wall grid lost an endpoint or a cell transition");
+    for (unsigned slot = 0; slot < 16; ++slot)
+        if (grid[(64 + 3) * 16 + slot] != 3 + slot)
+            throw std::runtime_error("a full cell lost the original wall order");
+    course.release();
+}
 }
 
 int main(int argc, char** argv) try {
@@ -116,6 +172,7 @@ int main(int argc, char** argv) try {
         for (const auto& entry : fs::directory_iterator(assets / directory))
             if (entry.is_regular_file()) paths.emplace(lower(entry.path().lexically_relative(assets).generic_string()), entry.path());
 
+    check_wall_slots(paths);
     unsigned tested = 0;
     for (const auto& entry : fs::directory_iterator(assets / "Tracks")) {
         if (!entry.is_regular_file() || lower(entry.path().extension().string()) != ".trk") continue;
@@ -125,6 +182,7 @@ int main(int argc, char** argv) try {
             if (const auto result = track.decode(data); result != XTR_TRACK_DECODED)
                 throw std::runtime_error("decode returned " + std::to_string(result));
             track.check(data);
+            track.index();
             track.release();
             data.resize(12 + 8 + XTR_TRACK_HEADER_BYTES - 1);
             if (Track{paths}.decode(data) != XTR_TRACK_SHORT_READ)
@@ -135,7 +193,7 @@ int main(int argc, char** argv) try {
         }
     }
     if (!tested) throw std::runtime_error("No bundled XTR tracks were tested");
-    std::cout << tested << " bundled tracks decoded and checked\n";
+    std::cout << tested << " bundled tracks decoded, indexed and released\n";
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

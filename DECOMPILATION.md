@@ -413,8 +413,14 @@ The decoder test covers all 143 bundled track files. Road Circuit and
 Floating City matched the previous build over 837 fields including
 track descriptors, published frames and PCM. The four-race Tortoise Cup,
 three Single Race picker launch cases and both Season openings passed.
-The outer course-file lifecycle, reference fix-ups and wall lookup
-construction are separate translated code.
+The companion C routines release the descriptor buffers, resolve the
+placed-object prototype and shape references, and build the collision wall
+grid. The wall index preserves the original ordered 16 slots per cell
+and exclusive endpoint. All bundled tracks decode, index and release in
+the C tests. Road Circuit and Floating City also matched the translated
+reference for the wall grid, object/prototype buffers, video and PCM.
+The outer course-file lifecycle and named tile/sound-bank load are still
+separate translated code.
 
 ## Still translated
 

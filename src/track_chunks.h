@@ -14,6 +14,7 @@ enum {
     XTR_TRACK_HEADER_BYTES = 0x112,
     XTR_TRACK_TILE_COUNT = 128 * 96,
     XTR_TRACK_SURFACE_BYTES = 0x20000,
+    XTR_TRACK_WALL_GRID_BYTES = 0x2000,
     XTR_TRACK_TILES_NAME_BYTES = 7 * 32,
     XTR_TRACK_SOUND_NAME_BYTES = 32
 };
@@ -49,6 +50,12 @@ typedef enum {
 /* Input starts at the first chunk after FORM/XTRK. The original loader
  * keeps reading to physical EOF, even past the FORM's stated length. */
 XtrTrackDecodeResult xtr_decode_track_chunks(XtrTrackDecode *decode, XtrTrackStream *stream);
+
+/* Resolve one-based identifiers and collect multi-frame shapes after decode. */
+bool xtr_resolve_track_objects(XtrTrackDecode *decode);
+
+/* Build the ordered index of walls visible to each collision cell. */
+XtrTrackDecodeResult xtr_index_track_walls(XtrTrackDecode *decode);
 
 /* Release the descriptor's contents in original order. The caller owns the
  * descriptor itself and its registration with the course service. */

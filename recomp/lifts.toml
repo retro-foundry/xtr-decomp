@@ -254,3 +254,8 @@ entries = [0x9fbe10]
 name = "course descriptor and buffer release"
 source = "src/track_chunks.c"
 spans = [{start = 0x9fbb36, end = 0x9fbdca}]
+
+[[lift]]
+name = "course object reference fixups and collision wall grid"
+source = "src/track_chunks.c"
+spans = [{start = 0x9fcd78, end = 0x9fce5e}, {start = 0x9fcfce, end = 0x9fd268}]
