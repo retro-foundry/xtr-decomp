@@ -4,12 +4,9 @@
 #include "frontend_services.hpp"
 #include "race_match_control.h"
 #include "lap_record.h"
-#include "race_driving.h"
+#include "race_dispatch.h"
 #include "race_driver_notice.h"
-#include "race_vehicle_contact.h"
-#include "race_random.h"
 #include "race_ai.h"
-#include "race_drivers.h"
 #include "race_projection.h"
 #include "race_setup.h"
 #include "race_startup.h"
@@ -24,16 +21,9 @@
 #include "race_object_motion.h"
 #include "race_palette.h"
 #include "race_effects.h"
-#include "race_weapon_step.h"
-#include "race_hit_step.h"
-#include "race_car_tick.h"
-#include "race_recovery_update.h"
 #include "race_ui_step.h"
 #include "race_hud.h"
 #include "race_sfx.h"
-#include "race_render_live.h"
-#include "race_progress.h"
-#include "race_export.h"
 #include "competition_flow.h"
 #include "menu_race.h"
 #include "native_menu_race.h"
@@ -101,6 +91,25 @@ public:
         trace_ai_ = deterministic_replay && std::getenv("XTR_TEST_AI_TRACE");
         trace_renderer_ = deterministic_replay && std::getenv("XTR_TEST_RENDER_TRACE");
         trace_standings_ = deterministic_replay && std::getenv("XTR_TEST_STANDINGS_TRACE");
+        race_dispatch_ = {
+            this, &cpu_,
+            [](void* context) { return static_cast<Frontend*>(context)->race_effect_memory(); },
+            [](void* context) { return static_cast<Frontend*>(context)->render_memory(); },
+            [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); },
+            {
+                this,
+                [](void* context, XtrCallbackState*, u32 entry, u32 continuation) {
+                    static_cast<Frontend*>(context)->race_phase(entry, continuation);
+                    return true;
+                },
+                [](void* context, XtrCallbackState* frame, XtrEffectMemory memory) {
+                    xtr_race_music_notice(frame, static_cast<Frontend*>(context)->race_music_host(), memory);
+                },
+            },
+            record_race_export, input_.port, &awaiting_race_release_, race_palette_.data(), &renderer_,
+            trace_contacts_ ? &contact_trace_ : nullptr, trace_ai_ ? &driver_stats_ : nullptr,
+            trace_standings_ ? &progress_stats_ : nullptr, trace_renderer_,
+        };
         trace_items_ = deterministic_replay && std::getenv("XTR_TEST_ITEMS");
         require_image(xtr_front_image_install(&ram_.native_data(), xtr::path_utf8(program_path).c_str()), program_path);
         services_ = std::make_unique<xtr::FrontendServices>(runtime_, assets, std::span<const u16>{},
@@ -170,17 +179,17 @@ public:
     unsigned race_frames() const noexcept { return race_frames_; }
     void report_race_probes() const {
         if (trace_contacts_) {
-            std::printf("%u blocking wall contacts\n", vehicle_contacts_.wall_contacts);
-            std::printf("%u wall rebounds, %u stops or resets\n", vehicle_contacts_.wall_rebounds, vehicle_contacts_.wall_stops);
-            std::printf("%u car-to-car contact dispatches\n", vehicle_contacts_.car_contacts);
-            std::printf("%u car-to-car speed transfers\n", vehicle_contacts_.car_impacts);
+            std::printf("%u blocking wall contacts\n", contact_trace_.vehicle.wall_contacts);
+            std::printf("%u wall rebounds, %u stops or resets\n", contact_trace_.vehicle.wall_rebounds, contact_trace_.vehicle.wall_stops);
+            std::printf("%u car-to-car contact dispatches\n", contact_trace_.vehicle.car_contacts);
+            std::printf("%u car-to-car speed transfers\n", contact_trace_.vehicle.car_impacts);
             std::printf("%u airborne bounces, %u reflections, %u crashes\n",
-                        vehicle_contacts_.air_bounces, vehicle_contacts_.air_reflections, vehicle_contacts_.air_crashes);
-            std::printf("%u close car crashes, %u contact spins\n", vehicle_contacts_.close_crashes, vehicle_contacts_.contact_spins);
+                        contact_trace_.vehicle.air_bounces, contact_trace_.vehicle.air_reflections, contact_trace_.vehicle.air_crashes);
+            std::printf("%u close car crashes, %u contact spins\n", contact_trace_.vehicle.close_crashes, contact_trace_.vehicle.contact_spins);
             std::printf("%u prop value, %u solid, %u fade, %u spin, %u push dispatches\n",
-                        track_contacts_[XTR_TRACK_VALUE], track_contacts_[XTR_TRACK_SOLID], track_contacts_[XTR_TRACK_FADE],
-                        track_contacts_[XTR_TRACK_SPIN], track_contacts_[XTR_TRACK_PUSH]);
-            std::printf("%u prop top glances, %u underside crashes\n", track_glances_, track_underside_crashes_);
+                        contact_trace_.props[XTR_TRACK_VALUE], contact_trace_.props[XTR_TRACK_SOLID], contact_trace_.props[XTR_TRACK_FADE],
+                        contact_trace_.props[XTR_TRACK_SPIN], contact_trace_.props[XTR_TRACK_PUSH]);
+            std::printf("%u prop top glances, %u underside crashes\n", contact_trace_.glances, contact_trace_.underside_crashes);
         }
         if (trace_ai_)
             std::printf("%u computer driver gate advances, %u recoveries, %u item decisions\n",
@@ -339,6 +348,8 @@ public:
         std::puts("}");
         std::fflush(stdout);
     }
+
+    std::span<const u8> race_frame() const { return {race_frame_.data(), race_frame_size_}; }
 
     void save_race_frame(const fs::path& path) const {
         if (!race_frame_size_) return;
@@ -820,10 +831,6 @@ private:
         if (invalid) throw FatalError{"invalid XTR race music module", invalid};
     }
 
-    void queue_race_music_notice() {
-        xtr_race_music_notice(&cpu_, race_music_host(), race_effect_memory());
-    }
-
     XtrRaceBuffers race_buffers() { return {menu_memory(), &cpu_, &services_->native_services()}; }
 
     XtrRaceLifecycle race_lifecycle() {
@@ -937,19 +944,6 @@ private:
         };
     }
 
-    XtrHitHooks race_hit_hooks() {
-        return {
-            this,
-            [](void* context, XtrCallbackState*, u32 entry, u32 continuation) {
-                static_cast<Frontend*>(context)->race_phase(entry, continuation);
-                return true;
-            },
-            [](void* context, XtrCallbackState*, XtrEffectMemory) {
-                static_cast<Frontend*>(context)->queue_race_music_notice();
-            },
-        };
-    }
-
     XtrRaceLoop race_loop() {
         return {
             this, &cpu_,
@@ -972,7 +966,9 @@ private:
                 case XTR_RACE_FIELD_PALETTE:
                     require_effect_tick(xtr_effect_tick_palette(&front.cpu_, front.race_effect_memory(), front.race_palette_.data()));
                     break;
-                case XTR_RACE_FIELD_EFFECT_SLOT: front.draw_race_effect_slot(); break;
+                case XTR_RACE_FIELD_EFFECT_SLOT:
+                    xtr_race_draw_effect_slot(&front.cpu_, front.race_effect_memory());
+                    break;
                 case XTR_RACE_FIELD_COURSE_OBJECTS:
                     require_effect_tick(xtr_effect_tick_course_objects(&front.cpu_, front.race_effect_memory()));
                     break;
@@ -1048,27 +1044,6 @@ private:
                 trace_standings_ ? &progress_stats_ : nullptr};
     }
 
-    void publish_race_standings() {
-        const auto progress = race_progress();
-        xtr_race_progress_standings(&progress, false);
-        cpu_.a[6] = 0xdff000;
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
-    void update_race_progress() {
-        const auto progress = race_progress();
-        switch (xtr_race_progress_update(&progress)) {
-        case XTR_PROGRESS_PUBLISHED:
-            cpu_.a[6] = 0xdff000;
-            break;
-        case XTR_PROGRESS_WAIT:
-            break;
-        case XTR_PROGRESS_BAD_ARENA:
-            throw FatalError{"invalid XTR arena standings", 0x8e16da};
-        }
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
     void tick_race_results() {
         const auto progress = race_progress();
         xtr_race_progress_results(&progress);
@@ -1112,32 +1087,22 @@ private:
             [](void* ctx, u32 entry) { static_cast<Frontend*>(ctx)->call(entry); });
     }
 
-    void draw_race_random() {
-        const auto range = static_cast<u16>(cpu_.d[0]);
-        auto seed = runtime_.read32(0x91cd88);
-        cpu_.d[0] = xtr_race_random(&seed, range);
-        runtime_.write32(0x91cd88, seed);
-        sem::logic_flags32(cpu_, cpu_.d[0]);
-        cpu_.x = range != 1; // The final shift discards the top bit of (range - 1).
-    }
-
-    void draw_race_effect_slot() {
-        constexpr u16 slots = 12;
-        auto seed = runtime_.read32(0x91cd8c);
-        const auto index = xtr_race_random(&seed, slots);
-        runtime_.write32(0x91cd8c, seed);
-        const auto effect = runtime_.read16(0x902358 + index * 2u);
-        runtime_.write16(0x902356, effect);
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | effect;
-        cpu_.d[3] = (u32(static_cast<u16>(seed * slots)) << 16) | index;
-        cpu_.d[6] &= 0xffff0000u;
-        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | slots;
-        sem::logic_flags16(cpu_, effect);
-        cpu_.x = 1;
+    bool dispatch_race_gameplay() {
+        const auto result = xtr_race_dispatch(&race_dispatch_);
+        require_effect_tick(result.fault);
+        switch (result.next) {
+        case XTR_RACE_NOT_HANDLED: return false;
+        case XTR_RACE_CONTINUE: return true;
+        case XTR_RACE_POP_PACKED: cpu_.pc = pop_data32(runtime_, cpu_); return true;
+        case XTR_RACE_POP_ALIGNED: cpu_.pc = runtime_.pop32(cpu_); return true;
+        }
+        return false;
     }
 
     bool native() {
         if (race_started_ && xtr::race_port(runtime_, cpu_, race_palette_, race_input_, true)) return true;
+        if ((cpu_.pc == XTR_RENDER_VIEWPORTS || (cpu_.pc >= 0x910000 && cpu_.pc < 0x920000)) &&
+                dispatch_race_gameplay()) return true;
         switch (cpu_.pc) {
         case 0x86e272: open_main_menu(); break;
         case 0x86f5b2: open_title_screen(); break;
@@ -1368,193 +1333,6 @@ private:
         case XTR_RACE_MUSIC_PREPARE: prepare_race_sound(); break;
         case XTR_RACE_MUSIC_GREEN: toggle_race_music(true); break;
         case XTR_RACE_MUSIC_TOGGLE: toggle_race_music(false); break;
-        case XTR_MATCH_CLOCK:
-            xtr_match_tick_clock(&cpu_, race_effect_memory());
-            return true;
-        case XTR_MATCH_COUNTDOWN:
-            if (!xtr_match_tick_countdown(&cpu_, race_effect_memory(),
-                    [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); }))
-                throw FatalError{"invalid XTR countdown phase", cpu_.pc};
-            return true;
-        case 0x91dbf6:
-            require_effect_tick(xtr_effect_tick_palette(&cpu_, race_effect_memory(), race_palette_.data()));
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case XTR_EFFECT_DUST_FIELD:
-            require_effect_tick(xtr_effect_tick_dust(&cpu_, race_effect_memory()));
-            return true;
-        case XTR_EFFECT_PROJECTILE_FIELD:
-            require_effect_tick(xtr_effect_tick_projectiles(&cpu_, race_effect_memory()));
-            return true;
-        case XTR_EFFECT_PROJECTILE_EXPIRE:
-            require_effect_tick(xtr_effect_expire_projectile(&cpu_, race_effect_memory()));
-            return true;
-        case XTR_PROJECTILE_BURST: case XTR_PROJECTILE_SHORT_BURST: case XTR_PROJECTILE_TRACK_BURST:
-        case XTR_PROJECTILE_REAR: case XTR_PROJECTILE_FORWARD: case XTR_PROJECTILE_ALLOCATE:
-        case XTR_PROJECTILE_MARK_BOUNDARY: case XTR_PROJECTILE_WRECK:
-        case XTR_PROJECTILE_TRACK_DEBRIS: case XTR_PROJECTILE_TRACK_FADE:
-            if (!xtr_projectile_action(&cpu_, race_effect_memory(), cpu_.pc))
-                throw FatalError{"invalid XTR projectile or effect list", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x914f88:
-            if (!xtr_drive_emit_trail(&cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR car trail list", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x915646: case 0x916246:
-            if (!xtr_drive_select_item(&cpu_, race_effect_memory(), cpu_.pc == 0x916246))
-                throw FatalError{"invalid XTR item selection", cpu_.pc};
-            return true;
-        case 0x9161be:
-            if (!xtr_drive_redraw_item(&cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR redraw item", cpu_.pc};
-            return true;
-        case XTR_WEAPON_VOLLEY: case XTR_WEAPON_SPREAD: case XTR_WEAPON_BALLISTIC: case XTR_WEAPON_REPEAT:
-        case XTR_WEAPON_HOMING: case XTR_WEAPON_PLANTED:
-        case XTR_WEAPON_SHIELD: case XTR_WEAPON_BOOST: case XTR_WEAPON_CAMOUFLAGE:
-        case XTR_WEAPON_JUMP: case XTR_WEAPON_JUMP_TICK: case XTR_WEAPON_STEERING_MARKER:
-        case 0x91597a: case 0x915ae6: case 0x9156e6: case 0x915b86:
-        case 0x915bc0: case 0x91576a: case 0x9158f6: case 0x915df8:
-            if (!xtr_weapon_step(&cpu_, race_effect_memory(), cpu_.pc))
-                throw FatalError{"invalid XTR weapon state", cpu_.pc};
-            return true;
-        case XTR_HIT_PROP_SCAN: case XTR_HIT_PROP_RESUME: {
-            unsigned glances;
-            const auto result = xtr_hit_scan_props(&cpu_, race_effect_memory(), trace_contacts_ ? &glances : nullptr);
-            if (trace_contacts_) {
-                track_underside_crashes_ += result == XTR_TRACK_UNDERSIDE_CRASH;
-                track_glances_ += glances;
-            }
-            return true;
-        }
-        case XTR_HIT_PROP_RESPONSE: {
-            XtrTrackResponseKind observed;
-            if (!xtr_hit_prop_response(&cpu_, race_effect_memory(), trace_contacts_ ? &observed : nullptr))
-                throw FatalError{"invalid XTR course object response", cpu_.pc};
-            if (trace_contacts_) ++track_contacts_[observed];
-            return true;
-        }
-        case XTR_HIT_PRIMARY_BEGIN: case XTR_HIT_PRIMARY_SCAN: case XTR_HIT_PRIMARY_RESUME:
-            if (!xtr_hit_scan_primary(&cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR primary contact list", cpu_.pc};
-            return true;
-        case 0x914666: case 0x914702: case 0x91479e: case 0x9147e8: case 0x91486a: case 0x914906: {
-            const auto hooks = race_hit_hooks();
-            if (xtr_hit_primary_response(&cpu_, race_effect_memory(), &hooks) != XTR_HIT_OK)
-                throw FatalError{"invalid XTR primary item response", cpu_.pc};
-            return true;
-        }
-        case XTR_HIT_PRIMARY_DEBRIS:
-            if (!xtr_hit_raise_debris(&cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR primary debris list", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x91fd88:
-            queue_race_music_notice();
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case XTR_HIT_ARENA_FINISH: {
-            bool completed;
-            if (!xtr_hit_finish_arena(&cpu_, race_effect_memory(), &completed))
-                throw FatalError{"invalid XTR arena finish layout", cpu_.pc};
-            if (completed && trace_standings_) ++progress_stats_.standings;
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        }
-        case XTR_HIT_PEER_CREDIT: case XTR_HIT_SELF_CREDIT: {
-            const auto hooks = race_hit_hooks();
-            if (xtr_hit_airborne_credit(&cpu_, race_effect_memory(), &hooks) != XTR_HIT_OK)
-                throw FatalError{"invalid XTR arena collision credit", cpu_.pc};
-            return true;
-        }
-        case 0x91cb38:
-            if (!xtr_hit_clear_notice(&cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR notice strip", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x91b634:
-            if (!xtr_hit_update_edge(&cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR race edge markers", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case XTR_CAR_FIELD_BEGIN: case XTR_CAR_DRIVER_BEGIN: case XTR_CAR_DRIVER_END:
-        case XTR_CAR_FIELD_END: case XTR_CAR_FIELD_PROGRESS: case XTR_CAR_VIEW_TICK:
-        case XTR_DRIVE_MOTION: case XTR_CAR_FLIGHT: case XTR_CAR_LAND_BOUNCE:
-        case XTR_CAR_SPIN_TICK: case XTR_CAR_MODE_CLEAR: case XTR_CAR_WRONG_WAY:
-            switch (xtr_car_tick(&cpu_, race_effect_memory())) {
-            case XTR_CAR_TICK_OK: return true;
-            case XTR_CAR_TICK_BAD_ROSTER: throw FatalError{"invalid XTR car roster", cpu_.pc};
-            case XTR_CAR_TICK_BAD_DRIVER: throw FatalError{"invalid XTR driver index", cpu_.pc};
-            case XTR_CAR_TICK_BAD_MOTION: throw FatalError{"invalid XTR car motion phase", cpu_.pc};
-            case XTR_CAR_TICK_BAD_NOTICE: throw FatalError{"invalid XTR wrong-way notice slot", cpu_.pc};
-            case XTR_CAR_TICK_BAD_VIEW: throw FatalError{"invalid XTR extra view", cpu_.pc};
-            default: throw FatalError{"invalid XTR car entry", cpu_.pc};
-            }
-        case XTR_MATCH_READ_CONTROLLERS:
-            xtr_match_read_ports(&cpu_, race_effect_memory(), input_.port, awaiting_race_release_);
-            return true;
-        case XTR_RECOVERY_LIFT: case XTR_RECOVERY_WAIT_PHASE: case XTR_RECOVERY_DELAY_PHASE:
-        case XTR_RECOVERY_BEGIN: case XTR_RECOVERY_TRAVEL: case XTR_RECOVERY_DROP: case XTR_RECOVERY_HAZARD:
-            if (!xtr_car_recovery_step(&cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR return-to-track state", cpu_.pc};
-            return true;
-        case XTR_WEAPON_CLEAR_RECOVERY:
-            if (!xtr_weapon_clear_recovery(&cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR recovery item state", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case XTR_DRIVE_ACCELERATE: case XTR_DRIVE_BRAKE: case XTR_DRIVE_STEER_LEFT: case XTR_DRIVE_STEER_RIGHT:
-        case XTR_DRIVE_ACCELERATE_LEFT: case XTR_DRIVE_ACCELERATE_RIGHT:
-        case XTR_DRIVE_BRAKE_LEFT: case XTR_DRIVE_BRAKE_RIGHT:
-        case XTR_DRIVE_HEADING: case XTR_DRIVE_BOOST: case XTR_DRIVE_SURFACE:
-        case XTR_DRIVE_SPRAY: case XTR_DRIVE_GROUND: case XTR_DRIVE_PICKUP:
-            switch (xtr_drive_car_step(&cpu_, race_effect_memory())) {
-            case XTR_DRIVING_OK: return true;
-            case XTR_DRIVING_BAD_SPRAY: throw FatalError{"invalid XTR surface particle bank", XTR_DRIVE_SPRAY};
-            case XTR_DRIVING_BAD_PICKUP: throw FatalError{"invalid XTR pickup journal", XTR_DRIVE_PICKUP};
-            case XTR_DRIVING_BAD_MATERIAL: throw FatalError{"invalid XTR surface effect", XTR_DRIVE_GROUND};
-            default: throw FatalError{"invalid XTR driving entry", cpu_.pc};
-            }
-        case 0x913548:
-            xtr_race_drivers_update(race_effect_memory(), cpu_.d[6], trace_ai_ ? &driver_stats_ : nullptr);
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case XTR_RENDER_SNAPSHOT:
-            if (const auto* error = xtr_render_snapshot(&cpu_, render_memory()))
-                throw FatalError{error, cpu_.pc};
-            return true;
-        case XTR_RENDER_VIEWPORTS:
-            if (const auto* error = xtr_render_viewports(&renderer_, &cpu_, render_memory(), trace_renderer_))
-                throw FatalError{error, cpu_.pc};
-            return true;
-        case XTR_VEHICLE_PROPOSE: case XTR_VEHICLE_CONTACT: case XTR_VEHICLE_ACCEPT:
-        case XTR_VEHICLE_SWEEP: case XTR_WALL_NEXT: case XTR_WALL_TEST:
-        case XTR_WALL_HIT: case XTR_WALL_END: case XTR_PEER_TEST: case XTR_PEER_NEXT:
-        case XTR_PEER_RISING: case XTR_PEER_FALLING: case XTR_PEER_HIGHER:
-        case XTR_PEER_LEVEL: case XTR_PEER_IMPULSE: case XTR_VEHICLE_QUIET: case XTR_VEHICLE_RESTORE: {
-            const XtrVehicleContact vehicle{
-                race_effect_memory(), &cpu_,
-                [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); },
-                trace_contacts_ ? &vehicle_contacts_ : nullptr,
-            };
-            xtr_vehicle_contact_step(&vehicle);
-            return true;
-        }
-        case 0x91cd50: draw_race_random(); break;
-        case 0x914a16:
-            cpu_.a[0] = race_effect_memory().vectors;
-            break;
-        case 0x91758a: update_race_progress(); return true;
-        case 0x917a04: publish_race_standings(); return true;
-        case XTR_RACE_EXPORT_RESULTS: {
-            unsigned deferred = 0;
-            if (!xtr_publish_race_results(race_effect_memory(), &deferred))
-                throw FatalError{"invalid XTR results roster", cpu_.pc};
-            record_race_export(this, deferred);
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        }
         case 0x8861f8: case 0x886402: case 0x87309a: case 0x873042:
         case 0x87394a: case 0x873a2a: case 0x873a50: case 0x873a98: case 0x873a9c: case 0x873ab8:
         case 0x873ad2: case 0x873ad6: case 0x873ae8: case 0x873b28: case 0x873b4a:
@@ -1875,9 +1653,7 @@ private:
     xtr::RacePixels race_frame_{};
     std::size_t race_frame_size_ = 0;
     unsigned race_frames_ = 0;
-    std::array<unsigned, XTR_TRACK_RESPONSE_COUNT> track_contacts_{};
-    unsigned track_glances_ = 0, track_underside_crashes_ = 0;
-    XtrVehicleContactStats vehicle_contacts_{};
+    XtrRaceContactTrace contact_trace_{};
     bool trace_contacts_ = false;
     XtrRaceDriverStats driver_stats_{};
     bool trace_ai_ = false;
@@ -1885,19 +1661,40 @@ private:
     XtrRaceRenderer renderer_{};
     bool trace_standings_ = false;
     XtrRaceProgressStats progress_stats_{};
+    XtrRaceDispatch race_dispatch_{};
     XtrCompetitionTrace competition_trace_{};
     unsigned race_exports_ = 0, deferred_drivers_ = 0;
 };
+
+std::array<char, 3> screen_rgb(u32 colour) {
+    return {static_cast<char>(colour >> 16), static_cast<char>(colour >> 8), static_cast<char>(colour)};
+}
 
 void screenshot(const fs::path& out, const xtr::Screen& screen) {
     std::ofstream file(out, std::ios::binary);
     file << "P6\n" << xtr::width << ' ' << xtr::screen_height << "\n255\n";
     for (const auto colour : screen) {
-        const char rgb[]{static_cast<char>(colour >> 16), static_cast<char>(colour >> 8),
-                         static_cast<char>(colour)};
-        file.write(rgb, sizeof rgb);
+        const auto rgb = screen_rgb(colour);
+        file.write(rgb.data(), rgb.size());
     }
     if (!file) throw std::runtime_error("Could not write frontend screen " + out.string());
+}
+
+void digest_frames(std::ostream& out, unsigned field, const xtr::Screen& screen, std::span<const u8> road) {
+    // FNV-1a of each frame's pixels, in the same order as the raw captures.
+    constexpr std::uint64_t offset = UINT64_C(0xcbf29ce484222325);
+    auto byte = [](std::uint64_t hash, u8 data) { return (hash ^ data) * UINT64_C(0x100000001b3); };
+    std::uint64_t rgb = offset;
+    for (const auto colour : screen)
+        for (unsigned char channel : screen_rgb(colour)) rgb = byte(rgb, channel);
+    out << std::dec << field << ' ' << std::hex << rgb;
+    if (!road.empty()) {
+        std::uint64_t indexed = offset;
+        for (const auto pixel : road) indexed = byte(indexed, pixel);
+        out << ' ' << indexed;
+    }
+    out << '\n';
+    if (!out) throw std::runtime_error("Could not write FrontEnd frame digests");
 }
 
 unsigned number(const char* value) {
@@ -2005,7 +1802,11 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     unsigned i = 0, race_presents = 0;
     std::optional<SdlView> view;
     if (present) view.emplace();
-    std::ofstream audio, music_audio, music_state;
+    std::ofstream audio, music_audio, music_state, frame_digests;
+    if (std::getenv("XTR_TEST_FRAME_DIGESTS")) {
+        frame_digests.open(output / "frame-digests.txt");
+        if (!frame_digests) throw std::runtime_error("Could not open FrontEnd frame digests");
+    }
     bool capture_tiles = std::getenv("XTR_TEST_TRACK_TILES") != nullptr;
     bool capture_sound_bank = std::getenv("XTR_TEST_COURSE_SOUND") != nullptr;
     const bool capture_projection = std::getenv("XTR_TEST_RACE_PROJECTION") != nullptr;
@@ -2118,12 +1919,16 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                     frontend.save_race_object_witnesses(output, field);
                     frontend.save_race_effect_witness(output / ("effects-" + std::to_string(field) + ".bin"));
                 }
-                frontend.save_race_frame(output / ("road-" + std::to_string(field) + ".idx"));
+                if (!frame_digests.is_open())
+                    frontend.save_race_frame(output / ("road-" + std::to_string(field) + ".idx"));
                 frontend.save_race_telemetry(output / ("race-" + std::to_string(field) + ".json"));
             } else {
                 frontend.save_track_witness(output / ("track-" + std::to_string(field) + ".bin"));
             }
-            screenshot(output / ("frame-" + std::to_string(field) + ".ppm"), screen);
+            if (frame_digests.is_open())
+                digest_frames(frame_digests, field, screen,
+                              frontend.race_started() ? frontend.race_frame() : std::span<const u8>{});
+            else screenshot(output / ("frame-" + std::to_string(field) + ".ppm"), screen);
             std::printf("Field %u, state %u, callback $%08x, menu $%08x, PC $%08x\n", field,
                         frontend.state(), frontend.callback(), frontend.menu(), frontend.pc());
             ++i;

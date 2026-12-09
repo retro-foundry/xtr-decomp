@@ -32,7 +32,7 @@ add_library(xtr_race_rules STATIC
     src/race_throttle.c src/race_surface.c src/race_driving.c src/race_motion.c src/race_car_motion.c src/race_car_tick.c
     src/race_car_recovery.c src/race_recovery_update.c
     src/race_ground.c src/race_wall.c src/race_driver_notice.c src/race_extra_view.c src/race_control_scan.c
-    src/race_start_signal.c src/race_match_control.c src/race_hud.c src/race_pause.c src/race_ui_step.c
+    src/race_dispatch.c src/race_start_signal.c src/race_match_control.c src/race_hud.c src/race_pause.c src/race_ui_step.c
     src/race_display_scratch.c src/race_display_config.c
     src/race_car_contact.c src/race_car_impulse.c src/race_vehicle_contact.c src/race_random.c src/race_ai.c
     src/race_ai_route.c src/race_driver_input.c src/race_drivers.c src/race_view_pose.c src/race_backdrop.c

@@ -1,5 +1,7 @@
 #include "native_storage.h"
 #include "race_loop.h"
+#include "race_dispatch.h"
+#include "race_match_control.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -186,6 +188,51 @@ static void check_publication(Fixture *f)
     CHECK(f->inputs == 3 && f->frame.a[7] == STACK);
 }
 
+static uint8_t *dispatch_span(void *context, uint32_t at, uint32_t size)
+{
+    uint8_t *span = xtr_storage_write_span(&((Fixture *)context)->data, at, size);
+    CHECK(span);
+    return span;
+}
+
+static XtrEffectMemory dispatch_memory(void *context)
+{
+    return (XtrEffectMemory){context, dispatch_span, 0x8e2d7c, 0, 0x8e38bc};
+}
+
+static void check_dispatch(Fixture *fixture)
+{
+    XtrCallbackState *f = &fixture->frame;
+    const XtrRaceDispatch dispatch = {.context = fixture, .frame = f, .effects = dispatch_memory};
+    *f = (XtrCallbackState){.a = {[7] = STACK - 1}, .pc = 0x91d42e};
+    XtrRaceDispatchResult r = xtr_race_dispatch(&dispatch);
+    CHECK(r.next == XTR_RACE_NOT_HANDLED && !r.fault.reason && f->pc == 0x91d42e);
+
+    f->pc = XTR_MATCH_COUNTDOWN;
+    f->d[0] = 6;
+    r = xtr_race_dispatch(&dispatch);
+    CHECK(r.fault.reason && r.fault.address == XTR_MATCH_COUNTDOWN && f->a[7] == STACK - 1);
+
+    f->pc = 0x91dbf6;
+    r = xtr_race_dispatch(&dispatch);
+    CHECK(!r.fault.reason && r.next == XTR_RACE_POP_PACKED && f->a[7] == STACK - 1);
+
+    f->pc = 0x91cd50;
+    f->d[0] = 1;
+    f->x = f->n = f->v = f->c = 1;
+    write32(fixture, 0x91cd88, 0x01020304);
+    r = xtr_race_dispatch(&dispatch);
+    CHECK(!r.fault.reason && r.next == XTR_RACE_POP_ALIGNED && f->a[7] == STACK - 1);
+    CHECK(f->d[0] == 0 && f->z && !f->x && !f->n && !f->v && !f->c);
+    CHECK(read32(fixture, 0x91cd88) == 0x02040608);
+
+    f->pc = XTR_MATCH_CLOCK;
+    write32(fixture, STACK - 1, MENU_CONTINUATION);
+    r = xtr_race_dispatch(&dispatch);
+    CHECK(!r.fault.reason && r.next == XTR_RACE_CONTINUE);
+    CHECK(f->pc == MENU_CONTINUATION && f->a[7] == STACK + 3);
+}
+
 int main(void)
 {
     Fixture fixture = {0};
@@ -195,7 +242,8 @@ int main(void)
     };
     check_order(&fixture);
     check_publication(&fixture);
+    check_dispatch(&fixture);
     xtr_storage_destroy(&fixture.data);
-    puts("Race field ordering, paused audio, render wait and handoff passed");
+    puts("Race field ordering, dispatch continuations, paused audio, render wait and handoff passed");
     return EXIT_SUCCESS;
 }

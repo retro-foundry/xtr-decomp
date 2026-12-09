@@ -69,6 +69,12 @@ The bundle excludes emulator captures, saves, the source LHA and ROMs.
 `python scripts/stage_course_layouts.py --check` verifies the layout
 indices against the bundled originals and their receipts.
 
+For deterministic CLI replays, set `XTR_TEST_FRAME_DIGESTS=1` to write
+`frame-digests.txt` instead of the PPM and indexed road images. Each line
+contains the field number and the hexadecimal FNV-1a 64 digest of the
+composed RGB bytes, followed by the indexed road digest when a race frame
+is available. Timing, telemetry and other requested captures are unchanged.
+
 ## Current playable scope
 
 The baseline covers the one-player Three Wheeler Tortoise Cup through its
