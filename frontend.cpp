@@ -33,6 +33,7 @@
 #include "race_item_contact_abi.hpp"
 #include "race_track_contact_abi.hpp"
 #include "race_car_motion_abi.hpp"
+#include "race_car_recovery_abi.hpp"
 #include "race_arena_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
@@ -4462,6 +4463,21 @@ private:
             return true;
         case xtr::car_flight: case xtr::car_land_bounce:
             xtr::update_car_flight(cpu_, race_effect_memory()); return true;
+        case xtr::recovery_rise: case xtr::recovery_wait: case xtr::recovery_delay:
+            xtr::update_recovery_hold(cpu_, race_effect_memory()); return true;
+        case xtr::recovery_begin:
+            race_phase(0x917ddc, xtr::recovery_item_cleared);
+            xtr::begin_track_return(cpu_, race_effect_memory()); return true;
+        case xtr::recovery_travel:
+            xtr::update_return_travel(cpu_, race_effect_memory()); return true;
+        case xtr::recovery_drop:
+            if (!xtr::update_return_drop(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR car descent state", cpu_.pc};
+            return true;
+        case xtr::recovery_hazard:
+            if (!xtr::update_hazard_recovery(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR hazard effect state", cpu_.pc};
+            return true;
         case xtr::car_spin: xtr::update_car_spin(cpu_, race_effect_memory()); return true;
         case xtr::car_reset_mode: xtr::reset_car_motion_mode(cpu_, race_effect_memory()); return true;
         case xtr::car_contact_dispatch:

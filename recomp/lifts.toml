@@ -110,6 +110,13 @@ spans = [{start = 0x91633e, end = 0x9163d2}, {start = 0x91666e, end = 0x9166b0},
 entries = [0x91633e, 0x916360, 0x916398, 0x91666e, 0x916700, 0x916eb6]
 
 [[lift]]
+name = "post-crash car recovery and return to track"
+source = "src/race_car_recovery.c"
+spans = [{start = 0x9163d2, end = 0x91666e}, {start = 0x9166b0, end = 0x9166e8},
+         {start = 0x9166f4, end = 0x916700}]
+entries = [0x9163d2, 0x9163e8, 0x9164a4, 0x916524, 0x916638, 0x9166b0, 0x9166f4]
+
+[[lift]]
 name = "car frame loop, steering-input dispatch and elapsed lap time"
 source = "src/race_car_motion.c"
 spans = [{start = 0x915224, end = 0x9152a4}, {start = 0x91703a, end = 0x91705a},

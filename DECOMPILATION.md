@@ -237,7 +237,23 @@ pause options and resumed on Turbo Nutter. A complete Floating City Single
 Race saved and reloaded its lap record and started Floating City 2. A
 separate DNF replay could exit, change course and retry without getting
 stuck on the previous track.
-The main translated fragment now contains 10,667 entries.
+The driver-loop batch took the main translated fragment to 10,667 entries.
+
+`src/race_car_recovery.c` replaces the hazard and post-crash waits,
+return target lookup, 75-field transfer, landing queue and recovery
+shield. Ranked races return to the authored checkpoint targets. Arenas
+use the original seven-way RNG draw. A car waits when a peer is already
+descending to the same checkpoint. On landing it staggers the next
+eligible car and resumes the ordinary bounce and wall-collision rules.
+The original item-clear routine still runs before the transfer.
+
+The oracle matched 24 complete transfers (12 arena starts), 112 wait
+or hazard steps and 132 descent steps. The Floating City replay crossed
+the old fault at field 11,793 and matched the whole return through the
+arrival in grounded mode at field 11,982. Road recovery, Season and Cup
+also matched their frames and PCM. All 46 tests, all three earlier race
+crash regressions and CU Land 2 Turbo Nutter pause/resume passed. The main
+translated fragment fell to 10,496 entries.
 
 ## Throttle, braking and reverse
 
