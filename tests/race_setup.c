@@ -34,6 +34,20 @@ static bool check_grid(void)
 
 int main(void)
 {
+    static const uint8_t stick[XTR_START_CONTROL_BYTES] = {3, 2, 1, 0, 4, 8, 1, 2, 16, 32, 64, 0, 2, 1};
+    static const uint8_t keys[XTR_START_CONTROL_BYTES] = {2, 0, 0, 1, 0x44, 0x45, 0x20, 0x21, 0x40};
+    const XtrStartControls socket = xtr_start_controls(stick, 2);
+    const XtrStartControls keyboard = xtr_start_controls(keys, 3);
+    uint32_t diagonal[4];
+    xtr_start_control_diagonals(socket.axes, diagonal);
+    if (socket.keyboard || socket.socket != 2 || socket.selector != 0xffff ||
+        socket.initial_mask != 0x00010000 || socket.buttons[1] != 0x00200000 ||
+        diagonal[0] != 0x00050000 || diagonal[3] != 0x000a0000 ||
+        !keyboard.keyboard || keyboard.initial_mask || keyboard.key_masks[4] != 0x10000000 ||
+        xtr_race_mode(1).mode != 1 || xtr_race_mode(4).mode != -1 ||
+        xtr_race_mode(2).special || !xtr_race_mode(3).special)
+        return EXIT_FAILURE;
+
     XtrRaceStartInputs input = {.home = 1, .computer = 7, .engine = 1, .wants_demo = true,
                                 .allow_race_items = true, .first_power_limit = 5, .second_power_limit = 7};
     XtrRaceStartRules rules = xtr_race_start_rules(input);

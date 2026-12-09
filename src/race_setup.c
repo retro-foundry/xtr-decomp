@@ -5,6 +5,53 @@ static int32_t signed_word(uint16_t value)
     return value < 0x8000u ? (int32_t)value : (int32_t)value - 65536;
 }
 
+XtrRaceMode xtr_race_mode(uint16_t menu_mode)
+{
+    /* $918c9a: modes 1, 2 and 4 select the standard Race rules.
+     * The other menu mode uses the normal race with its extra flag. */
+    switch (menu_mode) {
+    case 1: return (XtrRaceMode){1, false};
+    case 2: return (XtrRaceMode){0, false};
+    case 4: return (XtrRaceMode){-1, false};
+    default: return (XtrRaceMode){0, true};
+    }
+}
+
+XtrStartControls xtr_start_controls(const uint8_t raw[XTR_START_CONTROL_BYTES], unsigned slot)
+{
+    /* $918ed2: one byte lane per player in the shared device word.
+     * Device 2 supplies five raw keys. Devices 0, 1, 3 and 4 use the
+     * four socket tables, with 3 and 4 sharing a selector. */
+    XtrStartControls control = {0};
+    if (slot >= XTR_START_CONTROLLERS)
+        return control;
+    const unsigned lane = slot * 8u;
+    control.initial_mask = raw[2] ? UINT32_C(1) << lane : 0;
+    if (raw[0] == 2) {
+        control.keyboard = true;
+        for (unsigned key = 0; key < 5; ++key)
+            control.key_masks[key] = UINT32_C(1) << (key + lane);
+    } else {
+        control.socket = raw[0] < 2 ? raw[0] : raw[0] == 3 ? 2 : 3;
+        const int32_t selector = raw[1] < 128 ? raw[1] : (int32_t)raw[1] - 256;
+        control.selector = control.socket < 2 ? (uint16_t)(selector - 1) : UINT16_MAX;
+        static const unsigned axis_bytes[] = {6, 7, 4, 5};
+        for (unsigned axis = 0; axis < 4; ++axis)
+            control.axes[axis] = (uint32_t)raw[axis_bytes[axis]] << lane;
+        for (unsigned button = 0; button < 6; ++button)
+            control.buttons[button] = (uint32_t)raw[8 + button] << lane;
+    }
+    return control;
+}
+
+void xtr_start_control_diagonals(const uint32_t axes[4], uint32_t diagonals[4])
+{
+    diagonals[0] = axes[0] | axes[2];
+    diagonals[1] = axes[1] | axes[2];
+    diagonals[2] = axes[0] | axes[3];
+    diagonals[3] = axes[1] | axes[3];
+}
+
 XtrRaceStartRules xtr_race_start_rules(XtrRaceStartInputs i)
 {
     /* $91934c: the starting field sets the two AI power thresholds.

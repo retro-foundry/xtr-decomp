@@ -36,6 +36,24 @@ typedef struct {
     uint16_t cell_x, cell_z, camera_cell_x, camera_cell_z;
 } XtrGridPlacement;
 
+enum { XTR_START_CONTROL_BYTES = 14, XTR_START_CONTROLLERS = 4 };
+
+typedef struct {
+    int16_t mode;
+    bool special;
+} XtrRaceMode;
+
+typedef struct {
+    uint32_t initial_mask;
+    bool keyboard;
+    uint8_t socket;
+    uint16_t selector;
+    uint32_t axes[4], buttons[6], key_masks[5];
+} XtrStartControls;
+
+XtrRaceMode xtr_race_mode(uint16_t menu_mode);
+XtrStartControls xtr_start_controls(const uint8_t raw[XTR_START_CONTROL_BYTES], unsigned slot);
+void xtr_start_control_diagonals(const uint32_t axes[4], uint32_t diagonals[4]);
 XtrRaceStartRules xtr_race_start_rules(XtrRaceStartInputs inputs);
 uint16_t xtr_course_surface_limit(uint16_t source);
 XtrStartGrid xtr_start_grid(XtrStartPose origin);

@@ -458,9 +458,16 @@ including Turbo Nutter in both Cup and Single Race. Arena and
 short-field arithmetic have C coverage where exercised by the unit
 tests, not a full original arena replay.
 
+The FrontEnd settings import at `$918c9a` also uses C. It brings in
+the original driver tuning, selects the race rules, initializes the
+two RNG streams and copies the previous lap records. The control map
+uses the original four byte lanes, raw key masks and joystick diagonals.
+The packed maps and lap records are part of the bytewise startup
+comparison, along with the car and course state.
+
 ## Still translated
 
-Most of the FrontEnd and track loader, the race setup and car simulation,
+Most of the FrontEnd, the rest of race initialization and car simulation,
 obstacle and special crash effects, Championship progression, and music logic
 still use original recompiled blocks. Each can move independently as its
 data and call boundaries are established. The source port is complete
