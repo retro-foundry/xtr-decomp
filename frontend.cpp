@@ -6,6 +6,7 @@
 #include "track_picker.h"
 #include "lap_record.h"
 #include "race_driving.h"
+#include "race_driver_notice.h"
 #include "race_vehicle_contact.h"
 #include "race_random.h"
 #include "race_ai.h"
@@ -25,10 +26,8 @@
 #include "race_items_abi.hpp"
 #include "race_item_contact_abi.hpp"
 #include "race_track_contact_abi.hpp"
-#include "race_car_motion_abi.hpp"
+#include "race_car_tick.h"
 #include "race_recovery_update.h"
-#include "race_driver_notice_abi.hpp"
-#include "race_extra_view_abi.hpp"
 #include "race_control_scan_abi.hpp"
 #include "race_start_signal_abi.hpp"
 #include "race_hud_abi.hpp"
@@ -1750,8 +1749,8 @@ private:
         if (runtime_.read16(0x8e1540) & 0x8000u)
             for (unsigned i = 0; i < count; ++i)
                 write_start_pose(cars + stride * i, xtr_start_pose(authored_pose(i)));
-        if (!xtr::prepare_extra_view(cpu_, race_effect_memory()))
-            throw FatalError{"invalid XTR opening camera", xtr::extra_view_setup};
+        if (!xtr_car_open_extra_view(&cpu_, race_effect_memory()))
+            throw FatalError{"invalid XTR opening camera", XTR_CAR_VIEW_SETUP};
     }
 
     void clear_race_dust() {
@@ -4458,37 +4457,19 @@ private:
         case 0x91601c: xtr::start_item_jump(cpu_, race_effect_memory()); return true;
         case 0x9160f0: xtr::tick_item_jump(cpu_, race_effect_memory()); return true;
         case 0x91603e: xtr::start_held_marker(cpu_, race_effect_memory()); return true;
-        case xtr::car_frame_start:
-            switch (xtr::begin_car_frame(cpu_, race_effect_memory())) {
-            case xtr::CarFrameStatus::error: throw FatalError{"invalid XTR car roster", cpu_.pc};
-            case xtr::CarFrameStatus::finished: cpu_.pc = pop_data32(runtime_, cpu_); break;
-            case xtr::CarFrameStatus::running: break;
+        case XTR_CAR_FIELD_BEGIN: case XTR_CAR_DRIVER_BEGIN: case XTR_CAR_DRIVER_END:
+        case XTR_CAR_FIELD_END: case XTR_CAR_FIELD_PROGRESS: case XTR_CAR_VIEW_TICK:
+        case XTR_DRIVE_MOTION: case XTR_CAR_FLIGHT: case XTR_CAR_LAND_BOUNCE:
+        case XTR_CAR_SPIN_TICK: case XTR_CAR_MODE_CLEAR: case XTR_CAR_WRONG_WAY:
+            switch (xtr_car_tick(&cpu_, race_effect_memory())) {
+            case XTR_CAR_TICK_OK: return true;
+            case XTR_CAR_TICK_BAD_ROSTER: throw FatalError{"invalid XTR car roster", cpu_.pc};
+            case XTR_CAR_TICK_BAD_DRIVER: throw FatalError{"invalid XTR driver index", cpu_.pc};
+            case XTR_CAR_TICK_BAD_MOTION: throw FatalError{"invalid XTR car motion phase", cpu_.pc};
+            case XTR_CAR_TICK_BAD_NOTICE: throw FatalError{"invalid XTR wrong-way notice slot", cpu_.pc};
+            case XTR_CAR_TICK_BAD_VIEW: throw FatalError{"invalid XTR extra view", cpu_.pc};
+            default: throw FatalError{"invalid XTR car entry", cpu_.pc};
             }
-            return true;
-        case xtr::car_driver_start:
-            if (!xtr::prepare_car_driver(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR driver index", cpu_.pc};
-            push_data32(runtime_, cpu_, cpu_.d[7]);
-            return true;
-        case xtr::car_driver_end:
-            xtr::finish_car_driver(cpu_, race_effect_memory(), pop_data32(runtime_, cpu_));
-            return true;
-        case xtr::car_frame_end: case xtr::car_frame_progress:
-            switch (xtr::finish_car_frame(cpu_, race_effect_memory())) {
-            case xtr::CarFrameStatus::error: throw FatalError{"invalid XTR extra view", cpu_.pc};
-            case xtr::CarFrameStatus::finished: cpu_.pc = pop_data32(runtime_, cpu_); break;
-            case xtr::CarFrameStatus::running: break;
-            }
-            return true;
-        case xtr::extra_view_entry:
-            if (!xtr::update_extra_view(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR extra view", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case xtr::wrong_way_entry:
-            if (!xtr::update_wrong_way(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR wrong-way notice slot", cpu_.pc};
-            return true;
         case xtr::scan_race_controls_entry: {
             XtrControlSignals signals{.pot_lines = 0xffff, .parallel_lines = 0xff};
             for (unsigned socket = 0; socket < 2; ++socket) {
@@ -4512,12 +4493,6 @@ private:
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         }
-        case xtr::car_motion_dispatch:
-            if (!xtr::dispatch_car_motion(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR car motion phase", cpu_.pc};
-            return true;
-        case xtr::car_flight: case xtr::car_land_bounce:
-            xtr::update_car_flight(cpu_, race_effect_memory()); return true;
         case XTR_RECOVERY_LIFT: case XTR_RECOVERY_WAIT_PHASE: case XTR_RECOVERY_DELAY_PHASE:
         case XTR_RECOVERY_BEGIN: case XTR_RECOVERY_TRAVEL: case XTR_RECOVERY_DROP: case XTR_RECOVERY_HAZARD: {
             static constexpr XtrRecoveryEffects effects{
@@ -4537,8 +4512,6 @@ private:
                 throw FatalError{"invalid XTR recovery item state", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case xtr::car_spin: xtr::update_car_spin(cpu_, race_effect_memory()); return true;
-        case xtr::car_reset_mode: xtr::reset_car_motion_mode(cpu_, race_effect_memory()); return true;
         case XTR_DRIVE_ACCELERATE: case XTR_DRIVE_BRAKE: case XTR_DRIVE_STEER_LEFT: case XTR_DRIVE_STEER_RIGHT:
         case XTR_DRIVE_ACCELERATE_LEFT: case XTR_DRIVE_ACCELERATE_RIGHT:
         case XTR_DRIVE_BRAKE_LEFT: case XTR_DRIVE_BRAKE_RIGHT:

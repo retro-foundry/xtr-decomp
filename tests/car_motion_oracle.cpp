@@ -1,10 +1,10 @@
 #include "blocks.hpp"
 #include "native_frame_oracle.hpp"
 #include "program_image.hpp"
-#include "race_car_motion_abi.hpp"
+#include "race_car_tick.h"
+#include "race_driving.h"
 #include "race_recovery_update.h"
-#include "race_driver_notice_abi.hpp"
-#include "race_extra_view_abi.hpp"
+#include "race_extra_view.h"
 #include "race_items_abi.hpp"
 #include "race_vehicle_contact.h"
 #include "amiga_recomp/fragment_68020.hpp"
@@ -127,8 +127,13 @@ void compare(Fixture& original, Fixture& native, const M68kState& expected,
     }
 }
 
+void step_car(M68kState& state, XtrEffectMemory memory) {
+    check(run_native_frame(state, [&](auto* frame) { return xtr_car_tick(frame, memory); }) == XTR_CAR_TICK_OK,
+          "Native rejected an authored car state");
+}
+
 void check_dispatch(Fixture& original, Fixture& native) {
-    constexpr u32 entry = xtr::car_motion_dispatch;
+    constexpr u32 entry = XTR_DRIVE_MOTION;
     constexpr std::array<u32, 24> routes{0x916704, 0x916704, 0x916704, 0x916704, 0x916704,
         0x916704, 0x916704, 0x916704, 0x916704, 0x916704, 0x9166e8, 0x91666e, 0x916360,
         0, 0, 0, 0, 0, 0x916524, 0x9166f4, 0x916638, 0x9164a4, 0x9166b0, 0x9163d2};
@@ -142,7 +147,7 @@ void check_dispatch(Fixture& original, Fixture& native) {
             original.ram.write16(car + 4, static_cast<u16>(mode));
             native.ram.write16(car + 4, static_cast<u16>(mode));
             original.run_to(expected, {routes[mode]});
-            check(xtr::dispatch_car_motion(actual, native.memory), "Native refused an authored car mode");
+            step_car(actual, native.memory);
             compare(original, native, expected, actual, entry, count++);
         }
     }
@@ -151,7 +156,7 @@ void check_dispatch(Fixture& original, Fixture& native) {
 
 void check_flight(Fixture& original, Fixture& native) {
     struct FlightCase { u16 height, velocity, phase; bool direct; u32 route; };
-    constexpr u32 traction = xtr::car_traction, airborne = XTR_VEHICLE_PROPOSE, landed = xtr::car_reset_mode;
+    constexpr u32 traction = XTR_DRIVE_SURFACE, airborne = XTR_VEHICLE_PROPOSE, landed = XTR_CAR_MODE_CLEAR;
     constexpr std::array cases{
         FlightCase{0, 0, 0, false, traction}, FlightCase{474, 37, 0, false, traction},
         FlightCase{475, 37, 0, false, airborne}, FlightCase{900, 18, 0, false, airborne},
@@ -166,7 +171,7 @@ void check_flight(Fixture& original, Fixture& native) {
     unsigned count = 0, rebounds = 0, traction_steps = 0, glides = 0, rests = 0;
     for (const auto c : cases)
         for (unsigned variation = 0; variation < 8; ++variation) {
-            const u32 entry = c.direct ? xtr::car_land_bounce : xtr::car_flight;
+            const u32 entry = c.direct ? XTR_CAR_LAND_BOUNCE : XTR_CAR_FLIGHT;
             auto expected = original.initialize(entry, count);
             auto actual = native.initialize(entry, count);
             for (auto* fixture : {&original, &native}) {
@@ -176,7 +181,7 @@ void check_flight(Fixture& original, Fixture& native) {
                 fixture->ram.write8(car + 0xb4, static_cast<u8>(variation + 20));
             }
             original.run_to(expected, {traction, airborne, landed});
-            xtr::update_car_flight(actual, native.memory);
+            step_car(actual, native.memory);
             check(expected.pc == c.route, "Flight fixture missed intended branch");
             compare(original, native, expected, actual, entry, count++);
             const bool bounced = expected.pc == airborne && original.ram.read8(car + 0xb4) == 5;
@@ -195,21 +200,21 @@ void check_spin_and_contact(Fixture& original, Fixture& native) {
     for (const u32 speed : {0u, 0x1ffu, 0x200u, 0x1a23u, 0xb3aa9u, 0x80000001u})
         for (const u32 heading : {0u, 0x150u, 0xb3ff8u, 0x7ffffffeu})
             for (const u16 reverse : {0, 0xffff}) {
-                auto expected = original.initialize(xtr::car_spin, spins);
-                auto actual = native.initialize(xtr::car_spin, spins);
+                auto expected = original.initialize(XTR_CAR_SPIN_TICK, spins);
+                auto actual = native.initialize(XTR_CAR_SPIN_TICK, spins);
                 for (auto* fixture : {&original, &native}) {
                     fixture->ram.write32(car + 6, speed);
                     fixture->ram.write16(car + 0xa, reverse);
                     fixture->ram.write32(car + 0x5c, heading);
                 }
-                original.run_to(expected, {xtr::car_reset_mode, xtr::car_traction});
-                xtr::update_car_spin(actual, native.memory);
-                compare(original, native, expected, actual, xtr::car_spin, spins++);
-                if (expected.pc == xtr::car_reset_mode) {
+                original.run_to(expected, {XTR_CAR_MODE_CLEAR, XTR_DRIVE_SURFACE});
+                step_car(actual, native.memory);
+                compare(original, native, expected, actual, XTR_CAR_SPIN_TICK, spins++);
+                if (expected.pc == XTR_CAR_MODE_CLEAR) {
                     ++ends;
-                    original.run_to(expected, {xtr::car_traction});
-                    xtr::reset_car_motion_mode(actual, native.memory);
-                    compare(original, native, expected, actual, xtr::car_reset_mode, spins);
+                    original.run_to(expected, {XTR_DRIVE_SURFACE});
+                    step_car(actual, native.memory);
+                    compare(original, native, expected, actual, XTR_CAR_MODE_CLEAR, spins);
                     check(native.ram.read16(car + 4) == 0, "Spin did not restore ground mode");
                 }
             }
@@ -239,8 +244,8 @@ void check_car_loop(Fixture& original, Fixture& native) {
     for (const u16 locked : {0, 1, 2, 0xffff})
         for (const u16 drivers : {1, 3, 8})
             for (const u32 clock : {0u, 100u, 0x7fffffffu, 0xffffffffu}) {
-                auto expected = original.initialize(xtr::car_frame_start, frames);
-                auto actual = native.initialize(xtr::car_frame_start, frames);
+                auto expected = original.initialize(XTR_CAR_FIELD_BEGIN, frames);
+                auto actual = native.initialize(XTR_CAR_FIELD_BEGIN, frames);
                 for (auto* fixture : {&original, &native}) {
                     fixture->ram.write16(finish_request, locked);
                     fixture->ram.write16(driver_count, drivers);
@@ -248,13 +253,11 @@ void check_car_loop(Fixture& original, Fixture& native) {
                 }
                 original.runtime.push32(expected, stop);
                 native.runtime.push32(actual, stop);
-                original.run_to(expected, {xtr::car_driver_start, stop});
-                const auto result = xtr::begin_car_frame(actual, native.memory);
-                check(result != xtr::CarFrameStatus::error, "Authored car roster was rejected");
-                if (result == xtr::CarFrameStatus::finished) actual.pc = native.runtime.pop32(actual);
+                original.run_to(expected, {XTR_CAR_DRIVER_BEGIN, stop});
+                step_car(actual, native.memory);
                 check((expected.pc == stop) == (locked == 1), "Car frame fixture missed the exit gate");
                 denied_frames += expected.pc == stop;
-                compare(original, native, expected, actual, xtr::car_frame_start, frames++);
+                compare(original, native, expected, actual, XTR_CAR_FIELD_BEGIN, frames++);
             }
 
     constexpr std::array<u32, 16> routes = {0x915646, 0x9152a4, 0x915304, 0x915304, 0x915362, 0x91548a,
@@ -264,8 +267,8 @@ void check_car_loop(Fixture& original, Fixture& native) {
             for (const u16 finished : {0, 1, 0xffff})
                 for (const u16 notice : {0, 0xffff})
                     for (unsigned mask = 0; mask < 32; ++mask) {
-                        auto expected = original.initialize(xtr::car_driver_start, inputs);
-                        auto actual = native.initialize(xtr::car_driver_start, inputs);
+                        auto expected = original.initialize(XTR_CAR_DRIVER_BEGIN, inputs);
+                        auto actual = native.initialize(XTR_CAR_DRIVER_BEGIN, inputs);
                         const auto index = (inputs / 3 + mask) % 8;
                         expected.d[7] = actual.d[7] = (actual.d[7] & 0xffff0000u) | index;
                         for (auto* fixture : {&original, &native}) {
@@ -279,9 +282,8 @@ void check_car_loop(Fixture& original, Fixture& native) {
                         const bool must_force = mode > 12 || (mode == 12 && clearance != 0xffff && clearance > 3);
                         const auto next = must_force ? 0x916246 : routes[finished == 0xffff ? 0 : mask & 15u];
                         original.run_to(expected, {next});
-                        check(xtr::prepare_car_driver(actual, native.memory), "Authored driver input index was rejected");
-                        native.runtime.push32(actual, actual.d[7]);
-                        compare(original, native, expected, actual, xtr::car_driver_start, inputs++);
+                        step_car(actual, native.memory);
+                        compare(original, native, expected, actual, XTR_CAR_DRIVER_BEGIN, inputs++);
                         check(original.ram.read32(expected.a[7]) == native.ram.read32(actual.a[7]), "Driver counter stack differs");
                         const bool requested = original.ram.read16(finish_request) == 1;
                         check(requested == (finished == 0xffff && notice == 0xffff && (mask & 0x10u)),
@@ -294,8 +296,8 @@ void check_car_loop(Fixture& original, Fixture& native) {
         for (const u16 lap : {0, 1, 0xffff})
             for (const u16 finished : {0, 1, 0xffff})
                 for (const u16 clock : {0, 0x7ffd, 0x7ffe, 0x7fff, 0xfffb, 0xfffe, 0xffff}) {
-                    auto expected = original.initialize(xtr::car_driver_end, laps);
-                    auto actual = native.initialize(xtr::car_driver_end, laps);
+                    auto expected = original.initialize(XTR_CAR_DRIVER_END, laps);
+                    auto actual = native.initialize(XTR_CAR_DRIVER_END, laps);
                     const u32 saved = 0x536f0000u | remaining;
                     for (auto* fixture : {&original, &native}) {
                         fixture->ram.write16(car + 0xa2, lap);
@@ -304,9 +306,9 @@ void check_car_loop(Fixture& original, Fixture& native) {
                     }
                     original.runtime.push32(expected, saved);
                     native.runtime.push32(actual, saved);
-                    original.run_to(expected, {xtr::car_driver_start, xtr::car_frame_end});
-                    xtr::finish_car_driver(actual, native.memory, native.runtime.pop32(actual));
-                    compare(original, native, expected, actual, xtr::car_driver_end, laps++);
+                    original.run_to(expected, {XTR_CAR_DRIVER_BEGIN, XTR_CAR_FIELD_END});
+                    step_car(actual, native.memory);
+                    compare(original, native, expected, actual, XTR_CAR_DRIVER_END, laps++);
                     capped += original.ram.read16(car + 0x9a) == 0xfffc;
                 }
     check(denied_frames && exit_edges && forced && capped, "Car loop fixtures missed an exit, forced input or elapsed-clock clamp");
@@ -436,7 +438,7 @@ void check_recovery_holds(Fixture& original, Fixture& native) {
 }
 
 void check_recovery_drop(Fixture& original, Fixture& native) {
-    constexpr u32 tail = XTR_RECOVERY_DRIVER_TAIL, landing = xtr::car_land_bounce;
+    constexpr u32 tail = XTR_RECOVERY_DRIVER_TAIL, landing = XTR_CAR_LAND_BOUNCE;
     struct DropCase { u16 height, velocity; bool human, peer; u32 end; };
     const std::array cases{
         DropCase{0x1903, 0, false, false, tail}, DropCase{0x1901, 0xfff1, true, true, tail},
@@ -488,7 +490,7 @@ constexpr u32 local_split = 0x8e1416, local_first = 0x8e1418;
 unsigned run_original_wrong_way(Fixture& fixture, M68kState& cpu) {
     unsigned calls = 0;
     for (unsigned i = 0; i < 512; ++i) {
-        if (cpu.pc == xtr::car_driver_end) return calls;
+        if (cpu.pc == XTR_CAR_DRIVER_END) return calls;
         if (cpu.pc == 0x91ca64 || cpu.pc == 0x91cad0) {
             // Compare the original warning logic through the existing SDL
             // record seam. Legacy sprite-strip draws are not part of SDL.
@@ -516,8 +518,8 @@ unsigned run_original_wrong_way(Fixture& fixture, M68kState& cpu) {
 
 unsigned check_wrong_way_step(Fixture& original, Fixture& native, M68kState expected, M68kState actual, unsigned sample) {
     const auto action = run_original_wrong_way(original, expected);
-    check(xtr::update_wrong_way(actual, native.memory), "Native wrong-way refused an authored notice slot");
-    compare(original, native, expected, actual, xtr::wrong_way_entry, sample);
+    step_car(actual, native.memory);
+    compare(original, native, expected, actual, XTR_CAR_WRONG_WAY, sample);
     check(std::equal(original.ram.host_ptr(notice_slots), original.ram.host_ptr(notice_slots) + 64,
                      native.ram.host_ptr(notice_slots)), "Wrong-way display record differs");
     return action;
@@ -555,8 +557,8 @@ void check_wrong_way(Fixture& original, Fixture& native) {
                 for (const u16 clock : {0, 1, 2, 0xffff, 0x8000})
                     for (const u16 visible : {0xffff, 10, 6})
                         for (unsigned guard = 0; guard < 7; ++guard) {
-                            auto expected = original.initialize(xtr::wrong_way_entry, cases);
-                            auto actual = native.initialize(xtr::wrong_way_entry, cases);
+                            auto expected = original.initialize(XTR_CAR_WRONG_WAY, cases);
+                            auto actual = native.initialize(XTR_CAR_WRONG_WAY, cases);
                             for (auto* fixture : {&original, &native})
                                 initialize_wrong_way(*fixture, split_and_wrap, split_and_wrap, gap, phase, clock,
                                                      visible, guard, cases);
@@ -566,8 +568,8 @@ void check_wrong_way(Fixture& original, Fixture& native) {
                             if (guard && guard < 6) check(!action, "Gated fixture posted a wrong-way warning");
                         }
 
-    auto expected = original.initialize(xtr::wrong_way_entry, 0);
-    auto actual = native.initialize(xtr::wrong_way_entry, 0);
+    auto expected = original.initialize(XTR_CAR_WRONG_WAY, 0);
+    auto actual = native.initialize(XTR_CAR_WRONG_WAY, 0);
     for (auto* fixture : {&original, &native}) initialize_wrong_way(*fixture, false, false, 201, 0, 0, 0xffff, 0, 0);
     for (unsigned field = 200; field <= 277; ++field) {
         for (auto* fixture : {&original, &native}) {
@@ -647,16 +649,15 @@ void check_extra_view(Fixture& original, Fixture& native) {
         for (const u16 clock : {0, 1, 3, 0xffff})
             for (unsigned variant = 0; variant < 4; ++variant)
                 for (unsigned sample = 0; sample < 4; ++sample) {
-                    auto expected = original.initialize(xtr::extra_view_entry, calls);
-                    auto actual = native.initialize(xtr::extra_view_entry, calls);
+                    auto expected = original.initialize(XTR_CAR_VIEW_TICK, calls);
+                    auto actual = native.initialize(XTR_CAR_VIEW_TICK, calls);
                     initialize_extra(original, sample, mode, clock, variant);
                     initialize_extra(native, sample, mode, clock, variant);
                     original.runtime.push32(expected, done);
                     native.runtime.push32(actual, done);
                     original.run_to(expected, {done});
-                    check(xtr::update_extra_view(actual, native.memory), "Native refused a valid extra camera");
-                    actual.pc = native.runtime.pop32(actual);
-                    compare_view(original, native, expected, actual, xtr::extra_view_entry, calls++);
+                    step_car(actual, native.memory);
+                    compare_view(original, native, expected, actual, XTR_CAR_VIEW_TICK, calls++);
                     if (mode & 0x8000u) {
                         ++following;
                     } else {
@@ -676,19 +677,17 @@ void check_extra_view(Fixture& original, Fixture& native) {
         for (const u16 checkpoints : {0, 16})
             for (const u16 mode : {0xffff, 255, 0})
                 for (unsigned sample = 0; sample < 8; ++sample) {
-                    auto expected = original.initialize(xtr::car_frame_end, frames);
-                    auto actual = native.initialize(xtr::car_frame_end, frames);
+                    auto expected = original.initialize(XTR_CAR_FIELD_END, frames);
+                    auto actual = native.initialize(XTR_CAR_FIELD_END, frames);
                     for (auto* fixture : {&original, &native}) {
                         initialize_extra(*fixture, sample, mode, 1, sample % 4);
                         fixture->ram.write16(XTR_EXTRA_VIEW_CONFIG, enabled);
                         fixture->ram.write16(0x8e1f9e, checkpoints);
                         fixture->runtime.push32(fixture == &original ? expected : actual, done);
                     }
-                    original.run_to(expected, {done, xtr::race_progress});
-                    const auto state = xtr::finish_car_frame(actual, native.memory);
-                    check(state != xtr::CarFrameStatus::error, "Frame end refused a valid extra view");
-                    if (state == xtr::CarFrameStatus::finished) actual.pc = native.runtime.pop32(actual);
-                    compare_view(original, native, expected, actual, xtr::car_frame_end, frames++);
+                    original.run_to(expected, {done, 0x91758a});
+                    step_car(actual, native.memory);
+                    compare_view(original, native, expected, actual, XTR_CAR_FIELD_END, frames++);
                 }
     check(following && complete && neighbors && axis && diagonal, "Extra-view fixtures omitted a camera path");
     std::printf("%u extra camera updates (%u follow, %u full scans, %u neighbor scans) and %u frame ends matched\n",
@@ -699,15 +698,16 @@ void check_camera_start(Fixture& original, Fixture& native) {
     unsigned cases = 0;
     for (u16 views = 1; views <= XTR_RACE_MAX_LOCAL_VIEWS; ++views)
         for (unsigned sample = 0; sample < 32; ++sample) {
-            auto expected = original.initialize(xtr::extra_view_setup, sample);
-            auto actual = native.initialize(xtr::extra_view_setup, sample);
+            auto expected = original.initialize(XTR_CAR_VIEW_SETUP, sample);
+            auto actual = native.initialize(XTR_CAR_VIEW_SETUP, sample);
             for (auto* f : {&original, &native}) {
                 f->ram.write16(XTR_RACE_LOCAL_VIEWS, views);
                 initialize_extra(*f, sample * 2 + 1, 2, 0xf001, sample % 4);
             }
-            original.run_to(expected, {xtr::race_roster_setup});
-            check(xtr::prepare_extra_view(actual, native.memory), "Native rejected the opening camera");
-            compare_view(original, native, expected, actual, xtr::extra_view_setup, cases++);
+            original.run_to(expected, {XTR_CAR_ROSTER_SETUP});
+            check(run_native_frame(actual, [&](auto* frame) { return xtr_car_open_extra_view(frame, native.memory); }),
+                  "Native rejected the opening camera");
+            compare_view(original, native, expected, actual, XTR_CAR_VIEW_SETUP, cases++);
         }
     std::printf("%u opening camera setups matched across all local layouts\n", cases);
 }

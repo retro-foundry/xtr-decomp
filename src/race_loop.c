@@ -1,4 +1,5 @@
 #include "race_loop.h"
+#include "race_car_tick.h"
 #include "race_field.h"
 
 enum {
@@ -194,7 +195,7 @@ static void play_field(const XtrRaceLoop *l)
     const uint16_t phase_after_updates = read16(l, START_PHASE);
     logic(f, 16, phase_after_updates);
     if ((int16_t)phase_after_updates > 0) phase(l, 0x91c926, 0x91d258);
-    else phase(l, 0x915224, 0x91d260); /* Cars and computer drivers. */
+    else phase(l, XTR_CAR_FIELD_BEGIN, 0x91d260); /* Cars and computer drivers. */
     stage(l, XTR_RACE_FIELD_RESULTS);
     f->a[6] = LEGACY_DISPLAY_TOKEN;
     phase(l, 0x91fdb6, 0x91d434);
