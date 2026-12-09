@@ -238,6 +238,19 @@ separate DNF replay could exit, change course and retry without getting
 stuck on the previous track.
 The driver-loop batch took the main translated fragment to 10,667 entries.
 
+The race controller sampler at `$911a8a` now runs in C. SDL supplies the
+same keyboard and primary joystick state as before. The C decoder packs
+the shared controls word and maintains the pause latch without sampling
+Amiga hardware during play. The original-code oracle matched 576 samples,
+including serial gamepad and parallel adapter inputs. Those extra input
+formats have oracle coverage, but SDL does not expose new local devices.
+
+All 47 tests passed. Paired Road Circuit pickup, Floating City recovery
+and Cup finish replays matched 632, 224 and 650 fields respectively,
+including PCM. The three known recovery faults, Road and Season powerups,
+and CU Land 2 Turbo Nutter pause and resume checks also passed. The main
+translated fragment fell from 10,283 to 10,202 entries.
+
 `src/race_car_recovery.c` replaces the hazard and post-crash waits,
 return target lookup, 75-field transfer, landing queue and recovery
 shield. Ranked races return to the authored checkpoint targets. Arenas

@@ -180,6 +180,11 @@ source = "src/launch_input.c"
 spans = [{start = 0x91c942, end = 0x91c97e}]
 
 [[lift]]
+name = "keyboard, joystick and optional pad control sampling"
+source = "src/race_control_scan.c"
+spans = [{start = 0x911a8a, end = 0x911dcc}]
+
+[[lift]]
 name = "race controller routing and timed steering reversal"
 source = "src/race_driver_input.c"
 spans = [{start = 0x913548, end = 0x9135f6}, {start = 0x9139dc, end = 0x913a62}]

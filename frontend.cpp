@@ -36,6 +36,7 @@
 #include "race_car_recovery_abi.hpp"
 #include "race_driver_notice_abi.hpp"
 #include "race_extra_view_abi.hpp"
+#include "race_control_scan_abi.hpp"
 #include "race_arena_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
@@ -4466,6 +4467,15 @@ private:
             if (!xtr::update_wrong_way(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR wrong-way notice slot", cpu_.pc};
             return true;
+        case xtr::scan_race_controls_entry: {
+            const XtrControlSignals signals{
+                .joystick = {0, race_input_.joystick}, .fire = {false, race_input_.fire},
+                .pot_lines = 0xffff, .parallel_lines = 0xff,
+            };
+            xtr::sample_race_controls(cpu_, race_effect_memory(), signals);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        }
         case 0x9152a4: tick_throttle(true, 0x915646); return true;
         case 0x915304: tick_throttle(false, 0x915646); return true;
         case 0x91548a: tick_throttle(true, 0x915362); return true;

@@ -49,7 +49,7 @@ def verify_lifts(generated):
 
 def build_race_rules_oracle(arecomp, build, contract):
     # Compile the original effect and item routines from the checked Race bank.
-    ranges = ((0x9134a0, 0x913548), (0x913e20, 0x913e94), (0x913f36, 0x913fac),
+    ranges = ((0x911a8a, 0x911dcc), (0x9134a0, 0x913548), (0x913e20, 0x913e94), (0x913f36, 0x913fac),
               (0x9141ae, 0x9149aa), (0x914a1e, 0x91520c),
               (0x915210, 0x9152a4),
               (0x915646, 0x9161e2), (0x916246, 0x9162d8), (0x9168ea, 0x916b24), (0x916c24, 0x916cd4),
@@ -142,7 +142,8 @@ def build_native(args):
              'xtr_race_setup_test', 'xtr_race_heap_test', 'xtr_race_lifecycle_test',
              'xtr_race_field_test', 'xtr_race_palette_test', 'xtr_race_object_motion_test',
              'xtr_race_effects_test', 'xtr_projectile_oracle_test', 'xtr_item_oracle_test',
-             'xtr_arena_oracle_test', 'xtr_track_contact_oracle_test', 'xtr_car_motion_oracle_test'] if args.test else []
+             'xtr_arena_oracle_test', 'xtr_track_contact_oracle_test', 'xtr_car_motion_oracle_test',
+             'xtr_control_scan_oracle_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:
