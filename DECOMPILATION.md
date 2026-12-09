@@ -37,6 +37,29 @@ Use `scripts/verify_lift_replay.py --help` to rerun the field comparison
 with a pre-lift executable and the same project tape. Keep verification
 output under the ignored native build directory.
 
+## In-race HUD
+
+`src/race_hud.c` replaces the complete HUD update rooted at `$91ddf2`.
+Ranked views update lap times, laps, positions and item blink. Arena
+views update the individual and aggregate scores using the original
+roster-size layout table. The extra view, shared rank strip and cached
+values are updated in the same order. SDL continues to compose the
+visible HUD from chunky art. The C update also preserves the original
+RAM strips while surrounding display paths still use those buffers.
+
+The original-code oracle matched 576 fields, including 288 extra-view
+fields and 168 offset-roster fields. It compared the redraw state,
+roster caches, strip bytes and the live caller handoff. The arena and
+multi-view fixtures do not qualify live multiplayer.
+
+All 49 tests passed. Paired Road Circuit, Floating City, Season and Cup
+replays matched 5,057, 1,793, 3,609 and 1,141 artifacts, including PCM.
+Both Season openings, the CU Land 2 Turbo Nutter pause sweep, the three
+known crash replays and the five-lap Single Race save, reload and next
+race passed. Over the Cup replay through the trophy and menu return,
+translated block executions fell from 22.17 million to 5.90 million.
+The main fragment fell from 10,081 to 9,736 entries.
+
 ## Race power-ups
 
 `race_ports.hpp` routes Fire to the same original joystick as the SDL

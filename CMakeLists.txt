@@ -24,7 +24,7 @@ add_library(xtr_race_rules STATIC
     src/launch_input.c src/race_clock.c src/lap_record.c src/race_sfx.c src/race_steering.c
     src/race_throttle.c src/race_surface.c src/race_motion.c src/race_car_motion.c src/race_car_recovery.c
     src/race_ground.c src/race_wall.c src/race_driver_notice.c src/race_extra_view.c src/race_control_scan.c
-    src/race_start_signal.c
+    src/race_start_signal.c src/race_hud.c
     src/race_car_contact.c src/race_car_impulse.c src/race_random.c src/race_ai.c
     src/race_ai_route.c src/race_driver_input.c src/race_view_pose.c src/race_backdrop.c
     src/race_projection.c src/race_raster.c src/race_scene.c src/race_sprite.c
@@ -152,7 +152,7 @@ if(XTR_BUILD_TESTS)
     target_include_directories(xtr_race_rules_oracle PUBLIC
       "${CMAKE_CURRENT_SOURCE_DIR}" "${XTR_RACE_RULES_ORACLE_DIR}/generated")
     target_link_libraries(xtr_race_rules_oracle PUBLIC amiga_recomp::runtime xtr_race_rules)
-    foreach(oracle_test projectile item arena track_contact car_motion control_scan start_signal)
+    foreach(oracle_test projectile item arena track_contact car_motion control_scan start_signal hud)
       add_executable(xtr_${oracle_test}_oracle_test tests/${oracle_test}_oracle.cpp)
       target_link_libraries(xtr_${oracle_test}_oracle_test PRIVATE xtr_race_rules_oracle)
       add_test(NAME xtr_${oracle_test}_oracle COMMAND xtr_${oracle_test}_oracle_test

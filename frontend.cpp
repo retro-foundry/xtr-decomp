@@ -38,6 +38,7 @@
 #include "race_extra_view_abi.hpp"
 #include "race_control_scan_abi.hpp"
 #include "race_start_signal_abi.hpp"
+#include "race_hud_abi.hpp"
 #include "race_arena_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
@@ -817,7 +818,7 @@ private:
         rebuild_road_projection();
         call(0x91aa58);
         call(0x917fde);
-        call(0x91ddf2);
+        call(xtr::race_hud_entry);
 
         cpu_.a[6] = 0xdff000;
         if (runtime_.read16(0x8e1414)) {
@@ -2228,7 +2229,7 @@ private:
             if (phase != 0xfffd)
                 race_phase(0x91c726, 0x91d16c);
             animate_course_palette();
-            race_phase(0x91ddf2, 0x91d174); // HUD state.
+            race_phase(xtr::race_hud_entry, 0x91d174);
             tick_race_notice_timer();
 
             cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | 3;
@@ -4246,6 +4247,11 @@ private:
             return true;
         case 0x91c726:
             tick_countdown();
+            return true;
+        case xtr::race_hud_entry:
+            if (!xtr::update_race_hud(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR race HUD roster", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x91dbf6:
             animate_course_palette();
