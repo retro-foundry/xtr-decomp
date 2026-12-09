@@ -103,6 +103,11 @@ source = "src/race_surface.c"
 spans = [{start = 0x916704, end = 0x9168ea}]
 
 [[lift]]
+name = "surface spray, tyre smoke and boost wakes"
+source = "src/race_effects.c"
+spans = [{start = 0x9168ea, end = 0x916b24}]
+
+[[lift]]
 name = "boost pads, ramps and track hazards"
 source = "src/race_ground.c"
 spans = [

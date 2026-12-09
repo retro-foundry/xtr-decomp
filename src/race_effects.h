@@ -59,10 +59,24 @@ typedef struct {
     uint16_t previous_last, heading;
 } XtrTrailEmission;
 
+typedef enum {
+    XTR_SPRAY_OPEN, XTR_SPRAY_SPEED_GATE, XTR_SPRAY_SLIP_GATE, XTR_SPRAY_PHASE_GATE,
+} XtrSprayGate;
+
+typedef struct {
+    XtrTrailEmission trail;
+    XtrSprayGate gate;
+    uint16_t speed, minimum, source, slip, phase;
+    uint8_t side_bit;
+    bool read_source;
+} XtrSurfaceSpray;
+
 bool xtr_tick_transient_effects(XtrEffectMemory memory, XtrTransientState *state,
                               uint8_t slots[XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES]);
 bool xtr_tick_race_dust(uint8_t dust[XTR_DUST_CARS * XTR_DUST_BANK_BYTES], uint32_t field, uint16_t effect_clock);
 bool xtr_emit_car_trail(XtrEffectMemory memory, uint32_t car, uint32_t x, uint32_t z, XtrTrailEmission *emission);
+bool xtr_emit_surface_spray(XtrEffectMemory memory, uint32_t car, uint32_t material, uint32_t x, uint32_t z,
+                           uint16_t speed, XtrSurfaceSpray *spray);
 int xtr_next_projectile(XtrProjectileScan *scan, const uint8_t slots[XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES]);
 XtrProjectileClock xtr_tick_projectile_clock(uint8_t slot[XTR_PROJECTILE_BYTES]);
 uint32_t xtr_retire_projectile(uint8_t slot[XTR_PROJECTILE_BYTES], uint8_t active_last[2]);

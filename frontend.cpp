@@ -3631,7 +3631,7 @@ private:
         runtime_.write16(car + 0x8a, static_cast<u16>((body.heading >> 8) & 0xffff) >> 2);
         runtime_.write16(car + 0x6a, travel.slip);
 
-        // Continue into the original surface effects with its speed,
+        // Continue into the surface effects with their speed,
         // material record, direction, and carry/extend state intact.
         cpu_.a[1] = surface;
         cpu_.d[2] = travel.heading_changed ? static_cast<u32>(travel.initial_left) : material;
@@ -4441,6 +4441,11 @@ private:
         case 0x9153fa: turn_car(false); return true;
         case 0x9162d8: integrate_steering(); return true;
         case 0x916704: follow_race_surface(); return true;
+        case 0x9168ea:
+            if (!xtr::emit_surface_spray(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR surface particle bank", cpu_.pc};
+            cpu_.pc = 0x916b24;
+            return true;
         case 0x916b24: apply_ground_effect(); return true;
         case 0x916c24: collect_item_from_surface(); return true;
         case 0x913548: update_race_driver_inputs(); return true;

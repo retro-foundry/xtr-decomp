@@ -129,28 +129,15 @@ inline bool break_track_sprite(M68kState& cpu, XtrEffectMemory memory, bool fade
     return true;
 }
 
-inline bool emit_car_trail(M68kState& cpu, XtrEffectMemory memory) {
-    XtrTrailEmission emission{};
-    if (!xtr_emit_car_trail(memory, cpu.a[4], cpu.d[0], cpu.d[1], &emission))
-        return false;
-    cpu.a[2] = emission.record;
-    if (emission.action == XTR_TRAIL_NO_BANK) {
-        sem::logic_flags<32>(cpu, 0);
-        return true;
-    }
-    cpu.d[3] = emission.field;
-    if (emission.action == XTR_TRAIL_OFF_FIELD) {
-        effect_word(cpu.d[2], static_cast<u16>(emission.field & 7u));
-        sem::cmp<16>(cpu, cpu.d[2], 4);
-        return true;
-    }
+inline void finish_dust_emission(M68kState& cpu, XtrEffectMemory memory, const XtrTrailEmission& emission,
+                                unsigned side_bit) {
     cpu.a[3] = emission.bank;
     if (emission.action == XTR_TRAIL_FULL) {
         effect_word(cpu.d[2], emission.previous_last);
         sem::cmp<16>(cpu, cpu.d[2], 29);
     } else if (emission.action == XTR_TRAIL_SIDE) {
-        effect_word(cpu.d[2], 2);
-        cpu.d[6] = (emission.field >> 2) & 1u;
+        effect_word(cpu.d[2], static_cast<u16>(side_bit));
+        cpu.d[6] = (emission.field >> side_bit) & 1u;
         sem::add<16>(cpu, emission.previous_last, 1);
         sem::logic_flags16(cpu, 0xfffe);
     } else {
@@ -160,6 +147,48 @@ inline bool emit_car_trail(M68kState& cpu, XtrEffectMemory memory) {
         effect_word(cpu.d[6], emission.heading);
         cpu.x = (emission.z & 0x10000u) != 0;
         sem::logic_flags16(cpu, cpu.d[2]);
+    }
+}
+
+inline bool emit_car_trail(M68kState& cpu, XtrEffectMemory memory) {
+    XtrTrailEmission emission{};
+    if (!xtr_emit_car_trail(memory, cpu.a[4], cpu.d[0], cpu.d[1], &emission)) return false;
+    cpu.a[2] = emission.record;
+    if (emission.action == XTR_TRAIL_NO_BANK) {
+        sem::logic_flags<32>(cpu, 0);
+        return true;
+    }
+    cpu.d[3] = emission.field;
+    if (emission.action == XTR_TRAIL_OFF_FIELD) {
+        effect_word(cpu.d[2], static_cast<u16>(emission.field & 7u));
+        sem::cmp<16>(cpu, cpu.d[2], 4);
+    } else {
+        finish_dust_emission(cpu, memory, emission, 2);
+    }
+    return true;
+}
+
+inline bool emit_surface_spray(M68kState& cpu, XtrEffectMemory memory) {
+    XtrSurfaceSpray spray{};
+    if (!xtr_emit_surface_spray(memory, cpu.a[4], cpu.a[1], cpu.d[0], cpu.d[1], static_cast<u16>(cpu.d[4]), &spray))
+        return false;
+    cpu.a[2] = spray.trail.record;
+    if (spray.trail.action == XTR_TRAIL_NO_BANK) {
+        sem::logic_flags<32>(cpu, 0);
+        return true;
+    }
+    cpu.d[3] = spray.trail.field;
+    if (cpu.d[4] & 0x8000u) cpu.x = 1;
+    effect_word(cpu.d[7], spray.speed);
+    if (spray.read_source) effect_word(cpu.d[6], spray.source);
+    switch (spray.gate) {
+    case XTR_SPRAY_SPEED_GATE: sem::cmp<16>(cpu, spray.speed, spray.minimum); break;
+    case XTR_SPRAY_SLIP_GATE: sem::cmp<16>(cpu, spray.slip, 28); break;
+    case XTR_SPRAY_PHASE_GATE:
+        effect_word(cpu.d[2], spray.phase);
+        sem::cmp<16>(cpu, spray.phase, 1u << spray.side_bit);
+        break;
+    case XTR_SPRAY_OPEN: finish_dust_emission(cpu, memory, spray.trail, spray.side_bit); break;
     }
     return true;
 }

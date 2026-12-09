@@ -226,12 +226,22 @@ passed.
 forward/reverse drag and the change in travel direction at `$916704`.
 It resolves the shortest angular path around the seam, applies the
 loaded tyre and surface grip, and writes the original body-to-travel
-slip measure consumed by sound and effects. The bridge at `$9168ea`
-continues into the existing surface effects and collision logic.
+slip measure consumed by sound and effects. The next phase at `$9168ea`
+now uses `src/race_effects.c` to emit surface spray, tyre smoke and boost
+wakes. It shares the existing wheel-trail allocator and both renderer
+birth markers while preserving the material-specific speed, slip and
+phase gates.
 
 The Road Circuit steering and brake/reverse tapes matched all 1,211
 compared raster fields, telemetry, indexed frames and both PCM windows
 against `2963621`.
+
+The surface spray lift matched original code in 480 controlled cases.
+It admitted 132 particles and refused another 66 on full banks. Road
+Circuit, Season and Floating City matched frames, effects and PCM with
+live particles required. The Cup return, all three prior race-crash
+replays and all 45 tests passed. The main translated fragment fell from
+10,914 to 10,763 entries.
 
 ## Fixed-point movement
 

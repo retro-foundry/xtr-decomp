@@ -362,6 +362,105 @@ void check_trail(Fixture& original, Fixture& native) {
                 sample, positioned, side_only, full);
 }
 
+void check_surface_spray(Fixture& original, Fixture& native) {
+    constexpr u32 entry = 0x9168ea, end = 0x916b24, material = 0x15980;
+    struct SprayCase {
+        u16 mode, item, state, kind;
+        int speed, slip;
+        u32 field;
+        u16 clock;
+        bool emits;
+    };
+    constexpr SprayCase cases[] = {
+        {10, 0, 0, 0xfffc, 480, 0, 221, 1, true},
+        {10, 0, 0, 0, 479, 0, 221, 0, false},
+        {10, 0, 0, 0, -32768, 0, 221, 0, false},
+        {0, 0xfffa, 21, 0xfffc, -480, 0, 223, 1, true},
+        {0, 0xfffb, 22, 0xfffc, 650, 0, 223, 1, true},
+        {0, 0xfffb, 21, 0xfffc, 650, 0, 223, 1, false},
+        {0, 0xfffb, 21, 0xfffc, 650, 0, 223, 4, true},
+        {0, 3, 0, 0xfffc, 479, 28, 222, 0, false},
+        {0, 3, 0, 0xfffc, 480, 28, 222, 0, true},
+        {0, 3, 0, 0xfffc, 480, 28, 223, 0, false},
+        {0, 3, 0, 0xfffc, 480, 27, 221, 0, true},
+        {0, 3, 0, 0xfffc, 480, 27, 221, 7, false},
+        {0, 3, 0, 0xfffc, 480, -3, 228, 4, true},
+        {0, 3, 0, 0xfffc, -1200, 27, 220, 7, true},
+        {0, 3, 0, 0xfffc, -1200, 27, 0x80000002u, 7, true},
+        {0, 0, 0, 0, 959, 28, 220, 0, false},
+        {0, 0, 0, 0, 960, 27, 220, 0, true},
+        {0, 0, 0, 0, 960, 27, 221, 0, false},
+        {0, 0, 0, 0, -960, 28, 221, 0, true},
+        {0, 0, 0, 0, 960, -3, 221, 0, false},
+    };
+    for (auto* fixture : {&original, &native})
+        for (unsigned i = 0; i < 1100; ++i)
+            fixture->ram.write16(vectors + i * 2, static_cast<u16>(i * 331u + 3383));
+    unsigned sample = 0, placed = 0, full = 0, smoke = 0, raised = 0, wakes = 0, side_only = 0;
+    for (const auto c : cases)
+        for (unsigned bank_state = 0; bank_state < 4; ++bank_state)
+            for (const unsigned side : {0u, 1u})
+                for (const u16 heading : {64, 2600, 2860}) {
+                    const u16 previous = bank_state == 3 ? 29 : bank_state == 2 ? 1 : 0xffff;
+                    for (auto* fixture : {&original, &native}) {
+                        auto& ram = fixture->ram;
+                        std::fill_n(ram.host_ptr(trail), XTR_DUST_BANK_BYTES, 0x94);
+                        std::fill_n(ram.host_ptr(car), 0xe2, 0xb2);
+                        ram.write16(trail, previous);
+                        for (unsigned i = 0; i < 30; ++i)
+                            ram.write16(trail + 4 + i * 16, bank_state == 3 ? 561 : 0xffff);
+                        if (bank_state == 2) {
+                            ram.write16(trail + 4, 0xfffd);
+                            ram.write16(trail + 20, 0xfffe);
+                            if (side) ram.write16(trail + 36, 0);
+                        }
+                        ram.write16(car + 4, c.mode);
+                        ram.write32(car + 0x16, bank_state ? trail : 0);
+                        ram.write16(car + 0x1a, static_cast<u16>(side));
+                        ram.write16(car + 0x20, c.state);
+                        ram.write16(car + 0x2c, c.item);
+                        ram.write16(car + 0x6a, static_cast<u16>(c.slip));
+                        write_ram16_68020(fixture->runtime, car + 0x5d, heading);
+                        ram.write16(material + 6, c.kind);
+                        ram.write32(field_clock, c.field);
+                        ram.write16(0x8e14c8, c.clock);
+                        ram.write16(trail_height, 130 + sample % 337);
+                    }
+                    M68kState expect{};
+                    for (unsigned i = 0; i < 8; ++i) {
+                        expect.d[i] = 0x84017000u + 0x10001u * i + sample;
+                        expect.a[i] = 0x181a00u + 4u * i;
+                    }
+                    expect.a[1] = material;
+                    expect.a[4] = car;
+                    expect.a[7] = stack;
+                    expect.d[0] = 0xfc090fab + sample * 319u;
+                    expect.d[1] = 0x0008bfed - sample * 457u;
+                    expect.d[4] = (expect.d[4] & 0xffff0000u) | static_cast<u16>(c.speed);
+                    expect.set_ccr(static_cast<u8>(sample & 31u));
+                    expect.pc = entry;
+                    auto actual = expect;
+                    for (unsigned i = 0; i < 256 && expect.pc != end; ++i) original.runtime.step_block(expect);
+                    check(expect.pc == end, "Original surface spray did not return to the ground effect");
+                    check(xtr::emit_surface_spray(actual, native.memory), "Native surface spray rejected an authored layout");
+                    compare_pool_state(original, native, entry, sample++, expect, actual);
+                    const bool emitted = original.ram.read16(trail) == static_cast<u16>(previous + 1u);
+                    check(emitted == (c.emits && bank_state && bank_state < 3), "Fixture missed its intended spray gate");
+                    if (emitted) {
+                        const auto kind = original.ram.read16(expect.a[2]);
+                        wakes += kind == 0xfff6;
+                        smoke += kind == 0xffff;
+                        raised += kind == 0xfffc;
+                        placed += original.ram.read16(expect.a[2] + 2) == 0xfffd;
+                        side_only += original.ram.read16(expect.a[2] + 2) == 0xfffe;
+                    }
+                    full += c.emits && bank_state == 3;
+                }
+    check(placed && side_only && smoke && raised && wakes && full, "Surface spray cases missed an emission policy");
+    std::printf("%u surface spray cases matched (%u placed, %u side markers, %u tyre smoke, %u raised, %u wakes, %u full banks)\n",
+                sample, placed, side_only, smoke, raised, wakes, full);
+}
+
 void check_track_break(Fixture& original, Fixture& native) {
     unsigned sample = 0, capped_heights = 0, fallback_art = 0, resets = 0;
     for (const u32 entry : {0x914af6u, 0x914c04u})
@@ -513,6 +612,7 @@ int main(int argc, char** argv) {
                     homing, escapes, warnings, waypoint, advanced, wrapped, cue, arcs, impacts, retired);
         check_pool(original, native);
         check_trail(original, native);
+        check_surface_spray(original, native);
         check_track_break(original, native);
         check_race_notice(original, native);
         return 0;
