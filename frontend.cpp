@@ -32,9 +32,7 @@
 #include "race_render_live.h"
 #include "race_progress.h"
 #include "race_export.h"
-#include "cup_grid.h"
-#include "cup_flow.h"
-#include "single_opponents.h"
+#include "competition_flow.h"
 #include "menu_race.h"
 #include "track_chunks.h"
 #include "program_image.hpp"
@@ -260,7 +258,7 @@ public:
                         progress_stats_.rollouts, progress_stats_.primary_results, progress_stats_.alternate_results);
         if (trace_standings_)
             std::printf("%u Cup opponent presets, %u Cup grid reversals, %u Cup podium orders\n",
-                        cup_presets_, cup_grid_reversals_, cup_podium_orders_);
+                        competition_trace_.presets, competition_trace_.grid_reversals, competition_trace_.podium_orders);
         if (trace_standings_)
             std::printf("%u result exports, %u unfinished human drivers moved to the rear\n",
                         race_exports_, deferred_drivers_);
@@ -1885,175 +1883,14 @@ private:
         xtr_race_progress_results(&progress);
     }
 
-    void load_cup_opponent_presets() {
-        const auto cup = static_cast<u16>(cpu_.d[0]), round = static_cast<u16>(cpu_.d[1]);
-        const auto preset = static_cast<u16>(cpu_.d[2]);
-        for (u32 slot = 0; slot < 8; ++slot) {
-            const auto roster = 0x882d6c + slot * 0x22u;
-            if (runtime_.read16(roster)) continue;
-            const auto seat = runtime_.read16(roster + 2);
-            const auto variant = runtime_.read8(0x87e614 + xtr_cup_variant_offset(cup, round, preset, seat));
-            const auto copy = xtr_cup_driver_copy(seat, variant);
-            for (u32 offset = 0; offset < 44; ++offset)
-                runtime_.write8(0x883c3c + copy.target_offset + offset,
-                                  runtime_.read8(0x882e7c + copy.source_offset + offset));
-            if (trace_standings_) ++cup_presets_;
-        }
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
-    void reverse_cup_grid() {
-        constexpr u32 grid = 0x883d9c;
-        const auto count = u32(static_cast<u16>(cpu_.d[0])) + static_cast<u16>(cpu_.d[1]) +
-                           static_cast<u16>(cpu_.d[2]);
-        std::vector<u16> order(count);
-        for (u32 i = 0; i < count; ++i)
-            order[i] = runtime_.read16(grid + i * 2u);
-        xtr_reverse_grid(order.data(), order.size());
-        for (u32 i = 0; i < count; ++i)
-            runtime_.write16(grid + i * 2u, order[i]);
-        if (trace_standings_) ++cup_grid_reversals_;
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
-    void order_cup_points() {
-        std::array<XtrCupPlace, 8> order;
-        for (u32 i = 0; i < order.size(); ++i) {
-            const auto driver = 0x882d6c + i * 0x22u;
-            order[i] = {driver, runtime_.read16(driver + 6)};
-        }
-        xtr_sort_cup_points(order.data(), order.size());
-        for (u32 i = 0; i < order.size(); ++i)
-            runtime_.write32(0x878314 + i * 4u, order[i].driver);
-        if (trace_standings_) ++cup_podium_orders_;
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
-    static constexpr u32 menu_preferences = 0x8785f2, menu_roster = 0x882d6c, menu_grid = 0x883d9c;
-    static constexpr u32 cup_rounds_left = 0x87854c, cup_next_course = 0x878556, cup_round = 0x87855a;
-    static constexpr u32 cup_opening_grid = 0x878565, menu_cancelled = 0x87856a;
+    static constexpr u32 menu_preferences = 0x8785f2, menu_cancelled = 0x87856a;
     static constexpr u32 menu_display_buffer = 0x876408, menu_display_bytes = 320u * 256u;
-
-    static constexpr u32 menu_driver(u16 seat) {
-        return menu_roster + u32(seat) * 0x22u;
-    }
-
-    XtrCupScore cup_driver(u32 driver) {
-        return {runtime_.read16(driver) != 0, runtime_.read16(driver + 4) != 0,
-                runtime_.read8(driver + 0x19) != 0,
-                runtime_.read16(driver + 6), runtime_.read32(driver + 8)};
-    }
-
-    void init_cup_cursor() {
-        cpu_.d[0] = xtr_cup_record_offset(runtime_.read16(menu_preferences + 0x64));
-        cpu_.a[0] = 0x87e614u + static_cast<std::int16_t>(cpu_.d[0]);
-        cpu_.a[1] = cpu_.a[0] + 0x22;
-        runtime_.write16(0x87854a, 0); // No enclosing championship.
-        runtime_.write16(cup_rounds_left, runtime_.read16(cpu_.a[0] + 0x20));
-        runtime_.write32(0x878552, cpu_.a[1]);
-        runtime_.write32(cup_next_course, cpu_.a[1]);
-        sem::logic_flags32(cpu_, cpu_.a[1]);
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
 
     void menu_call_then(u32 target, u32 resume) {
         // The preview, Race, result and award screens can all span many
         // SDL fields. Leave their continuations on the existing menu stack.
         runtime_.push32(cpu_, resume);
         cpu_.pc = target;
-    }
-
-    void tune_season_grid() {
-        xtr_season_tune_opponents(menu_memory(), runtime_.read16(XTR_SEASON_SETTINGS + 0x62),
-                                 runtime_.read16(XTR_SEASON_LEG), runtime_.read16(XTR_SEASON_ROUND));
-    }
-
-    void consume_season_round(bool bonus, bool skipped) {
-        const auto next = xtr_consume_season_round(menu_memory(), bonus, skipped);
-        if (next.progress == XTR_SEASON_END) {
-            if (bonus) cpu_.pc = pop_data32(runtime_, cpu_);
-            else {
-                runtime_.write8(XTR_SEASON_FINAL_STANDINGS, 0xff);
-                menu_call_then(0x8729b2, 0x873e2c);
-            }
-            return;
-        }
-        const bool next_cup = next.progress == XTR_SEASON_NEXT_CUP;
-        if (next.garage) {
-            // Address the original continuation for this type of transition
-            // so that the counters do not move while players are in the garage.
-            menu_call_then(0x87156a, next_cup ? 0x873dde : 0x873dba);
-        } else {
-            xtr_advance_season(menu_memory(), next.progress);
-            cpu_.pc = bonus ? 0x873ea2 : 0x873d38;
-        }
-    }
-
-    void step_season() {
-        const auto cancelled = [&] { return runtime_.read8(XTR_PREVIEW_CANCELLED) != 0; };
-        const auto leave = [&] { cpu_.pc = pop_data32(runtime_, cpu_); };
-        const auto after_preview = [&](bool bonus) {
-            if (cancelled()) {
-                leave();
-            } else if (!bonus && !runtime_.read8(XTR_SEASON_OPENING_RACE)) {
-                for (unsigned i = 0; i < 3; ++i)
-                    cpu_.d[i] = runtime_.read16(XTR_SEASON_SETTINGS + 0xa + 2 * i);
-                menu_call_then(0x886402, 0x873d90);
-            } else {
-                menu_call_then(0x8740d6, bonus ? 0x873ede : 0x873d94);
-            }
-        };
-        switch (cpu_.pc) {
-        case 0x873d1c:
-            xtr_begin_season(menu_memory(), false);
-            [[fallthrough]];
-        case 0x873d38:
-            tune_season_grid();
-            if (runtime_.read16(runtime_.read32(XTR_PREVIEW_COURSE) + 0x20) == 1)
-                consume_season_round(false, true);
-            else menu_call_then(0x870708, 0x873d66);
-            return;
-        case 0x873d66: after_preview(false); return;
-        case 0x873d90: menu_call_then(0x8740d6, 0x873d94); return;
-        case 0x873d94:
-            runtime_.write8(XTR_SEASON_OPENING_RACE, 0);
-            if (cancelled()) leave();
-            else menu_call_then(0x8729b2, 0x873da8);
-            return;
-        case 0x873da8: consume_season_round(false, false); return;
-        case 0x873dba: case 0x873dde:
-            xtr_advance_season(menu_memory(), cpu_.pc == 0x873dde ? XTR_SEASON_NEXT_CUP : XTR_SEASON_NEXT_COURSE);
-            cpu_.pc = 0x873d38;
-            return;
-        case 0x873e2c:
-            if (!runtime_.read8(XTR_SEASON_SETTINGS + 0x68))
-                call(0x87309a); // The original podium test reads the sorted roster.
-            if (xtr_season_eligible_award(menu_memory())) menu_call_then(0x8734e0, 0x873e56);
-            else leave();
-            return;
-        case 0x873e56:
-            if (xtr_season_eligible_bonus(menu_memory())) menu_call_then(0x873c68, 0x873e84);
-            else leave();
-            return;
-        case 0x873e84: menu_call_then(0x87156a, 0x873e88); return;
-        case 0x873e88: menu_call_then(0x873e8e, 0x873e8c); return;
-        case 0x873e8c: leave(); return;
-        case 0x873e8e:
-            xtr_begin_season(menu_memory(), true);
-            [[fallthrough]];
-        case 0x873ea2:
-            tune_season_grid();
-            if (runtime_.read16(runtime_.read32(XTR_PREVIEW_COURSE) + 0x20) != 1)
-                consume_season_round(true, true);
-            else menu_call_then(0x870708, 0x873ed0);
-            return;
-        case 0x873ed0: after_preview(true); return;
-        case 0x873ede:
-            if (cancelled()) leave();
-            else menu_call_then(0x8729b2, 0x873eea);
-            return;
-        case 0x873eea: consume_season_round(true, false); return;
-        }
     }
 
     void redraw_season_garage() {
@@ -2297,165 +2134,6 @@ private:
             cpu_.pc = 0x86c64c; // Original out-of-memory exit.
             break;
         }
-    }
-
-    XtrCourseName read_course_name(u32 entry) {
-        XtrCourseName name{};
-        for (u32 i = 0; i < XTR_COURSE_NAME_BYTES; ++i)
-            if (!(name.title[i] = static_cast<char>(runtime_.read8(entry + i)))) break;
-        return name;
-    }
-
-    void set_single_opponents() {
-        constexpr u32 schedule_base = 0x87e614, standalone_courses = 0x88096c;
-        const auto selected = static_cast<u16>(cpu_.d[0]);
-        const auto preset = static_cast<u16>(cpu_.d[1]);
-        const auto linked = static_cast<u8>(cpu_.d[2]) != 0;
-        std::array<XtrCupSchedule, XTR_SCHEDULE_CUPS> cups{};
-        XtrCourseName name{};
-        if (!linked) {
-            name = read_course_name(standalone_courses + u32(selected) * 0x24u);
-            for (u16 cup = 0; cup < cups.size(); ++cup) {
-                const auto entry = schedule_base + xtr_cup_record_offset(cup);
-                cups[cup].count = runtime_.read16(entry + 0x20);
-                if (cups[cup].count > XTR_CUP_MAX_ROUNDS)
-                    throw FatalError{"invalid XTR Cup round count", entry};
-                for (unsigned round = 0; round < cups[cup].count; ++round)
-                    cups[cup].course[round] = read_course_name(entry + 0x22 + round * 0x24u);
-            }
-        }
-        const auto pick = xtr_single_opponent_set(&name, cups.data(), linked);
-        for (unsigned i = 0; i < XTR_CUP_FIELD_SIZE; ++i) {
-            const auto driver = menu_driver(i);
-            if (runtime_.read16(driver)) continue;
-            const auto seat = runtime_.read16(driver + 2);
-            const auto source = pick.from_cup
-                ? schedule_base + xtr_cup_variant_offset(pick.cup, pick.round, preset, seat)
-                : 0x8844de + xtr_single_default_variant_offset(preset, seat);
-            const auto copy = xtr_cup_driver_copy(seat, runtime_.read8(source));
-            for (u32 byte = 0; byte < 44; ++byte)
-                runtime_.write8(0x883c3c + copy.target_offset + byte,
-                                runtime_.read8(0x882e7c + copy.source_offset + byte));
-        }
-        cpu_.d[0] = XTR_CUP_FIELD_SIZE;
-        cpu_.d[1] = XTR_CUP_FIELD_SIZE;
-        sem::cmp32(cpu_, XTR_CUP_FIELD_SIZE, XTR_CUP_FIELD_SIZE);
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
-    void start_single_race() {
-        cpu_.a[0] = menu_preferences;
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | runtime_.read16(cup_round);
-        cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | runtime_.read16(menu_preferences + 2);
-        cpu_.d[2] = (cpu_.d[2] & 0xffffff00u) | runtime_.read8(menu_preferences + 0x4a);
-        call(0x885f62);
-        menu_call_then(0x8740d6, 0x873f70);
-    }
-
-    void prepare_cup_round() {
-        cpu_.a[0] = menu_preferences;
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | runtime_.read16(menu_preferences + 0x64);
-        cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | runtime_.read16(cup_round);
-        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | runtime_.read16(menu_preferences + 2);
-        menu_call_then(0x8861f8, 0x873a50);
-    }
-
-    void show_cup_preview() {
-        menu_call_then(0x870708, 0x873a9c);
-    }
-
-    void show_cup_elimination(u32 resume) {
-        // Original Game Over entry after its obsolete beam wait.
-        menu_call_then(0x873b4c, resume);
-    }
-
-    void start_cup_race() {
-        menu_call_then(0x8740d6, 0x873ad6);
-    }
-
-    void set_cup_grid() {
-        if (runtime_.read8(cup_opening_grid)) {
-            start_cup_race();
-            return;
-        }
-        const auto preferences = cpu_.a[0]; // Kept by the original seed routine.
-        for (unsigned i = 0; i < 3; ++i)
-            cpu_.d[i] = (cpu_.d[i] & 0xffff0000u) | runtime_.read16(preferences + 0xa + i * 2);
-        menu_call_then(0x886402, 0x873ad2);
-    }
-
-    void advance_cup_cursor() {
-        XtrCupCursor cursor{runtime_.read32(cup_next_course), runtime_.read16(cup_rounds_left),
-                            runtime_.read16(cup_round)};
-        const bool another = xtr_cup_advance(&cursor);
-        runtime_.write16(cup_rounds_left, cursor.remaining);
-        if (!another) {
-            menu_call_then(0x8734e0, 0x873b4a);
-            return;
-        }
-        runtime_.write32(cup_next_course, cursor.course);
-        runtime_.write16(cup_round, cursor.round);
-        prepare_cup_round();
-    }
-
-    void choose_cup_intro() {
-        cpu_.a[0] = runtime_.read32(cup_next_course);
-        const auto kind = runtime_.read16(cpu_.a[0] + 0x20);
-        const auto preset = runtime_.read16(menu_preferences + 2);
-        const bool unrestricted = runtime_.read8(menu_preferences + 0x68) != 0;
-        std::array<XtrCupScore, XTR_CUP_FIELD_SIZE> roster{};
-        if (kind == 1 && preset && !unrestricted)
-            for (unsigned i = 0; i < roster.size(); ++i)
-                roster[i] = cup_driver(menu_driver(i));
-        switch (xtr_cup_intro(kind, preset, unrestricted, roster.data())) {
-        case XTR_CUP_PREVIEW: show_cup_preview(); break;
-        case XTR_CUP_BONUS_INTRO: menu_call_then(0x873c68, 0x873a98); break;
-        case XTR_CUP_SKIP_COURSE: advance_cup_cursor(); break;
-        }
-    }
-
-    void finish_cup_round() {
-        cpu_.a[0] = menu_preferences;
-        const bool unrestricted = runtime_.read8(menu_preferences + 0x68) != 0;
-        const auto kind = runtime_.read16(runtime_.read32(cup_next_course) + 0x20);
-        std::array<bool, XTR_CUP_QUALIFYING_PLACES> human{};
-        if (!unrestricted && kind != 1)
-            for (unsigned i = 0; i < human.size(); ++i)
-                human[i] = runtime_.read16(menu_driver(runtime_.read16(menu_grid + i * 2u))) != 0;
-        if (xtr_cup_qualified(kind, unrestricted, human.data()))
-            advance_cup_cursor();
-        else
-            show_cup_elimination(0x873b28);
-    }
-
-    void score_frontend_results() {
-        constexpr u32 score_table = 0x878334, adjustment_table = 0x878344;
-        for (unsigned i = 0; i < XTR_CUP_FIELD_SIZE; ++i) {
-            const auto seat = runtime_.read16(menu_grid + i * 2u);
-            const auto driver = menu_driver(seat);
-            auto score = cup_driver(driver);
-            const auto points = runtime_.read16(score_table + i * 2u);
-            const auto adjustment = runtime_.read32(adjustment_table + i * 4u);
-            if (xtr_cup_score(&score, i, points, adjustment)) {
-                runtime_.write16(driver + 6, score.points);
-                runtime_.write32(driver + 8, score.rank_adjustment);
-                cpu_.d[0] = adjustment;
-            } else {
-                cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | seat;
-            }
-            if (i) runtime_.write8(driver + 0x19, 0xff);
-            cpu_.a[2] = driver;
-            cpu_.d[1] = u32(seat) * 0x22u;
-        }
-        cpu_.a[0] = menu_grid + XTR_CUP_FIELD_SIZE * 2u;
-        cpu_.a[1] = menu_roster;
-        cpu_.a[3] = score_table;
-        cpu_.a[4] = adjustment_table;
-        cpu_.d[5] = 1;
-        cpu_.d[6] = XTR_CUP_FIELD_SIZE;
-        cpu_.d[7] = 0xffff;
-        sem::logic_flags32(cpu_, 1);
-        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void show_post_race(XtrPostRacePage page) {
@@ -3025,10 +2703,19 @@ private:
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         }
-        case 0x8861f8: load_cup_opponent_presets(); return true;
-        case 0x886402: reverse_cup_grid(); return true;
-        case 0x87309a: order_cup_points(); return true;
-        case 0x873042: score_frontend_results(); return true;
+        case 0x8861f8: case 0x886402: case 0x87309a: case 0x873042:
+        case 0x87394a: case 0x873a2a: case 0x873a50: case 0x873a98: case 0x873a9c: case 0x873ab8:
+        case 0x873ad2: case 0x873ad6: case 0x873ae8: case 0x873b28: case 0x873b4a:
+        case 0x885f62: case 0x873f54: case 0x873f92: case 0x873f70: case 0x873f96: case 0x873f7c: case 0x873fa2:
+        case 0x873984: case 0x8862fa:
+        case 0x873d1c: case 0x873d38: case 0x873d66: case 0x873d90: case 0x873d94: case 0x873da8:
+        case 0x873dba: case 0x873dde: case 0x873e2c: case 0x873e56: case 0x873e84: case 0x873e88:
+        case 0x873e8c: case 0x873e8e: case 0x873ea2: case 0x873ed0: case 0x873ede: case 0x873eea: {
+            const auto fault = xtr_run_competition(&cpu_, menu_memory(),
+                trace_standings_ ? &competition_trace_ : nullptr, &awaiting_menu_confirm_release_);
+            if (fault.reason) throw FatalError{fault.reason, fault.address};
+            return true;
+        }
         case 0x86e68e: case 0x86e6a4: case 0x86e6b8: case 0x86e6cc: {
             const u16 players = cpu_.pc == 0x86e68e ? 1 : cpu_.pc == 0x86e6a4 ? 2 : cpu_.pc == 0x86e6b8 ? 3 : 4;
             if (xtr::select_player_count(cpu_, menu_memory(), players) == XTR_PLAYERS_OPEN_MODES)
@@ -3133,56 +2820,6 @@ private:
         case 0x873c08: poll_finish_screen(XTR_FINISH_UNQUALIFIED); return true;
         case 0x873c68: open_finish_screen(XTR_FINISH_BONUS); return true;
         case 0x873ce0: poll_finish_screen(XTR_FINISH_BONUS); return true;
-        case 0x87394a: init_cup_cursor(); return true;
-        case 0x873a2a:
-            runtime_.write8(cup_opening_grid, 0xff);
-            runtime_.write16(cup_round, 0);
-            prepare_cup_round();
-            return true;
-        case 0x873a50: choose_cup_intro(); return true;
-        case 0x873a98: show_cup_preview(); return true;
-        case 0x873a9c: {
-            const auto start = xtr_cup_after_preview(runtime_.read8(menu_cancelled) != 0,
-                                                   runtime_.read8(menu_preferences + 0x4a) != 0);
-            if (start == XTR_CUP_CANCEL) {
-                cpu_.pc = pop_data32(runtime_, cpu_);
-            } else {
-                cpu_.a[0] = menu_preferences;
-                if (start == XTR_CUP_RESEED)
-                    menu_call_then(0x86d278, 0x873ab8);
-                else
-                    set_cup_grid();
-            }
-            return true;
-        }
-        case 0x873ab8: set_cup_grid(); return true;
-        case 0x873ad2: start_cup_race(); return true;
-        case 0x873ad6:
-            runtime_.write8(cup_opening_grid, 0);
-            if (runtime_.read8(menu_cancelled))
-                cpu_.pc = pop_data32(runtime_, cpu_);
-            else
-                menu_call_then(0x8729b2, 0x873ae8);
-            return true;
-        case 0x873ae8: finish_cup_round(); return true;
-        case 0x873b28:
-        case 0x873b4a: cpu_.pc = pop_data32(runtime_, cpu_); return true;
-        case 0x885f62: set_single_opponents(); return true;
-        case 0x873f54: start_single_race(); return true;
-        case 0x873f92: menu_call_then(0x8740d6, 0x873f96); return true;
-        case 0x873f70: case 0x873f96:
-            if (runtime_.read8(menu_cancelled))
-                cpu_.pc = pop_data32(runtime_, cpu_);
-            else
-                menu_call_then(0x8729b2, cpu_.pc == 0x873f96 ? 0x873fa2 : 0x873f7c);
-            return true;
-        case 0x873f7c: case 0x873fa2:
-            // The Results Fire press belongs to that screen, not the picker.
-            awaiting_menu_confirm_release_ |= (runtime_.read32(0x878b32) & 16) != 0;
-            cpu_.a[1] = xtr_reopen_course_picker(menu_memory(), cpu_.pc == 0x873fa2);
-            sem::logic_flags32(cpu_, cpu_.a[1]);
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
         case 0x8740d6:
             if (xtr_menu_prepare_race(menu_race_service, this))
                 start_prepared_menu_race();
@@ -3380,23 +3017,6 @@ private:
             if (!art_.buttons(static_cast<u16>(cpu_.d[0]), static_cast<u16>(cpu_.d[1])))
                 throw FatalError{"unsupported native FrontEnd button", cpu_.pc};
             break;
-        case 0x873984:
-            xtr_load_season_schedule(menu_memory());
-            cpu_.a[1] = runtime_.read32(XTR_SEASON_COURSE_LIST);
-            cpu_.a[0] = cpu_.a[1] - 0x22;
-            cpu_.a[2] = runtime_.read32(XTR_SEASON_LEG_LIST);
-            cpu_.d[0] = static_cast<u32>(runtime_.read16(XTR_SEASON_CUP)) * 0x2f2u;
-            sem::logic_flags32(cpu_, cpu_.a[1]);
-            break;
-        case 0x8862fa:
-            xtr_season_tune_opponents(menu_memory(), static_cast<u16>(cpu_.d[0]),
-                static_cast<u16>(cpu_.d[1]), static_cast<u16>(cpu_.d[2]));
-            break;
-        case 0x873d1c: case 0x873d38: case 0x873d66: case 0x873d90: case 0x873d94: case 0x873da8:
-        case 0x873dba: case 0x873dde: case 0x873e2c: case 0x873e56: case 0x873e84: case 0x873e88:
-        case 0x873e8c: case 0x873e8e: case 0x873ea2: case 0x873ed0: case 0x873ede: case 0x873eea:
-            step_season();
-            return true;
         case 0x87156a:
             open_season_garage();
             cpu_.pc = 0x87156e;
@@ -3474,7 +3094,7 @@ private:
     XtrRaceRenderer renderer_{};
     bool trace_standings_ = false;
     XtrRaceProgressStats progress_stats_{};
-    unsigned cup_presets_ = 0, cup_grid_reversals_ = 0, cup_podium_orders_ = 0;
+    XtrCompetitionTrace competition_trace_{};
     unsigned race_exports_ = 0, deferred_drivers_ = 0;
 };
 

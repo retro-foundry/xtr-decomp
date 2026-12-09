@@ -44,7 +44,7 @@ add_library(xtr_race_rules STATIC
     src/race_items.c src/race_weapon_step.c src/race_item_contact.c src/race_hit_step.c src/race_arena.c src/race_track_contact.c)
 target_compile_features(xtr_race_rules PUBLIC c_std_11)
 target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c
+add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c src/competition_flow.c
     src/menu_race.c src/menu_frontend.c src/menu_text.c src/menu_art.c src/menu_present.c src/menu_driver.c src/driver_art.c src/menu_preview.c
     src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_startup.c src/track_chunks.c
     src/tracker.c src/setup_options.c src/control_editor.c src/post_race.c)
@@ -267,6 +267,10 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_cup_flow_test tests/cup_flow.c)
   target_link_libraries(xtr_cup_flow_test PRIVATE xtr_menu_rules)
   add_test(NAME xtr_cup_flow COMMAND xtr_cup_flow_test)
+  add_executable(xtr_competition_flow_test tests/competition_flow.c)
+  target_link_libraries(xtr_competition_flow_test PRIVATE xtr_menu_rules)
+  add_test(NAME xtr_competition_flow COMMAND xtr_competition_flow_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/Misc/Season" "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/Misc/CarTypes")
   add_executable(xtr_single_opponents_test tests/single_opponents.c)
   target_link_libraries(xtr_single_opponents_test PRIVATE xtr_menu_rules)
   add_test(NAME xtr_single_opponents COMMAND xtr_single_opponents_test)

@@ -1,5 +1,7 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
+#include "native_frame_oracle.hpp"
+#include "competition_flow.h"
 #include "post_race.h"
 #include "season_flow.h"
 
@@ -132,7 +134,14 @@ void schedule(Fixture& a, Fixture& b) {
         }
         auto a_cpu = a.start(0x873984);
         a.run(a_cpu, [](u32 pc) { return pc == stop; });
-        xtr_load_season_schedule(b.memory);
+        auto b_cpu = b.start(0x873984);
+        bool awaiting = false;
+        const auto fault = run_native_frame(b_cpu, [&](auto* f) {
+            return xtr_run_competition(f, b.memory, nullptr, &awaiting);
+        });
+        check(!fault.reason && b_cpu.pc == a_cpu.pc && b_cpu.a[7] == a_cpu.a[7] &&
+              b_cpu.a[0] == a_cpu.a[0] && b_cpu.a[1] == a_cpu.a[1] && b_cpu.a[2] == a_cpu.a[2] &&
+              b_cpu.d[0] == a_cpu.d[0] && b_cpu.ccr() == a_cpu.ccr(), "Live Season schedule handoff differs");
         same(a, b, XTR_SEASON_LEGS_LEFT, 16);
         for (bool bonus : {false, true})
             for (bool skipped : {false, true})

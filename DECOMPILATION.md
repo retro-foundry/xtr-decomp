@@ -909,8 +909,8 @@ three advances on a normal course. The preview, race, results, elimination
 and award screens yield normally while C owns the transitions.
 The four-race Tortoise Cup matched its previous timeline, lap save and all
 43 visual checks. Road pause, resume and elimination and the five-lap Single
-Race save/reload also passed. The bonus-course gate has focused C tests,
-but the separate bonus introduction is not yet playable or qualified.
+Race save/reload also passed. Later work below covers the separate
+bonus introduction.
 
 ## Single Race and the shared launch flow
 
@@ -943,8 +943,7 @@ bonus eligibility checks and the per-course opponent presets. The standings
 and garage draw directly into the chunky front end. Purchases preserve the
 original prices, caps, signed balances and once-per-visit turbo limit.
 Leaving the garage transfers the active driver's tuning to the next race.
-The SDL driver keeps the original field waits. The season selector still
-uses translated code.
+The SDL driver yields while the original modal screens wait for input.
 
 The original code oracle matched 48 progression transitions, 72 opponent
 presets, 400 garage purchase cases, 14 garage exits, 90 input polls and the
@@ -953,7 +952,16 @@ passed, including Silltunna's Road Circuit 1 finish, garage and Tropical
 Islands 1 launch. Paired checks matched 447 Season fields and 650 Tortoise
 Cup fields, including frame indices and PCM. The main fragment went from
 7,396 to 6,658 translated blocks. A complete Season and live bonus ending
-have not been replayed.
+have not been driven end to end.
+
+The production transitions are now in `src/competition_flow.c`.
+It starts Single Race and Death Match, returns to the picker after the
+results, and runs the Cup and Season schedules, scoring and standings
+handoffs without the C++ adapters copying those records. The C suite
+walks all six Cup schedules and both Season schedules with fixture
+results, reaching all 60 race slots, including bonus slots. This does
+not substitute for driving every course. The live Tortoise Cup still
+matches all four starts, its trace, and the trophy and menu return.
 
 ## Cup and Season ending screens
 
