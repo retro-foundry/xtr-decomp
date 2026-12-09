@@ -97,7 +97,10 @@ typedef struct {
 
 XtrViewportStorage xtr_viewport_storage(uint16_t width, uint16_t height);
 
-enum { XTR_RACE_BUFFER_SLOTS = 10 };
+enum {
+    XTR_RACE_BUFFER_SLOTS = 10, XTR_RACE_DISPLAY_SCRATCH = 10, XTR_RACE_RASTER_SCRATCH = 11,
+    XTR_RACE_RELEASE_SLOTS = 12,
+};
 
 typedef struct {
     uint32_t bytes;
@@ -113,6 +116,7 @@ typedef struct {
 } XtrRaceBufferLayout;
 
 XtrRaceBufferLayout xtr_race_buffer_layout(bool wide, bool chunky_active);
+unsigned xtr_race_buffer_release_order(bool wide, uint8_t slots[XTR_RACE_RELEASE_SLOTS]);
 XtrStartingSeat xtr_starting_seat(XtrStartingRoster roster, unsigned slot);
 XtrStartObject xtr_start_object(int16_t kind, int16_t race_mode, bool special_mode);
 int xtr_start_dust_slot(int16_t mode, XtrStartingRoster roster, unsigned slot);

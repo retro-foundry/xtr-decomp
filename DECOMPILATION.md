@@ -498,6 +498,10 @@ the original continuation for the still-translated field loop.
 If the course tiles cannot be loaded, the SDL port returns to the
 original menu error without waiting for a race frame.
 
+The scene wrapper now hands control to the field loop from C and
+handles normal finish and quit. Results are exported before the draw
+banks are released in their original order and the course is detached.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,

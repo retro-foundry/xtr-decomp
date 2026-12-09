@@ -306,6 +306,13 @@ source = "src/race_setup.c"
 spans = [{start = 0x91a764, end = 0x91a91a}, {start = 0x91acda, end = 0x91ad0a}]
 
 [[lift]]
+name = "race scene handoff, result export and draw workspace release"
+source = "src/race_setup.c"
+spans = [{start = 0x91ab64, end = 0x91acda}, {start = 0x91ae02, end = 0x91ae20},
+         {start = 0x91cb78, end = 0x91cc2c}]
+entries = [0x91cb78, 0x91cbfe]
+
+[[lift]]
 name = "Race allocation registry, marker checks and release"
 source = "src/race_heap.c"
 spans = [{start = 0x8ddd7e, end = 0x8ddff4}]

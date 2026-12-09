@@ -185,6 +185,18 @@ XtrRaceBufferLayout xtr_race_buffer_layout(bool wide, bool chunky_active)
     return layout;
 }
 
+unsigned xtr_race_buffer_release_order(bool wide, uint8_t slots[XTR_RACE_RELEASE_SLOTS])
+{
+    /* $91aba2: scratch, three present banks, active draw banks, row
+     * scratch, then the three spare draw banks only in the wide profile. */
+    static const uint8_t order[] = {XTR_RACE_DISPLAY_SCRATCH, XTR_RACE_RASTER_SCRATCH,
+                                   0, 1, 2, 3, 4, 5, 9, 6, 7, 8};
+    const unsigned count = wide ? XTR_RACE_RELEASE_SLOTS : XTR_RACE_RELEASE_SLOTS - 3;
+    for (unsigned i = 0; i < count; ++i)
+        slots[i] = order[i];
+    return count;
+}
+
 XtrRaceStartRules xtr_race_start_rules(XtrRaceStartInputs i)
 {
     /* $91934c: the starting field sets the two AI power thresholds.

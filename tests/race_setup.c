@@ -75,6 +75,11 @@ static bool check_viewports(void)
 int main(void)
 {
     if (!check_viewports()) return EXIT_FAILURE;
+    uint8_t release[XTR_RACE_RELEASE_SLOTS];
+    if (xtr_race_buffer_release_order(false, release) != 9 || release[0] != XTR_RACE_DISPLAY_SCRATCH ||
+        release[1] != XTR_RACE_RASTER_SCRATCH || release[2] != 0 || release[7] != 5 || release[8] != 9 ||
+        xtr_race_buffer_release_order(true, release) != 12 || release[9] != 6 || release[11] != 8)
+        return EXIT_FAILURE;
     const XtrRaceBufferLayout short_view = xtr_race_buffer_layout(false, false),
                               wide_view = xtr_race_buffer_layout(true, false),
                               chunky_view = xtr_race_buffer_layout(true, true);

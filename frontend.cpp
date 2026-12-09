@@ -496,6 +496,9 @@ public:
         save(0x8dce92, 10); // Display continuation and ownership.
         save(0x8e1f60, 4); // Shared Race settings pointer.
         save(0x8e1f72, 4); // Shared library token.
+        save(0x8e1fa2, 4); // Active course.
+        save(0x8e14a4, 2); // Active display flag.
+        save(0x902224, 0x2c); // Draw-bank bases and offsets.
         save(0x91fa3e, 6 * 8); // Retained display-list records.
         save(0x920302, 1); // Race sound active.
         if (!out) throw std::runtime_error("Could not write XTR Race lifecycle witness " + path.string());
@@ -667,6 +670,101 @@ private:
         for (auto& reg : cpu_.d) reg = pop_ram32_68020(runtime_, cpu_);
         for (unsigned i = 0; i < 7; ++i) cpu_.a[i] = pop_ram32_68020(runtime_, cpu_);
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void set_race_scene_display(bool active) {
+        const auto display = active ? runtime_.read32(0x8e1450) : 0x11758u;
+        runtime_.write16(0x8e14a4, active);
+        runtime_.write32(0x8dce92, display);
+        sem::logic_flags32(cpu_, display);
+    }
+
+    void release_race_draw_workspace() {
+        const auto saved = cpu_;
+        const bool wide = runtime_.read16(0x8e144c) != 0;
+        std::array<u8, XTR_RACE_RELEASE_SLOTS> slots;
+        const auto count = xtr_race_buffer_release_order(wide, slots.data());
+        for (unsigned i = 0; i < count; ++i) {
+            const unsigned slot = slots[i];
+            if (slot == 3 || slot == 6) {
+                for (unsigned j = slot; j < slot + 3; ++j) {
+                    const auto field = 0x902224 + 4u * j;
+                    runtime_.write32(field, runtime_.read32(field) - 16u);
+                }
+            }
+            const auto ptr = slot == XTR_RACE_DISPLAY_SCRATCH ? 0x8e1450u :
+                             slot == XTR_RACE_RASTER_SCRATCH ? 0x90224cu : 0x902224 + 4u * slot;
+            cpu_.a[1] = runtime_.read32(ptr);
+            release_registered_race_block();
+        }
+        const auto status = cpu_.sr();
+        const auto released = cpu_.d[0];
+        cpu_ = saved;
+        cpu_.set_sr(status);
+        cpu_.d[0] = released;
+        if (!wide) sem::logic_flags16(cpu_, 0);
+    }
+
+    void finish_race_scene() {
+        // Export before releasing the indexed buffers and clearing the
+        // course reference. The FrontEnd releases the course separately.
+        call(0x91923e);
+        release_race_draw_workspace();
+        if (!(runtime_.read16(0x8dce9a) & 0x8000u)) {
+            runtime_.write16(0x8dce9a, 1);
+            clear_race_keyboard();
+        }
+        runtime_.write32(0x8e1fa2, 0);
+        cpu_.d[0] = 1;
+        cpu_.a[6] = 0xdff000;
+        sem::logic_flags32(cpu_, 0);
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void enter_race_scene() {
+        // $91cb78: keep the startup stage ordering while the remaining
+        // resource, scene and audio initializers are migrated.
+        call(0x91af10);
+        call(0x918c9a);
+        call(0x91ad0a);
+        call(0x919334);
+        setup_race_viewport();
+        initialize_race_draw_workspace();
+        bind_race_raster();
+        rebuild_road_projection();
+        call(0x91aa58);
+        call(0x917fde);
+        call(0x91ddf2);
+
+        cpu_.a[6] = 0xdff000;
+        if (runtime_.read16(0x8e1414)) {
+            // Original serial-link handshake. No SDL transport is installed.
+            const auto settings = cpu_.a[0] = runtime_.read32(0x8e1f60);
+            cpu_.d[0] = (cpu_.d[0] & 0xffffff00u) | runtime_.read8(settings + 0x49);
+            cpu_.d[1] = (cpu_.d[1] & 0xffffff00u) | runtime_.read8(settings + 0x48);
+            const auto timeout = runtime_.read16(settings + 0x4c);
+            cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | timeout;
+            sem::logic_flags16(cpu_, timeout);
+            call(0x91c3ee);
+            if (cpu_.d[0]) {
+                cpu_.a[0] = settings;
+                runtime_.write16(settings + 0x60, 1);
+                sem::logic_flags16(cpu_, 1);
+                finish_race_scene();
+                return;
+            }
+        }
+        cpu_.a[6] = 0xdff000;
+        cpu_.a[0] = runtime_.read32(0x8e140a);
+        cpu_.d[0] = (cpu_.d[0] & 0xffffff00u) | runtime_.read8(0x920300);
+        cpu_.d[1] = runtime_.read32(0x90fa1a);
+        const auto sound = runtime_.read16(0x90fa1e);
+        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | sound;
+        sem::logic_flags16(cpu_, sound);
+        call(0x91fa90);
+        set_race_scene_display(true);
+        push_ram32_68020(runtime_, cpu_, 0x91cbfe);
+        cpu_.pc = 0x91cc2c;
     }
 
     void acquire_race_frame() {
@@ -3714,8 +3812,6 @@ private:
         case 0x91face: cpu_.pc = 0x91fae6; return true; // Leave the original sound state writes in RAM.
         case 0x91fb04: cpu_.pc = 0x91fb5a; return true;
         case 0x91fbf0: cpu_.pc = 0x91fc20; return true;
-        case 0x91ab6c: cpu_.pc = 0x91ab74; return true;
-        case 0x91ab7e: cpu_.pc = 0x91ab84; return true;
         case 0x91dd32: cpu_.pc = 0x91dda6; return true; // Identical ready/countdown write tail, without plane pointer writes.
         case 0x91ddb6:
             tick_race_clock();
@@ -3865,7 +3961,15 @@ private:
         case 0x91aef6: cpu_.pc = 0x91aefe; return true;
         case 0x91af08: cpu_.pc = 0x91af0e; return true;
         case 0x91cc5e: cpu_.pc = 0x91cc64; return true; // Disable legacy race display interrupt.
-        case 0x91ab8e: cpu_.pc = 0x91ab96; return true; // Original done flag remains in $8e14a4.
+        case 0x91cb78:
+            enter_race_scene();
+            return true;
+        case 0x91cbfe:
+            cpu_.a[6] = 0xdff000;
+            set_race_scene_display(false);
+            stop_race_module();
+            finish_race_scene();
+            return true;
         case 0x91fc54:
             stop_race_module();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
