@@ -3,11 +3,11 @@
 #include <string.h>
 
 enum {
-    SEASON_COUNT = 0x52, CUP_COUNT = 0x54, MODULE_COUNT = 0x58,
+    SEASON_COUNT = 0x52, CUP_COUNT = 0x54,
     MAX_SEASONS = 6, MAX_CUPS = 12, MAX_COURSES = 12, MAX_CARS = 80, MAX_MODULES = 16,
     NAME_BYTES = 32, COUNT_OFFSET = 0x20, COURSES_OFFSET = 0x22,
     COURSE_BYTES = 0x24, CUP_TUNING = 0x1d2, SEASON_TUNING = 0x3a,
-    MODULE_BYTES = 34, TUNING_ROW_BYTES = 8, LINE_BYTES = 255,
+    TUNING_ROW_BYTES = 8, LINE_BYTES = 255,
 };
 
 static void put_word(uint8_t *p, uint32_t n)
@@ -258,16 +258,16 @@ void xtr_catalog_modules(uint8_t table[XTR_CATALOG_BYTES], XtrCatalogText source
     XtrCatalogText line;
     while (count < MAX_MODULES && next_line(&source, &line)) {
         const XtrCatalogText key = token(&line);
-        uint8_t *module = table + XTR_CATALOG_MODULES + count * MODULE_BYTES;
+        uint8_t *module = table + XTR_CATALOG_MODULES + count * XTR_CATALOG_MODULE_BYTES;
         if (equal(key, "MODNAME")) {
             const XtrCatalogText name = token(&line);
             if (!name.size) continue;
-            put_name(module, name, false, NAME_BYTES);
+            put_name(module, name, false, XTR_MODULE_NAME_BYTES);
             fields |= 1;
         } else if (equal(key, "MODPATTERN")) {
             uint32_t value;
             if (!number(&line, &value)) continue;
-            module[32] = (uint8_t)value;
+            module[XTR_MODULE_NAME_BYTES] = (uint8_t)value;
             fields |= 2;
         }
         if (fields == 3) {
@@ -275,5 +275,5 @@ void xtr_catalog_modules(uint8_t table[XTR_CATALOG_BYTES], XtrCatalogText source
             ++count;
         }
     }
-    put_word(table + MODULE_COUNT, count);
+    put_word(table + XTR_CATALOG_MODULE_COUNT, count);
 }

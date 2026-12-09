@@ -3,6 +3,7 @@
 
 #include "native_callback.hpp"
 #include "front_assets.h"
+#include "front_music.h"
 #include <array>
 #include <cstdio>
 #include <filesystem>
@@ -45,7 +46,7 @@ class FrontendServices {
     using Fatal = abi::FatalError;
 
 public:
-    static constexpr Word exec_base = 0x86a000;
+    static constexpr Word exec_base = XTR_FRONT_EXEC_BASE;
     static constexpr Word racing_library = 0x86a066;
 
     FrontendServices(abi::CallbackIO& runtime, const std::filesystem::path& asset_root,
@@ -196,6 +197,16 @@ public:
         if (!(optional && status == XTR_FILE_ABSENT)) check_file(status, name, caller);
         return file;
     }
+
+#ifndef XTR_REFERENCE_CALLBACKS
+    void race_module(Cpu& cpu, bool release, void* context, void (*call)(void*, Word)) {
+        const XtrFrontMusicHost host{roots(), &runtime_.memory().native_data(), &heap_, &calls_, context, call};
+        const auto fault = release ? xtr_front_music_release(&cpu, &host) : xtr_front_music_load(&cpu, &host);
+        check_heap(fault.heap, fault.address);
+        if (fault.reason) throw Fatal{fault.reason, fault.address};
+        check_file(fault.file, fault.path, fault.address);
+    }
+#endif
 
     void release_race_program(Cpu& cpu) {
         edit_frame(cpu, [&](auto& frame) {

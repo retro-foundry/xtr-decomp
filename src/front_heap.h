@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 enum {
+    XTR_FRONT_EXEC_BASE = 0x86a000,
     XTR_FRONT_LOW_START = 0xf158, XTR_FRONT_LOW_END = 0x1f0000,
     XTR_FRONT_FAST_START = 0x886d10, XTR_FRONT_FAST_END = 0x9f1000,
 };

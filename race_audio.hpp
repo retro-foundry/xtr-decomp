@@ -21,7 +21,7 @@ public:
     void update(abi::CallbackIO& io) { require(xtr_race_audio_schedule(&audio_, &io.memory().native_data())); }
     void commit(abi::CallbackIO& io) { require(xtr_race_audio_commit(&audio_, &io.memory().native_data())); }
     void reset() noexcept { xtr_race_audio_reset(&audio_); }
-    void relinquish_physical(unsigned mask) noexcept { xtr_race_audio_relinquish(&audio_, mask); }
+    XtrRaceAudio& native_data() noexcept { return audio_; }
 
     void mix(const abi::HostStorage& memory, bool playing, std::int16_t* pcm) {
         xtr_race_audio_mix(&audio_, &memory.native_data(), playing, pcm);

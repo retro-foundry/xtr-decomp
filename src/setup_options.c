@@ -1,11 +1,13 @@
 #include "setup_options.h"
 #include "frontend_startup.h"
 #include "race_sound_transport.h"
+#include "startup_catalog.h"
 #include <string.h>
 
 enum {
     PREFS = XTR_BOOT_PREFERENCES, BANK_CHOICE = 0x876a7e, BANK_COUNT = 0x87c8b2,
-    MODULE_COUNT = 0x87c8b0, BANK_NAMES = 0x88400c, MODULE_NAMES = 0x883dec,
+    MODULE_COUNT = XTR_CATALOG_BASE + XTR_CATALOG_MODULE_COUNT, BANK_NAMES = 0x88400c,
+    MODULE_NAMES = XTR_CATALOG_BASE + XTR_CATALOG_MODULES,
     ON_OFF = 0x8773ba, YES_NO = 0x8773c4, RANDOM_MODULE = 0x876fa6,
     LAPS_TEXT = 0x876f63, BANK_TEXT = 0x876f81, MODULE_TEXT = 0x876f98,
     LAPS = PREFS + 4, WEAPONS = PREFS + 8, EQUAL = PREFS + 9, AUDIO = PREFS + 0x10,
@@ -106,7 +108,8 @@ uint32_t xtr_setup_caption(XtrMenuMemory m, XtrSetupOption option)
         return BANK_TEXT;
     case XTR_SETUP_MODULE: {
         const uint16_t value = word(m, MODULE_CHOICE);
-        caption(m, MODULE_TEXT, signed_word(value) < 0 ? RANDOM_MODULE : MODULE_NAMES + 34 * (uint32_t)value + 4);
+        caption(m, MODULE_TEXT, signed_word(value) < 0 ? RANDOM_MODULE :
+                MODULE_NAMES + XTR_CATALOG_MODULE_BYTES * (uint32_t)value + 4);
         return MODULE_TEXT;
     }
     default: {

@@ -23,12 +23,12 @@ if((XTR_BUILD_TESTS AND XTR_RACE_RULES_ORACLE_DIR) OR XTR_FRAGMENT_DIR
 endif()
 
 add_library(xtr_storage STATIC src/native_storage.c src/program_data.c src/asset_arena.c src/front_heap.c
-    src/asset_files.c src/front_assets.c)
+    src/asset_files.c src/front_assets.c src/front_music.c)
 target_compile_features(xtr_storage PUBLIC c_std_11)
 target_include_directories(xtr_storage PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 add_library(xtr_race_rules STATIC
-    src/launch_input.c src/race_clock.c src/lap_record.c src/race_sfx.c src/race_audio.c src/race_sound_transport.c src/race_steering.c
+    src/launch_input.c src/race_clock.c src/lap_record.c src/race_sfx.c src/race_audio.c src/race_sound_transport.c src/race_music.c src/race_steering.c
     src/race_throttle.c src/race_surface.c src/race_driving.c src/race_motion.c src/race_car_motion.c src/race_car_tick.c
     src/race_car_recovery.c src/race_recovery_update.c
     src/race_ground.c src/race_wall.c src/race_driver_notice.c src/race_extra_view.c src/race_control_scan.c
@@ -103,6 +103,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_race_sound_transport_test tests/race_sound_transport.c)
   target_link_libraries(xtr_race_sound_transport_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_sound_transport COMMAND xtr_race_sound_transport_test)
+  add_executable(xtr_race_music_test tests/race_music.c)
+  target_link_libraries(xtr_race_music_test PRIVATE xtr_race_rules xtr_menu_rules xtr_storage)
+  add_test(NAME xtr_race_music COMMAND xtr_race_music_test "${CMAKE_CURRENT_SOURCE_DIR}/data/assets")
   add_executable(xtr_race_steering_test tests/race_steering.c)
   target_link_libraries(xtr_race_steering_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_steering COMMAND xtr_race_steering_test)
