@@ -197,14 +197,7 @@ inline bool fire_homing_item(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool tick_planted_item(M68kState& cpu, XtrEffectMemory memory) {
-    XtrPlantedItem item{};
-    if (!xtr_tick_planted_item(memory, cpu.a[4], static_cast<u16>(cpu.d[6]), &item))
-        return false;
-    cpu.pc = item_steering;
-    cpu.d[0] = sem::add<32>(cpu, item.previous, 1);
-    sem::cmp<32>(cpu, cpu.d[0], item.field);
-    if (!item.triggered) return true;
+inline void apply_planted_explosion(M68kState& cpu, XtrEffectMemory memory, const XtrPlantedItem& item) {
     cpu.a[2] = item.slot;
     cpu.a[1] = item.release.sprite;
     cpu.x = item.release.previous_last == 0;
@@ -218,6 +211,37 @@ inline bool tick_planted_item(M68kState& cpu, XtrEffectMemory memory) {
         sem::logic_flags<32>(cpu, item.placed == 1 ? 0x9078f8 : 0x908556);
     }
     if (item.refused) apply_projectile_launch(cpu, memory, item.launch);
+}
+
+inline bool tick_planted_item(M68kState& cpu, XtrEffectMemory memory) {
+    XtrPlantedItem item{};
+    if (!xtr_tick_planted_item(memory, cpu.a[4], static_cast<u16>(cpu.d[6]), &item)) return false;
+    cpu.pc = item_steering;
+    cpu.d[0] = sem::add<32>(cpu, item.previous, 1);
+    sem::cmp<32>(cpu, cpu.d[0], item.field);
+    if (item.triggered) apply_planted_explosion(cpu, memory, item);
+    return true;
+}
+
+inline bool clear_recovery_item(M68kState& cpu, XtrEffectMemory memory) {
+    XtrRecoveryItem recovery{};
+    if (!xtr_clear_recovery_item(memory, cpu.a[4], static_cast<u16>(cpu.d[6]), &recovery)) return false;
+    effect_word(cpu.d[0], recovery.item);
+    switch (recovery.item) {
+    case 0xffef: {
+        // Forced detonation saves the launch scratch registers, but not CCR.
+        auto effect = cpu;
+        apply_planted_explosion(effect, memory, recovery.explosion);
+        cpu.set_ccr(effect.ccr());
+        break;
+    }
+    case 0xfff2: sem::logic_flags16(cpu, 0xffff); break;
+    case 0xfffa: case 0xfffb:
+        cpu.d[0] = recovery.handling_offset;
+        sem::logic_flags16(cpu, recovery.handling);
+        break;
+    default: sem::cmp<16>(cpu, recovery.item, 0xfffb); break;
+    }
     return true;
 }
 

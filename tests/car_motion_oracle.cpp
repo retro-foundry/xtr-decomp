@@ -2,6 +2,7 @@
 #include "program_image.hpp"
 #include "race_car_motion_abi.hpp"
 #include "race_car_recovery_abi.hpp"
+#include "race_items_abi.hpp"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <algorithm>
@@ -351,9 +352,7 @@ void check_return_drive(Fixture& original, Fixture& native) {
                 fixture->ram.write16(car + 0x30, 2);
             }
             original.run_to(expected, {xtr::recovery_driver_tail, xtr::recovery_drop});
-            native.runtime.push32(actual, xtr::recovery_item_cleared);
-            actual.pc = 0x917ddc;
-            native.run_to(actual, {xtr::recovery_item_cleared});
+            check(xtr::clear_recovery_item(actual, native.memory), "Native return refused its item cleanup");
             xtr::begin_track_return(actual, native.memory);
             compare_recovery(original, native, expected, actual, xtr::recovery_begin, transfer++);
             arenas += arena;
@@ -466,7 +465,6 @@ int main(int argc, char** argv) {
         const xtr::ProgramImage image(bytes);
         Fixture original(image), native(image);
         generated::install_blocks(original.runtime.blocks());
-        generated::install_blocks(native.runtime.blocks()); // The existing item-clear callback during return.
         check_dispatch(original, native);
         check_flight(original, native);
         check_spin_and_contact(original, native);

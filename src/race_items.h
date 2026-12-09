@@ -80,6 +80,14 @@ typedef struct {
 bool xtr_tick_planted_item(XtrEffectMemory memory, uint32_t car, uint16_t launch_kind, XtrPlantedItem *item);
 
 typedef struct {
+    XtrPlantedItem explosion;
+    uint32_t handling_offset;
+    uint16_t item, handling;
+} XtrRecoveryItem;
+
+bool xtr_clear_recovery_item(XtrEffectMemory memory, uint32_t car, uint16_t launch_kind, XtrRecoveryItem *item);
+
+typedef struct {
     XtrProjectileAllocation allocation;
     uint32_t field;
     uint16_t speed;

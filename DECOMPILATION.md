@@ -212,8 +212,7 @@ the original 19 populated mode entries. It also advances jumps and
 first-landing bounces at `$916360`/`$916398`, slows spins at `$91666e`,
 clears expired modes at `$916700`, and chooses the wall sweep or quiet
 recovery at `$916eb6`. The wall path still returns into the ordinary
-position commit. The recovery and transport phases retain their existing
-handlers.
+position commit.
 
 The original-code oracle matched 114 dispatches, 144 flight steps,
 48 spins and 64 collision handoffs. All 46 tests passed. Road Circuit,
@@ -245,7 +244,7 @@ shield. Ranked races return to the authored checkpoint targets. Arenas
 use the original seven-way RNG draw. A car waits when a peer is already
 descending to the same checkpoint. On landing it staggers the next
 eligible car and resumes the ordinary bounce and wall-collision rules.
-The original item-clear routine still runs before the transfer.
+The item cleanup at `$917ddc` also runs in C before the transfer.
 
 The oracle matched 24 complete transfers (12 arena starts), 112 wait
 or hazard steps and 132 descent steps. The Floating City replay crossed
@@ -254,6 +253,16 @@ arrival in grounded mode at field 11,982. Road recovery, Season and Cup
 also matched their frames and PCM. All 46 tests, all three earlier race
 crash regressions and CU Land 2 Turbo Nutter pause/resume passed. The main
 translated fragment fell to 10,496 entries.
+
+The recovery item sweep clears held items, restores temporary handling
+changes, releases the reverse-steering marker or detonates an active
+planted item. Manual Fire and forced detonation share the burst layout,
+but only manual Fire sets the driver's cue and updates the sprite list
+boundary. The oracle matched 240 cleanup cases, including 20 partial
+and 10 full bursts through the authored allocation limits. The live
+Floating City return and manual detonation both matched frame and PCM
+output. All 46 tests and the known crash replays passed. The main fragment
+fell from 10,496 to 10,398 translated entries.
 
 ## Throttle, braking and reverse
 

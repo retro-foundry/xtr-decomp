@@ -42,7 +42,7 @@ typedef struct {
     uint32_t sprite, position;
     uint16_t previous_last;
 } XtrReleasedProjectile;
-bool xtr_release_primary_projectile(XtrEffectMemory memory, uint32_t slot, uint32_t sprite,
+bool xtr_release_primary_projectile(XtrEffectMemory memory, uint32_t slot, uint32_t sprite, bool mark_boundary,
                                     XtrReleasedProjectile *released);
 bool xtr_park_projectile(XtrEffectMemory memory, uint32_t car, uint32_t position, uint16_t kind,
                           uint16_t launch_kind, XtrProjectileLaunch *launch, XtrProjectileAllocation *allocation);

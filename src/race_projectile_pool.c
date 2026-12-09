@@ -162,7 +162,7 @@ bool xtr_allocate_projectile(XtrEffectMemory memory, uint32_t car, uint32_t spri
     return true;
 }
 
-bool xtr_release_primary_projectile(XtrEffectMemory memory, uint32_t address, uint32_t sprite_address,
+bool xtr_release_primary_projectile(XtrEffectMemory memory, uint32_t address, uint32_t sprite_address, bool mark_boundary,
                                     XtrReleasedProjectile *released)
 {
     uint8_t *slot = span(memory, address, XTR_PROJECTILE_BYTES);
@@ -173,7 +173,7 @@ bool xtr_release_primary_projectile(XtrEffectMemory memory, uint32_t address, ui
     released->position = longword(sprite + SPRITE_X);
     set_long(span(memory, LAND_XZ, 4), released->position);
     bool ignored_extend;
-    if (!xtr_mark_primary_sprite_boundary(memory, &ignored_extend))
+    if (mark_boundary && !xtr_mark_primary_sprite_boundary(memory, &ignored_extend))
         return false;
     set_word(sprite + SPRITE_X, 0);
     released->previous_last = word(last);
@@ -213,7 +213,7 @@ bool xtr_land_moving_projectile(XtrEffectMemory memory, uint32_t address, uint32
     const uint8_t *slot = span(memory, address, XTR_PROJECTILE_BYTES);
     const uint32_t car = longword(slot + SHOT_OWNER);
     XtrReleasedProjectile released;
-    if (!xtr_release_primary_projectile(memory, address, sprite_address, &released)) return false;
+    if (!xtr_release_primary_projectile(memory, address, sprite_address, true, &released)) return false;
     return xtr_park_projectile(memory, car, released.position, 25, scan_counter, launch, allocation);
 }
 

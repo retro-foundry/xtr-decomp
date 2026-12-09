@@ -4466,8 +4466,14 @@ private:
         case xtr::recovery_rise: case xtr::recovery_wait: case xtr::recovery_delay:
             xtr::update_recovery_hold(cpu_, race_effect_memory()); return true;
         case xtr::recovery_begin:
-            race_phase(0x917ddc, xtr::recovery_item_cleared);
+            if (!xtr::clear_recovery_item(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR recovery item state", cpu_.pc};
             xtr::begin_track_return(cpu_, race_effect_memory()); return true;
+        case 0x917ddc:
+            if (!xtr::clear_recovery_item(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR recovery item state", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case xtr::recovery_travel:
             xtr::update_return_travel(cpu_, race_effect_memory()); return true;
         case xtr::recovery_drop:

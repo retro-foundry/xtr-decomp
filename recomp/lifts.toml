@@ -117,6 +117,11 @@ spans = [{start = 0x9163d2, end = 0x91666e}, {start = 0x9166b0, end = 0x9166e8},
 entries = [0x9163d2, 0x9163e8, 0x9164a4, 0x916524, 0x916638, 0x9166b0, 0x9166f4]
 
 [[lift]]
+name = "recovery item cleanup and forced planted-item detonation"
+source = "src/race_items.c"
+spans = [{start = 0x917ddc, end = 0x917fde}]
+
+[[lift]]
 name = "car frame loop, steering-input dispatch and elapsed lap time"
 source = "src/race_car_motion.c"
 spans = [{start = 0x915224, end = 0x9152a4}, {start = 0x91703a, end = 0x91705a},

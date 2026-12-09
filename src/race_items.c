@@ -4,13 +4,14 @@
 enum {
     CAR_DRIVER = 2, CAR_MODE = 4, CAR_MODE_HEIGHT = 6, CAR_Y_VELOCITY = 8, CAR_BOUNCE = 10,
     CAR_STATE = 0x20, CAR_TIMER = 0x22, CAR_ROLLS = 0x24, CAR_FINAL_ROLL = 0x26,
-    CAR_LINKED_ITEM = 0x28, CAR_ITEM = 0x2c, CAR_ID = 0x32, CAR_HANDLING = 0x40,
+    CAR_LINKED_ITEM = 0x28, CAR_ITEM = 0x2c, CAR_PRESET = 0x30, CAR_ID = 0x32, CAR_HANDLING = 0x40,
     CAR_SPEED = 0x64, CAR_X = 0x6c, CAR_Z = 0x70, CAR_SURFACE_HINT = 0x78,
     CAR_RANK = 0xaa, CAR_WAYPOINT = 0xae, CAR_CUE = 0xb4,
     CAR_DECK = 0xba, CAR_BYTES = 0xbe, CAR_BASE = 0x8e16da, CAR_STRIDE = 0xe2,
     ROLL_TABLE = 0x903afa, ITEM_DISPATCH = 0x9161e2, DECK_SIZE = 39, ITEM_STATES = 25,
     GAME_RNG = 0x91cd88, GLOBAL_CUE = 0x9202b0, FIELD = 0x8e14b6, RACE_MODE = 0x8e1540,
     MARKER_OWNER = 0x903b1a, MARKER_CLOCK = 0x903b1c, DRIVER_COUNT = 0x8e1422, STANDINGS = 0x8e1efa,
+    ORIGINAL_HANDLING = 0x8e1592, PRESET_BYTES = 44,
     ITEM_ROLLING = 22, ITEM_BLINKING = 24,
     PICKUP_TIMER = 0x903b18, PICKUP_BLOCKED = 0x90d72e,
     COURSE_TILE_GRID = 0x8e1fa6, EMPTY_PICKUP_TILE = 0x8e1fca,
@@ -443,25 +444,23 @@ bool xtr_fire_homing_item(XtrEffectMemory memory, uint32_t address, XtrHomingIte
     return true;
 }
 
-bool xtr_tick_planted_item(XtrEffectMemory memory, uint32_t address, uint16_t launch_kind, XtrPlantedItem *item)
+static bool detonate_planted_item(XtrEffectMemory memory, uint32_t address, uint16_t launch_kind,
+                                 bool manual, XtrPlantedItem *item)
 {
-    /* A consecutive Fire field only advances the stored clock. A
-     * later press removes the planted object and lays out a center
-     * contact plus the four diagonal offsets, in original order. */
+    /* Both triggers place the same center and four diagonal contacts.
+     * Only manual Fire requests a fresh sprite boundary and a car cue. */
     static const int16_t x_offsets[] = {0, 22, 22, -22, -22};
     static const int16_t z_offsets[] = {0, 22, -22, -22, 22};
     uint8_t *car = span(memory, address, CAR_BYTES);
-    *item = (XtrPlantedItem){.previous = longword(car + CAR_TIMER), .field = longword(span(memory, FIELD, 4))};
-    set_long(car + CAR_TIMER, item->previous + 1u);
-    if (item->previous + 1u == item->field)
-        return true;
     item->triggered = true;
     item->slot = longword(car + CAR_LINKED_ITEM);
     const uint32_t sprite = longword(span(memory, item->slot + SHOT_SPRITE, 4));
-    if (!xtr_release_primary_projectile(memory, item->slot, sprite, &item->release))
+    if (!xtr_release_primary_projectile(memory, item->slot, sprite, manual, &item->release))
         return false;
-    set_word(car + CAR_STATE, 0);
-    set_word(car + CAR_ITEM, 0);
+    if (manual) {
+        set_word(car + CAR_STATE, 0);
+        set_word(car + CAR_ITEM, 0);
+    }
     for (unsigned i = 0; i < sizeof x_offsets / sizeof *x_offsets; ++i) {
         const uint16_t x = (uint16_t)((item->release.position >> 16) + x_offsets[i]);
         const uint16_t z = (uint16_t)((uint16_t)item->release.position + z_offsets[i]);
@@ -476,9 +475,37 @@ bool xtr_tick_planted_item(XtrEffectMemory memory, uint32_t address, uint16_t la
         item->completed = item->launch;
         ++item->placed;
         if (!i) {
-            car[CAR_CUE] = 20;
+            if (manual) car[CAR_CUE] = 20;
             *span(memory, GLOBAL_CUE, 1) = 20;
         }
+    }
+    return true;
+}
+
+bool xtr_tick_planted_item(XtrEffectMemory memory, uint32_t address, uint16_t launch_kind, XtrPlantedItem *item)
+{
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    *item = (XtrPlantedItem){.previous = longword(car + CAR_TIMER), .field = longword(span(memory, FIELD, 4))};
+    set_long(car + CAR_TIMER, item->previous + 1u);
+    if (item->previous + 1u == item->field) return true;
+    return detonate_planted_item(memory, address, launch_kind, true, item);
+}
+
+bool xtr_clear_recovery_item(XtrEffectMemory memory, uint32_t address, uint16_t launch_kind, XtrRecoveryItem *item)
+{
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    *item = (XtrRecoveryItem){.item = word(car + CAR_ITEM)};
+    set_word(car + CAR_ITEM, 0);
+    set_word(car + CAR_STATE, 0);
+    switch (item->item) {
+    case 0xffef: return detonate_planted_item(memory, address, launch_kind, false, &item->explosion);
+    case 0xfff2: set_word(span(memory, MARKER_OWNER, 2), UINT16_MAX); break;
+    case 0xfffa: case 0xfffb:
+        item->handling_offset = (uint32_t)word(car + CAR_PRESET) * PRESET_BYTES;
+        item->handling = word(span(memory, ORIGINAL_HANDLING + item->handling_offset, 2));
+        set_word(car + CAR_HANDLING, item->handling);
+        break;
+    default: break;
     }
     return true;
 }

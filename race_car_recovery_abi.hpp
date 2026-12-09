@@ -4,7 +4,7 @@
 #include "race_car_motion_abi.hpp"
 
 namespace xtr {
-constexpr u32 recovery_rise = 0x9163d2, recovery_begin = 0x9163e8, recovery_item_cleared = 0x9163ec;
+constexpr u32 recovery_rise = 0x9163d2, recovery_begin = 0x9163e8;
 constexpr u32 recovery_travel = 0x9164a4, recovery_drop = 0x916524, recovery_wait = 0x916638;
 constexpr u32 recovery_hazard = 0x9166b0, recovery_delay = 0x9166f4, recovery_driver_tail = 0x916ef6;
 

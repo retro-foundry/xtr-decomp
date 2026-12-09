@@ -308,6 +308,93 @@ void check_planted_detonation(Fixture& original, Fixture& native) {
                 sample, held, partial, complete);
 }
 
+void check_recovery_item_clear(Fixture& original, Fixture& native) {
+    constexpr u32 entry = 0x917ddc, done = 0x17800, presets = 0x8e1592;
+    unsigned samples = 0, normal = 0, handling = 0, markers = 0, partial = 0, complete = 0;
+    for (const u16 current : {0, 3, 17, 0xfffe, 0xfffa, 0xfffb, 0xfff2, 0xffef})
+        for (const unsigned sprites : {1u, 36u, 37u, 38u, 39u, 40u})
+            for (const u16 z : {0, 12, 1210, 65520, 65535}) {
+                const u32 planted = shots + (sprites - 1) * XTR_PROJECTILE_BYTES;
+                const u32 art = primary + (sprites - 1) * XTR_EFFECT_OBJECT_BYTES;
+                const u16 setup = static_cast<u16>(samples % 7);
+                for (auto* fixture : {&original, &native}) {
+                    fixture->initialize(samples, sprites);
+                    auto& ram = fixture->ram;
+                    ram.write16(car + 0x20, 23);
+                    ram.write16(car + 0x2c, current);
+                    ram.write16(car + 0x30, setup);
+                    ram.write16(presets + 44u * setup, static_cast<u16>(samples & 1u ? 0x88f0 : 68));
+                    ram.write16(car + 0x40, 5);
+                    ram.write16(marker, 2);
+                    ram.write32(car + 0x28, planted);
+                    ram.write16(planted, 17);
+                    ram.write32(planted + 2, art);
+                    ram.write16(art, 17);
+                    ram.write16(art + 2, 728);
+                    ram.write16(art + 4, z);
+                    ram.write16(primary + 40 * XTR_EFFECT_OBJECT_BYTES + 2, 0x652a);
+                }
+                M68kState expected{};
+                for (unsigned i = 0; i < 8; ++i) {
+                    expected.d[i] = 0x97162f45u + i * 0x34ad1u + samples;
+                    expected.a[i] = 0xb46780u + i * 0x829u;
+                }
+                expected.a[4] = car;
+                expected.a[7] = stack;
+                expected.set_ccr(static_cast<u8>(samples));
+                expected.pc = entry;
+                auto actual = expected;
+                original.runtime.push32(expected, done);
+                native.runtime.push32(actual, done);
+                for (unsigned i = 0; i < 4096 && expected.pc != done; ++i) original.runtime.step_block(expected);
+                check(xtr::clear_recovery_item(actual, native.memory), "Native rejected valid recovery item state");
+                actual.pc = native.runtime.pop32(actual);
+                if (expected.pc != done || actual.pc != expected.pc) {
+                    std::fprintf(stderr, "Recovery item %04x for %u sprites returned %06x, original stopped at %06x\n",
+                                 current, sprites, actual.pc, expected.pc);
+                    throw std::runtime_error("Recovery item clear returned incorrectly");
+                }
+                if (expected.ccr() != actual.ccr()) {
+                    std::fprintf(stderr, "Recovery item %04x for %u sprites at z=%u: CCR %02x expected %02x\n",
+                                 current, sprites, z, actual.ccr(), expected.ccr());
+                    throw std::runtime_error("Recovery item flags differ");
+                }
+                for (unsigned i = 0; i < 8; ++i)
+                    check(expected.d[i] == actual.d[i] && expected.a[i] == actual.a[i], "Recovery item registers differ");
+
+                for (const auto [base, size] : {std::pair{car, 0xe2u}, std::pair{primary, sprite_last + 2 - primary},
+                                               std::pair{marker, 4u}, std::pair{scratch, 12u}, std::pair{cue, 2u}}) {
+                    const auto e = original.ram.host_ptr(base), a = native.ram.host_ptr(base);
+                    const auto diff = std::mismatch(e, e + size, a);
+                    if (diff.first == e + size) continue;
+                    std::fprintf(stderr, "Recovery item %04x sample %u RAM %06x has %02x expected %02x\n",
+                                 current, samples, base + static_cast<u32>(diff.first - e), *diff.second, *diff.first);
+                    throw std::runtime_error("Recovery item RAM differs");
+                }
+                check(!original.ram.read16(car + 0x2c) && !original.ram.read16(car + 0x20),
+                      "Original fixture did not clear the item and its state");
+                if (current == 0xffef) {
+                    const unsigned spawned = std::min(5u, 41u - sprites);
+                    check(original.ram.read16(art) == 25 && original.ram.read16(shot_last) == sprites - 2 + spawned &&
+                          original.ram.read8(car + 0xb4) == 0x45 && original.ram.read8(cue) == 20,
+                          "Forced detonation did not retain its original burst and cue behavior");
+                    check(original.ram.read16(primary + 40 * XTR_EFFECT_OBJECT_BYTES + 2) == 0x652a,
+                          "Forced detonation installed a manual-fire boundary");
+                    partial += spawned < 5;
+                    complete += spawned == 5;
+                } else if (current == 0xfffa || current == 0xfffb) {
+                    check(original.ram.read16(car + 0x40) == original.ram.read16(presets + setup * 44), "Handling restore missing");
+                    ++handling;
+                } else if (current == 0xfff2) {
+                    check(original.ram.read16(marker) == 0xffff, "Marker owner remained after recovery");
+                    ++markers;
+                } else ++normal;
+                ++samples;
+            }
+    std::printf("%u recovery item clears matched (%u ordinary, %u handling restores, %u markers, %u partial and %u full bursts)\n",
+                samples, normal, handling, markers, partial, complete);
+}
+
 void run_original_contact(Fixture& fixture, M68kState& cpu) {
     constexpr std::array<u32, 7> exits{0x914666, 0x914702, 0x91479e, 0x9147e8, 0x91486a, 0x914906, 0x914a16};
     for (unsigned i = 0; i < 768; ++i) {
@@ -678,6 +765,7 @@ int main(int argc, char** argv) {
         check_activation(original, native);
         check_homing_launch(original, native);
         check_planted_detonation(original, native);
+        check_recovery_item_clear(original, native);
         check_primary_contact(original, native);
         check_item_responses(original, native);
         check_surface_pickups(original, native);
