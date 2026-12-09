@@ -30,6 +30,7 @@
 #include "race_effects.h"
 #include "race_projectile_abi.hpp"
 #include "race_items_abi.hpp"
+#include "race_item_contact_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -4369,6 +4370,10 @@ private:
         case 0x915e44:
             if (!xtr::tick_planted_item(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR planted item state", cpu_.pc};
+            return true;
+        case 0x9145c4: case 0x9145ce: case 0x914618:
+            if (!xtr::primary_item_contact(cpu_, race_effect_memory(), cpu_.pc))
+                throw FatalError{"invalid XTR primary contact list", cpu_.pc};
             return true;
         case 0x9160c0: case 0x916082: case 0x916130: {
             const unsigned item = cpu_.pc == 0x9160c0 ? 5 : cpu_.pc == 0x916082 ? 6 : 8;

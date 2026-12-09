@@ -404,6 +404,12 @@ spans = [{start = 0x918ac8, end = 0x918b6e}]
 entries = []
 
 [[lift]]
+name = "primary sprite contact scan and response dispatch"
+source = "src/race_item_contact.c"
+spans = [{start = 0x9145c4, end = 0x914666}]
+entries = [0x9145c4, 0x9145ce, 0x914618]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

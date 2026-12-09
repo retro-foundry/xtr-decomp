@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
 #include "race_items_abi.hpp"
+#include "race_item_contact_abi.hpp"
 #include "race_random.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
@@ -303,6 +304,86 @@ void check_planted_detonation(Fixture& original, Fixture& native) {
     std::printf("%u planted-item updates matched (%u held, %u partial detonation, %u complete)\n",
                 sample, held, partial, complete);
 }
+
+void run_original_contact(Fixture& fixture, M68kState& cpu) {
+    constexpr std::array<u32, 7> exits{0x914666, 0x914702, 0x91479e, 0x9147e8, 0x91486a, 0x914906, 0x914a16};
+    for (unsigned i = 0; i < 768; ++i) {
+        if (std::ranges::find(exits, cpu.pc) != exits.end()) return;
+        fixture.runtime.step_block(cpu);
+    }
+    throw std::runtime_error("Original primary contact exceeded its scan bound");
+}
+
+void check_primary_contact(Fixture& original, Fixture& native) {
+    constexpr u32 art = 0x16000;
+    unsigned sample = 0, hit = 0, miss = 0, resumed = 0;
+    for (const u32 entry : {0x9145c4u, 0x9145ceu, 0x914618u})
+        for (unsigned setup = 0; setup < 10; ++setup)
+            for (const u16 width : {4, 16, 31, 65535})
+                for (const u16 kind : {1, 4, 9, 12, 15, 17, 25, 26}) {
+                    if (setup == 0 && entry == 0x9145ce) continue;
+                    const u16 car_x = setup == 9 ? 0x7ffe : 600, car_z = 800;
+                    for (auto* fixture : {&original, &native}) {
+                        fixture->initialize(sample);
+                        auto& ram = fixture->ram;
+                        ram.write16(car + 0x78, setup == 5 ? 120 : 30);
+                        ram.write16(car + 0x80, 26);
+                        ram.write16(art, width);
+                        ram.write16(art + 2, 22);
+                        const u16 first_x = setup == 1 || setup == 7 ? car_x + 40 :
+                                            setup == 3 ? car_x + 18 : setup == 9 ? 0xfffe : car_x;
+                        const u16 first_z = setup == 2 ? car_z - 42 : setup == 3 ? car_z - 18 : car_z;
+                        const u16 height = setup == 4 ? 94 : 8;
+                        for (unsigned i = 0; i < 4; ++i) {
+                            const u32 sprite = primary + 16 * i;
+                            ram.write16(sprite, kind);
+                            ram.write32(sprite + 8, art);
+                            ram.write16(sprite + 2, i == 0 ? first_x : i == 1 || i == 2 ? 0 : car_x);
+                            ram.write16(sprite + 4, i == 0 ? first_z : car_z);
+                            ram.write16(sprite + 6, i == 0 ? height : 8);
+                        }
+                        ram.write16(sprite_last, setup == 0 ? 0xffff : setup == 7 ? 1 : 0);
+                    }
+                    M68kState actual{};
+                    for (unsigned i = 0; i < 8; ++i) {
+                        actual.d[i] = 0x37150000u + 0x10001u * i + sample;
+                        actual.a[i] = 0x822100u + 4u * i;
+                    }
+                    actual.pc = entry;
+                    actual.a[1] = primary;
+                    actual.a[3] = sample % 2 ? 12 : 15;
+                    actual.a[4] = car;
+                    actual.a[7] = stack;
+                    xtr::effect_word(actual.d[2], car_x);
+                    xtr::effect_word(actual.d[3], car_z);
+                    xtr::effect_word(actual.d[4], 25);
+                    xtr::effect_word(actual.d[7], setup == 7 ? 1 : 0);
+                    actual.set_ccr(static_cast<u8>(sample & 31u));
+                    M68kState expect = actual;
+                    run_original_contact(original, expect);
+                    check(xtr::primary_item_contact(actual, native.memory, entry), "Native scan rejected a valid fixture");
+                    if (expect.pc != actual.pc || expect.ccr() != actual.ccr()) {
+                        std::fprintf(stderr, "Primary scan %06x setup %u art %u PC/CCR %06x/%02x, expected %06x/%02x\n",
+                                     entry, setup, width, actual.pc, actual.ccr(), expect.pc, expect.ccr());
+                        throw std::runtime_error("Primary scan continuation differs");
+                    }
+                    for (unsigned i = 0; i < 8; ++i) {
+                        if (expect.d[i] == actual.d[i] && expect.a[i] == actual.a[i]) continue;
+                        std::fprintf(stderr, "Primary scan %06x setup %u register %u D/A %08x/%08x, expected %08x/%08x\n",
+                                     entry, setup, i, actual.d[i], actual.a[i], expect.d[i], expect.a[i]);
+                        throw std::runtime_error("Primary scan registers differ");
+                    }
+                    ++sample;
+                    if (expect.pc == xtr::item_contact_end) ++miss;
+                    else {
+                        ++hit;
+                        resumed += entry == 0x914618;
+                    }
+                }
+    check(hit && miss && resumed, "Primary scan cases missed contact, miss or resumption");
+    std::printf("%u primary contact cases matched (%u hits, %u misses, %u hits after resuming)\n",
+                sample, hit, miss, resumed);
+}
 }
 
 int main(int argc, char** argv) {
@@ -317,6 +398,7 @@ int main(int argc, char** argv) {
         check_activation(original, native);
         check_homing_launch(original, native);
         check_planted_detonation(original, native);
+        check_primary_contact(original, native);
         return 0;
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "%s\n", problem.what());

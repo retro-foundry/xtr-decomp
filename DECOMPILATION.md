@@ -43,8 +43,9 @@ objects, volleys, homing launch and planted-item detonation. A volley
 retains shots already fired if the next primary sprite reservation
 fails. Homing selects the car ahead by rank or the nearest other
 car in the arena. Continuing to hold Fire does not detonate a planted
-item. Item contact detection and responses remain separate translated
-routines, including the arena route to the native standings sort.
+item. The primary-item contact scan is C in `src/race_item_contact.c`.
+The response routines remain translated, including the arena route
+to the native standings sort.
 Verification matched the held icon's visible
 pixels against the original and exercised pickups on Road Circuit,
 Tropical Islands and Floating City, and a Season Race boost.
@@ -58,6 +59,12 @@ planted-object replays matched another 2,929 and 1,689 artifacts
 with live projectiles required. An additional 192 homing launch and
 45 planted-item cases matched the original routines, including
 partial detonations at sprite capacity.
+
+The contact scan matches the original list order, including empty
+slots and continuation after a response declined a contact. It keeps
+the axis, radial, and vertical overlap tests at their original widths.
+The original-code check matched all registers and flags for 928
+scan cases, including 304 contacts and 32 contacts after resuming.
 
 Projectile scheduling, sprite and slot allocation, movement, expiry
 and moving ballistic landings also use C. The guided and ballistic
