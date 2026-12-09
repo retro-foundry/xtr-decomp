@@ -4,12 +4,11 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tomllib
 
-from prepare_recomp import ROOT, in_lifts, lift_boundaries, prepare, select_code
+from prepare_recomp import ROOT, in_lifts, select_code, write_code_banks
 
 
 def run(*command, cwd=ROOT):
@@ -20,36 +19,10 @@ def git_output(cwd, *args):
     return subprocess.check_output(['git', *args], cwd=cwd, text=True).strip()
 
 
-def verify_lifts(generated):
-    spans, entries = lift_boundaries()
-    table = (generated / 'block_table.cpp').read_text(encoding='utf8')
-    blocks = re.findall(r'\{0x([0-9a-f]+)u,\s*&block_', table)
-    if not blocks or any(in_lifts(int(pc, 16), spans) for pc in blocks):
-        raise RuntimeError('Generated block table does not respect the C lift boundaries')
-
-    # A cut can have more than one caller-facing entry. Check static
-    # successors in the core's emitted C++ before linking. Indirect
-    # dispatch still depends on the captured runtime tests.
-    targets = re.compile(
-        r'\breturn (0x[0-9a-f]+)u;'
-        r'|\btarget = (0x[0-9a-f]+)u & rt\.address_mask\('
-        r'|\bnext = taken \? (0x[0-9a-f]+)u : (0x[0-9a-f]+)u;'
-    )
-    source_list = (generated / 'sources.cmake').read_text(encoding='utf8')
-    sources = sorted(set(re.findall(r'\bblocks_\d+\.cpp\b', source_list)))
-    if not sources:
-        raise RuntimeError('Generated source list has no blocks to check for C lift entries')
-    for stem in sources:
-        for values in targets.findall((generated / stem).read_text(encoding='utf8')):
-            for value in filter(None, values):
-                pc = int(value, 16)
-                if pc not in entries and in_lifts(pc, spans):
-                    raise RuntimeError(f'{stem} jumps to {pc:#x}, inside a C lift without an entry')
-
-
 def build_race_rules_oracle(arecomp, build, contract):
     # Compile the original rules selected by the oracles from the checked banks.
-    ranges = ((0x86d0c4, 0x86d15e), (0x86d278, 0x86d2a4), (0x86d926, 0x86dafc), (0x86dafc, 0x86db24),
+    ranges = ((0x86d0c4, 0x86d15e), (0x86d278, 0x86d2a4), (0x86d3f8, 0x86d404), (0x86d4f6, 0x86d500),
+              (0x86d926, 0x86dafc), (0x86dafc, 0x86db24),
               (0x86dcfc, 0x86dde2), (0x86df3a, 0x86dfa4), (0x86e1b8, 0x86e2de), (0x86e31e, 0x86e3b4), (0x86e486, 0x86e5e2),
               (0x86e68e, 0x86e73e), (0x86e756, 0x86e798), (0x86f5b2, 0x86f674), (0x87bfaa, 0x87bfd0),
               (0x86f022, 0x86f118), (0x8739de, 0x873a2a), (0x873f7c, 0x873f92),
@@ -58,7 +31,7 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x86f2ea, 0x86f3f2),
               (0x86f686, 0x86f7c2), (0x86fbd6, 0x86fe16), (0x86fe40, 0x8701bc),
               (0x8701ca, 0x870708), (0x87074c, 0x870798), (0x870976, 0x870994),
-              (0x870b0a, 0x870b9e), (0x870d16, 0x870d36), (0x870ee6, 0x870f5e),
+              (0x870b0a, 0x870bf6), (0x870d16, 0x870d36), (0x870ee6, 0x870f5e),
               (0x870ff2, 0x871058), (0x871216, 0x8712e8), (0x8736ee, 0x873728), (0x8742e4, 0x87436c),
               (0x86dbce, 0x86dc16), (0x87157e, 0x871844), (0x8719c4, 0x871b90), (0x872f08, 0x873042),
               (0x872b2e, 0x872f08), (0x8730f8, 0x873190), (0x873284, 0x87335a),
@@ -84,7 +57,9 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x91cd50, 0x91cd88), (0x91d494, 0x91d522), (0x91d5a0, 0x91d5c4),
               (0x91ddf2, 0x91e83e), (0x91fd88, 0x91fdb6))
     source = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
-    code = tomllib.loads(source)['code']
+    configuration = tomllib.loads(source)
+    write_code_banks(contract, configuration['snapshot']['bank'])
+    code = configuration['code']
     setup_actions = {0x86eaca, 0x86eaf6, 0x86eb04, 0x86eb3a, 0x86eb7c, 0x86eb8a, 0x86eb98, 0x86eba6, 0x86ebb4}
     post_race = {0x872b2e, 0x872b44, 0x872b50, 0x872b5c, 0x872b70, 0x872b88, 0x872b94, 0x872bac,
                  0x872be0, 0x872be4, 0x872bf6, 0x872c6c, 0x8732d6, 0x8732f6}
@@ -135,24 +110,18 @@ def build_native(args):
     jobs = str(args.jobs)
     compilers = [f'-DCMAKE_{lang}_COMPILER={shutil.which(name) or name}'
                  for lang, name in (('C', args.cc), ('CXX', args.cxx)) if name]
-    if args.arecomp is None:
+    native = build / 'native'
+    options = [f'-DXTR_FRAMEWORK_DIR={framework}', f'-DXTR_BUILD_TESTS={"ON" if args.test else "OFF"}']
+    if args.test and args.arecomp is None:
         compiler = build / 'compiler'
         run('cmake', '-S', framework, '-B', compiler, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
             '-DARECOMP_BUILD_TESTS=OFF', '-DARECOMP_WITH_CHIPSET=ON', *compilers)
         run('cmake', '--build', compiler, '--target', 'arecomp', '--parallel', jobs)
         arecomp = compiler / 'bin' / ('arecomp' + suffix)
-    else:
+    elif args.test:
         arecomp = args.arecomp.resolve()
-    manifest = prepare(build / 'contract')
-    fragment = build / 'fragment'
-    run(arecomp, 'fragment', manifest, '--output', fragment)
-    verify_lifts(fragment / 'generated')
-    native = build / 'native'
-    options = [f'-DXTR_FRAMEWORK_DIR={framework}', f'-DXTR_FRONTEND_ROUTE_FRAGMENT_DIR={fragment}',
-               f'-DXTR_FRONTEND_ROUTE_CONTRACT_DIR={ROOT / "recomp"}',
-               f'-DXTR_BUILD_TESTS={"ON" if args.test else "OFF"}']
     if args.test:
-        oracle = build_race_rules_oracle(arecomp, build, manifest.parent)
+        oracle = build_race_rules_oracle(arecomp, build, build / 'contract')
         options.append(f'-DXTR_RACE_RULES_ORACLE_DIR={oracle}')
     if args.sdl3_dir:
         options.append(f'-DSDL3_DIR={args.sdl3_dir.resolve()}')
@@ -195,7 +164,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-dir', type=Path, default=ROOT / 'build')
     parser.add_argument('--framework-dir', type=Path)
-    parser.add_argument('--arecomp', type=Path, help='Use a compatible prebuilt recompiler')
+    parser.add_argument('--arecomp', type=Path, help='Use a prebuilt recompiler for original-code tests')
     parser.add_argument('--sdl3-dir', type=Path, help='Directory containing SDL3Config.cmake')
     parser.add_argument('--cc', help='C compiler passed to CMake')
     parser.add_argument('--cxx', help='C++ compiler passed to CMake')

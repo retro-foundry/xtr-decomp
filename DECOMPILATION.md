@@ -1,6 +1,6 @@
 # XTR decompilation status
 
-The standalone game still links statically translated code alongside C.
+The standalone game now builds and runs without translated game code.
 The C implementations are authoritative at the addresses in
 `recomp/lifts.toml`. The standalone builder checks those addresses are not
 emitted as runnable blocks. The original banks remain unchanged as evidence
@@ -1342,11 +1342,29 @@ indices. The production executable links 143 residual blocks. Zero
 calls in these routes does not prove that the remaining branches can
 all be removed or that the build is independent of the recompiler.
 
-## Still translated
+## SDL build without a translated fragment
 
-Parts of the FrontEnd, Race services, and legacy display paths
-still use original recompiled blocks.
-Each can move independently as its data and call boundaries
-are established. The source port is complete
-only when the game no longer needs generated gameplay code to build or run
-and the original modes have coverage.
+A damaged Road Circuit track reached seven remaining blocks when the preview
+retried the failed open. The C preview retains both opens and the original
+cancel flag. The three open outcomes match the original code, and the
+corrupt course still shows the error and returns to the menu after Fire.
+Missing Race tiles also return cleanly through their separate error path.
+
+The SDL field is settled before the game resumes after publication. It
+no longer enters the Amiga display busy-wait before returning a finished
+race. The remaining original media, graphics and serial fragments are
+not linked. There is no fallback to compiled or interpreted instructions
+in the SDL dispatcher. Normal builds do not run the recompiler. The
+test build translates selected routines only for standalone comparison
+executables.
+
+All 65 tests passed. The four-race Tortoise Cup published 13,222
+race frames and returned to the same title screen. The Cup, Single Race,
+Season and Turbo Nutter pause replays matched 2,208 consecutive fields,
+including audio and sampled state. The two-player Death Match starts,
+driving and scores also passed.
+
+The SDL bridge still uses the original data banks, address-based state and
+the framework's C++ memory/ABI library. Removing translated code does not
+verify all courses, competition endings or the unsupported Amiga serial
+link-up.

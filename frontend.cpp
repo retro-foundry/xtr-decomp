@@ -1,4 +1,3 @@
-#include "blocks.hpp"
 #include "frontend_art.hpp"
 #include "frontend_init_contract.hpp"
 #include "frontend_services.hpp"
@@ -116,14 +115,13 @@ public:
 
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
              bool deterministic_replay, fs::path save_dir = {})
-        : ram_(0xffffffff), runtime_(ram_, RuntimeConfig{.unknown_target = UnknownTargetPolicy::Fatal}),
+        : ram_(0xffffffff), runtime_(ram_),
           art_(art), art_path_(art) {
         trace_contacts_ = deterministic_replay &&
             (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"));
         trace_ai_ = deterministic_replay && std::getenv("XTR_TEST_AI_TRACE");
         trace_renderer_ = deterministic_replay && std::getenv("XTR_TEST_RENDER_TRACE");
         trace_standings_ = deterministic_replay && std::getenv("XTR_TEST_STANDINGS_TRACE");
-        trace_translated_ = deterministic_replay && std::getenv("XTR_TEST_TRANSLATED_BLOCKS");
         trace_items_ = deterministic_replay && std::getenv("XTR_TEST_ITEMS");
         ram_.set_strict_unmapped(true);
         ram_.add_ram(0, 0x200000, RegionKind::Fast);
@@ -142,7 +140,6 @@ public:
             deterministic_replay ? std::optional<u32>{0x585452} : std::nullopt, std::move(save_dir));
         for (const auto& byte : xtr::frontend_loader_data)
             runtime_.write8(byte.address, byte.value);
-        generated::install_blocks(runtime_.blocks());
         initialize_frontend();
         const auto race_path = program_path.parent_path() / "Race.xtrp";
         if (xtr::frontend_race_entry && fs::is_regular_file(race_path)) {
@@ -245,14 +242,6 @@ public:
     u32 callback() { return runtime_.read32(0x876890); }
     u32 menu() { return runtime_.read32(0x876a72); }
     u16 state() { return runtime_.read16(0x876894); }
-    u64 blocks() const noexcept { return runtime_.stats().blocks_executed; }
-    void write_translated_blocks(const fs::path& output) const {
-        if (!trace_translated_) return;
-        std::ofstream out(output / "translated-blocks.txt");
-        for (const auto& [pc, count] : translated_blocks_)
-            out << std::hex << pc << ' ' << std::dec << count << '\n';
-        if (!out) throw std::runtime_error("Could not write XTR translated block trace");
-    }
     u32 pc() const noexcept { return cpu_.pc; }
     bool race_started() const noexcept { return race_started_; }
     bool exited() const noexcept { return cpu_.pc == menu_shutdown; }
@@ -358,8 +347,7 @@ public:
         const auto course = course_name();
         out << "Course: " << (course.empty() ? "(none)" : course) << '\n'
             << "Engine class: " << ram_.peek16(0x8785f4) << "  Menu state: " << ram_.peek16(0x876894) << '\n'
-            << "Guest PC: $" << std::hex << cpu_.pc << "  Previous block: $" << runtime_.last_block()
-            << "  Last instruction: $" << runtime_.insn_pc() << '\n'
+            << "Guest PC: $" << std::hex << cpu_.pc << "  Last native entry: $" << last_native_entry_ << '\n'
             << "A4: $" << cpu_.a[4] << "  A7: $" << cpu_.a[7]
             << "  Stack top: $" << ram_.peek32(cpu_.a[7]) << std::dec << '\n';
         if (!race_started_) return;
@@ -878,20 +866,17 @@ private:
     }
 
     void open_preview_course() {
-        const auto open = [&] {
-            cpu_.a[0] = runtime_.read32(XTR_PREVIEW_COURSE);
-            cpu_.d[0] = 10;
-            cpu_.d[1] = 0;
-            cpu_.a[6] = runtime_.read32(0x8785d0);
-            call(cpu_.a[6] - 0x1e);
-            runtime_.write32(XTR_PREVIEW_COURSE_DESCRIPTOR, cpu_.d[0]);
-            return cpu_.d[0] != 0;
-        };
-        if (!open()) {
-            call(0x86d3f8); // Preserve the original retry before publishing a load failure.
-            if (!open()) runtime_.write8(XTR_PREVIEW_CANCELLED, 0xff);
-            call(0x86d4f6);
-        }
+        const bool retried = xtr_preview_open_course(menu_memory(), [](void* context, u32 course) {
+            auto& self = *static_cast<Frontend*>(context);
+            self.cpu_.a[0] = course;
+            self.cpu_.d[0] = 10;
+            self.cpu_.d[1] = 0;
+            self.cpu_.a[6] = self.runtime_.read32(0x8785d0);
+            self.call(self.cpu_.a[6] - 0x1e);
+            return self.cpu_.d[0];
+        }, this);
+        // The bundled-CD branch of the settled callback only tested the clear media flag.
+        if (retried) sem::logic_flags<8>(cpu_, 0);
         call(0x86c674);
     }
 
@@ -2623,15 +2608,10 @@ private:
 
     void resume_after_race_publication() {
         const auto done = runtime_.read16(0x8e1506);
-        const auto pending = runtime_.read16(0x91b30a);
-        const bool peer = runtime_.read16(0x8e1414) && !runtime_.read16(0x91bf60);
-        switch (xtr_race_after_publication(done != 0, pending != 0, peer)) {
+        switch (xtr_race_after_publication(done != 0)) {
         case XTR_FIELD_WAIT:
             sem::logic_flags16(cpu_, done);
             cpu_.pc = xtr::race_field_wait;
-            return;
-        case XTR_FIELD_LEGACY_FINISH:
-            cpu_.pc = 0x91cc64; // Retain unqualified legacy display/link finish path.
             return;
         case XTR_FIELD_RETURN:
             cpu_.d[1] &= 0xffff0000u;
@@ -3282,17 +3262,17 @@ private:
     }
 
     void step() {
+        last_native_entry_ = cpu_.pc;
+        runtime_.set_insn_pc(cpu_.pc);
         try {
-            if (!native() && !services_->handle(cpu_)) {
-                if (trace_translated_) ++translated_blocks_[cpu_.pc];
-                runtime_.step_block(cpu_);
-            }
+            if (!native() && !services_->handle(cpu_))
+                throw FatalError{"no native XTR handler at original entry", cpu_.pc};
         } catch (const GuestFault&) {
             std::fprintf(stderr, "Guest PC $%08x (instruction $%08x)\n", cpu_.pc, runtime_.insn_pc());
             throw;
         } catch (const FatalError&) {
-            std::fprintf(stderr, "Guest PC $%08x, last instruction $%08x, return $%08x, A0 $%08x, D0 $%08x\n",
-                         cpu_.pc, runtime_.insn_pc(), ram_.peek32(cpu_.a[7]), cpu_.a[0], cpu_.d[0]);
+            std::fprintf(stderr, "Guest PC $%08x, native entry $%08x, return $%08x, A0 $%08x, D0 $%08x\n",
+                         cpu_.pc, last_native_entry_, ram_.peek32(cpu_.a[7]), cpu_.a[0], cpu_.d[0]);
             throw;
         }
     }
@@ -3397,7 +3377,6 @@ private:
     }
 
     void open_track_picker() {
-        if (runtime_.read8(0x87645e)) call(0x86d558); // Original removable-media service.
         const auto query = xtr_track_picker_query(menu_memory());
         cpu_.d[0] = XTR_PICKER_ENTRY_BYTES;
         cpu_.d[1] = query.kind;
@@ -3409,7 +3388,6 @@ private:
         const auto count = static_cast<u16>(cpu_.d[0]);
         xtr_track_picker_loaded(menu_memory(), count);
         if (!count) {
-            if (runtime_.read8(0x87645e)) call(0x86d69c);
             call(0x86c674);
             return;
         }
@@ -6123,8 +6101,7 @@ private:
     bool awaiting_race_release_ = true;
     bool awaiting_menu_confirm_release_ = false;
     bool trace_items_ = false;
-    bool trace_translated_ = false;
-    std::map<u32, u64> translated_blocks_;
+    u32 last_native_entry_ = 0;
     xtr::RaceInput race_input_;
     XtrControlEditor control_editor_{};
     XtrInputFrame input_{};
@@ -6467,11 +6444,9 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         }
     }
     if (view) std::printf("%u Race frames presented through SDL\n", race_presents);
-    frontend.write_translated_blocks(output);
     frontend.report_race_probes();
-    std::printf("%u Race frames. Executed %llu translated blocks with no interpreter or chipset\n",
-                frontend.race_frames(),
-                static_cast<unsigned long long>(frontend.blocks()));
+    std::printf("%u Race frames. No translated code, interpreter or chipset\n",
+                frontend.race_frames());
 }
 
 void play(Frontend& frontend, unsigned limit) {

@@ -5,11 +5,10 @@ art and sounds. No LHA, ADF, Kickstart ROM, emulator or file picker is
 needed to play. This is the native submodule for the Amiga decompilation
 framework, starting from its verified Windows build at `c91177a0`.
 
-This is a recompilation-first port. The app does not run a CPU interpreter
-or Amiga chipset. Recorded four-race Cup, Single Race, Season, local
-split-screen and Death Match routes now run without executing generated
-code. The build still links a residual translated fragment, and whole-game
-coverage is outstanding.
+This recompilation-first port now builds the SDL game without generating
+or linking translated 68000 code. It does not run a CPU interpreter or
+Amiga chipset. The C game rules still use a C++ bridge for original data
+layouts and callback addresses. Whole-game coverage is outstanding.
 
 The SDL window, direct chunky presentation and keyboard mapping live in C,
 as do the starting lights,
@@ -45,7 +44,8 @@ second camera are not selectable in the SDL renderer.
 Drive over a question-mark square
 and let the icon at the upper left settle before using the pickup. Season
 coins are cash, not power-ups.
-Pass `--test` to build and run the C unit tests as well.
+Pass `--test` to run the C unit tests and the original-code comparison
+tests. Only the comparison tests require the recompiler.
 
 If the game catches a fatal error, it saves the latest diagnostic as
 `last-crash.txt` in its save directory. On Windows this is
@@ -55,15 +55,14 @@ game code location and car states, and is never sent automatically.
 The build uses the parent framework when checked out as its submodule.
 A standalone clone fetches only the pinned `baseline-toolchain` branch
 from this repository, using the same Git credentials as the clone.
-This branch contains the build-time compiler and shared runtime source
-from the framework, not a fork to develop independently. To use a local
-framework instead, pass `--framework-dir`. The final binary omits the
-interpreter and chipset even though the build-time recompiler supports them.
+This branch supplies the shared memory and ABI runtime used by the game,
+and the recompiler source used by the optional tests. To use a local
+framework instead, pass `--framework-dir`.
 
-`recomp/frontend.toml` specifies the baseline's instruction boundaries.
-The builder reconstructs and checks its code banks from the bundled
-program data and track loader, excludes the C boundaries listed in
-`recomp/lifts.toml`, then emits the remaining code into ignored `build/`.
+`recomp/frontend.toml` and `recomp/lifts.toml` retain the baseline
+instruction boundaries and the sites owned by native routines. The
+comparison tests check the code-bank receipts before translating the
+selected original routines into ignored `build/` storage for the oracles.
 `recomp/assets.json` records the supplied archive and bundled data hashes.
 The bundle excludes emulator captures, saves, the source LHA and ROMs.
 `python scripts/stage_course_layouts.py --check` verifies the layout
@@ -88,5 +87,5 @@ The default local assignments use the first two gamepads and then the
 keyboard bindings listed in Change Controls.
 Two-player Death Match is replay-tested through arena selection,
 driving, quitting to scores, and starting another match.
-Complete seasons, other cups and modes,
-and serial link-up are not yet fully qualified.
+Complete seasons, other cups and modes are not yet fully qualified.
+The original Amiga serial link-up has no SDL transport.

@@ -16,10 +16,8 @@ int main(void)
             if (!valid && (ring.shown != 9 || ring.queued != 9 || ring.drawing != 9))
                 return EXIT_FAILURE;
         }
-    if (xtr_race_after_publication(false, true, true) != XTR_FIELD_WAIT ||
-        xtr_race_after_publication(true, false, false) != XTR_FIELD_RETURN ||
-        xtr_race_after_publication(true, true, false) != XTR_FIELD_LEGACY_FINISH ||
-        xtr_race_after_publication(true, false, true) != XTR_FIELD_LEGACY_FINISH)
+    if (xtr_race_after_publication(false) != XTR_FIELD_WAIT ||
+        xtr_race_after_publication(true) != XTR_FIELD_RETURN)
         return EXIT_FAILURE;
     XtrRaceCadence cadence = {.busy = 1, .frames = 40, .shown = 2, .latched = 1};
     if (xtr_race_cadence_tick(&cadence, 2, true) != XTR_CADENCE_WAIT_CAP || cadence.ready ||

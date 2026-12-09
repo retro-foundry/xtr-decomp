@@ -37,6 +37,8 @@ struct Fixture {
     }};
     std::vector<Line> lines;
     bool drew_layout = false, released = false;
+    std::array<u32, 2> course_results{};
+    unsigned course_opens = 0;
 
     Fixture(const xtr::ProgramImage& image, bool original) {
         ram.set_strict_unmapped(true);
@@ -66,6 +68,13 @@ struct Fixture {
         throw std::runtime_error("Unterminated preview text");
     }
 
+    u32 open_course(u32 address) {
+        check(address == course && course_opens < course_results.size(), "Wrong course or too many attempts");
+        if (course_opens)
+            check(ram.peek32(XTR_PREVIEW_COURSE_DESCRIPTOR) == 0, "First failure was not published before retry");
+        return course_results[course_opens++];
+    }
+
     M68kState run(u32 pc, u32 end, u32 d0 = 0) {
         M68kState cpu{};
         cpu.pc = pc;
@@ -83,6 +92,10 @@ struct Fixture {
                 break; // Platform synchronization and removable-media services.
             case 0x870ff8: cpu.pc = 0x87100c; continue; // The original hosted copper bypass.
             case layout: drew_layout = true; break;
+            case library - 0x1e:
+                check(cpu.d[0] == 10 && cpu.d[1] == 0, "Wrong course open arguments");
+                cpu.d[0] = open_course(cpu.a[0]);
+                break;
             case library - 0x24: released = true; break;
             default: runtime.step_block(cpu); continue;
             }
@@ -264,6 +277,28 @@ void verify_poll(Fixture& a, Fixture& b) {
                 }
     std::printf("%u preview input cases matched\n", count);
 }
+
+void verify_course_open(Fixture& a, Fixture& b) {
+    const std::array<std::array<u32, 2>, 3> cases{{{0x19000, 0}, {0, 0x1a000}, {0, 0}}};
+    for (const auto& results : cases) {
+        for (auto* f : {&a, &b}) {
+            f->course_results = results;
+            f->course_opens = 0;
+            f->ram.write8(0x87645e, 0); // Bundled CD, no removable-media requester.
+            f->ram.write8(XTR_PREVIEW_CANCELLED, 0);
+            f->ram.write32(XTR_PREVIEW_COURSE_DESCRIPTOR, 0xffffffff);
+        }
+        a.run(0x870b9e, stop);
+        const bool retried = xtr_preview_open_course(b.memory, [](void* context, u32 address) {
+            return static_cast<Fixture*>(context)->open_course(address);
+        }, &b);
+        check(a.course_opens == b.course_opens && a.course_opens == (retried ? 2u : 1u),
+              "Course retry count differs");
+        compare(a, b, XTR_PREVIEW_COURSE_DESCRIPTOR, 4);
+        compare(a, b, XTR_PREVIEW_CANCELLED, 1);
+    }
+    std::printf("Three CD preview open outcomes matched original code\n");
+}
 }
 
 int main(int argc, char** argv) {
@@ -276,6 +311,7 @@ int main(int argc, char** argv) {
         verify_names(original, native);
         verify_record(original, native);
         verify_poll(original, native);
+        verify_course_open(original, native);
         verify_layout_and_picker(original, native);
         return 0;
     } catch (const FatalError& error) {

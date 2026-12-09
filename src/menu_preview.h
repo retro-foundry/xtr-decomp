@@ -31,11 +31,14 @@ typedef struct {
 } XtrPreviewRecord;
 
 typedef void (*XtrPreviewDraw)(void *context, XtrPreviewLine line);
+typedef uint32_t (*XtrPreviewOpen)(void *context, uint32_t course);
 
 void xtr_preview_world_name(XtrMenuMemory memory);
 void xtr_preview_layout_name(XtrMenuMemory memory);
 void xtr_preview_course_title(XtrMenuMemory memory);
 void xtr_preview_activate(XtrMenuMemory memory, bool world_ready);
+/* Returns whether the bundled course needed a second open attempt. */
+bool xtr_preview_open_course(XtrMenuMemory memory, XtrPreviewOpen open, void *context);
 void xtr_preview_leave(XtrMenuMemory memory);
 XtrPreviewAction xtr_preview_poll(XtrMenuMemory memory);
 unsigned xtr_preview_header(XtrMenuMemory memory, XtrPreviewLine lines[2]);

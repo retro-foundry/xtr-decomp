@@ -92,6 +92,19 @@ void xtr_preview_activate(XtrMenuMemory m, bool world_ready)
     set_long(m, DISPLAY, 0xe854);
 }
 
+bool xtr_preview_open_course(XtrMenuMemory m, XtrPreviewOpen open, void *context)
+{
+    /* The CD path has no disk requester. Keep the two original opens and
+     * publish the descriptor after each attempt, including zero on failure. */
+    uint32_t descriptor = open(context, longword(m, XTR_PREVIEW_COURSE));
+    set_long(m, XTR_PREVIEW_COURSE_DESCRIPTOR, descriptor);
+    if (descriptor) return false;
+    descriptor = open(context, longword(m, XTR_PREVIEW_COURSE));
+    set_long(m, XTR_PREVIEW_COURSE_DESCRIPTOR, descriptor);
+    if (!descriptor) *at(m, XTR_PREVIEW_CANCELLED, 1) = 0xff;
+    return true;
+}
+
 void xtr_preview_leave(XtrMenuMemory m)
 {
     *at(m, TRANSITION_REQUEST, 1) = 0xff;

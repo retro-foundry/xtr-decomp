@@ -10,15 +10,11 @@ bool xtr_race_publish_buffers(uint16_t queued, uint16_t drawing, XtrRaceRing *ne
     return true;
 }
 
-XtrFieldContinuation xtr_race_after_publication(bool done, bool display_pending, bool peer_pending)
+XtrFieldContinuation xtr_race_after_publication(bool done)
 {
     /* $91cc54: finish is examined after publication, even on the field
      * where quit or the result timer set the flag. */
-    if (!done)
-        return XTR_FIELD_WAIT;
-    if (display_pending || peer_pending)
-        return XTR_FIELD_LEGACY_FINISH;
-    return XTR_FIELD_RETURN;
+    return done ? XTR_FIELD_RETURN : XTR_FIELD_WAIT;
 }
 
 XtrCadenceAction xtr_race_cadence_tick(XtrRaceCadence *cadence, uint16_t cap, bool playing)

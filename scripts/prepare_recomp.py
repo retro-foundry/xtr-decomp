@@ -95,11 +95,8 @@ def select_code(recipe, entries, ranges):
     )
 
 
-def prepare(out):
+def write_code_banks(out, banks):
     baseline = json.loads((ROOT / 'recomp/baseline.json').read_text(encoding='utf8'))
-    recipe = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
-    configuration = tomllib.loads(recipe)
-    banks = configuration['snapshot']['bank']
     front = hunks(ROOT / 'data/FrontEnd.xtrp')
     race = hunks(ROOT / 'data/Race.xtrp')
     out.mkdir(parents=True, exist_ok=True)
@@ -116,6 +113,12 @@ def prepare(out):
                 or digest(payload) != baseline['code_banks'][name]):
             raise ValueError(f'XTR translation bank no longer matches its receipt: {name}')
         (out / name).write_bytes(payload)
+
+
+def prepare(out):
+    recipe = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
+    configuration = tomllib.loads(recipe)
+    write_code_banks(out, configuration['snapshot']['bank'])
     manifest = out / 'frontend.toml'
     spans, _ = lift_boundaries()
     manifest.write_text(exclude_lifts(recipe, configuration['code'], spans),
