@@ -73,6 +73,8 @@ public:
     [[nodiscard]] const u8* host_ptr(u32 offset) const noexcept { return span(offset, 1); }
     [[nodiscard]] bool is_ram(u32 offset) const noexcept { return host_ptr(offset) != nullptr; }
     [[nodiscard]] static constexpr u32 address_mask() noexcept { return UINT32_MAX; }
+    [[nodiscard]] XtrNativeStorage& native_data() noexcept { return storage_; }
+    [[nodiscard]] const XtrNativeStorage& native_data() const noexcept { return storage_; }
 
     bool load(u32 offset, const u8* data, std::size_t bytes) noexcept {
         return xtr_storage_load(&storage_, offset, data, bytes);

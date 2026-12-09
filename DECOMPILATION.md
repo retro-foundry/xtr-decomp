@@ -1410,3 +1410,22 @@ PCM, tracker state and Race allocation records. The full Tortoise Cup
 returned to title and both course-error paths returned to the menu.
 Road Circuit 1 and Kiwi Space Port 1 matched their original opening
 fields.
+
+## C race audio
+
+The race sound scheduler, sample commit and stereo mixer now run in C.
+The port retains the four voice slots, the original left/right mapping,
+one-word silence loops, signed sample conversion and fixed-point sample
+steps. The C++ side handles lifetime and reported errors.
+
+The PCM test exercises loop and one-shot playback, buffer reuse,
+pan, paused phase and samples spanning a storage boundary. The
+retained Road Circuit witness matches the original 29 loaded samples,
+four countdown waves and idle engine loop. The Death-Lock witness
+also matches 71 tracker rows and 284 state values and verifies fields
+with music and effects playing together.
+
+All 69 tests passed. The countdown, Turbo Nutter pause, Death-Lock and
+Death Match replays matched 2,571 fields including both PCM streams.
+The Road return verifier also exercised pauses and resumed driving,
+elimination and starting a second race.

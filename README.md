@@ -14,7 +14,7 @@ bridge. Whole-game coverage is outstanding.
 The SDL window, direct chunky presentation and keyboard mapping live in C,
 as do the starting lights,
 launch boost, race field clock, input cooldown, Single Race picker,
-lap-record decisions, sound effects scheduling, steering, throttle,
+lap-record decisions, race sound scheduling and mixing, steering, throttle,
 traction, position integration, surface effects, wall rebounds and
 car impacts and the race random streams. See
 [decompilation status](DECOMPILATION.md) for the C boundaries and checks.

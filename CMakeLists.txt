@@ -27,7 +27,7 @@ target_compile_features(xtr_storage PUBLIC c_std_11)
 target_include_directories(xtr_storage PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 add_library(xtr_race_rules STATIC
-    src/launch_input.c src/race_clock.c src/lap_record.c src/race_sfx.c src/race_sound_transport.c src/race_steering.c
+    src/launch_input.c src/race_clock.c src/lap_record.c src/race_sfx.c src/race_audio.c src/race_sound_transport.c src/race_steering.c
     src/race_throttle.c src/race_surface.c src/race_motion.c src/race_car_motion.c src/race_car_recovery.c
     src/race_ground.c src/race_wall.c src/race_driver_notice.c src/race_extra_view.c src/race_control_scan.c
     src/race_start_signal.c src/race_hud.c src/race_pause.c src/race_display_scratch.c
@@ -55,6 +55,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_asset_arena_test tests/asset_arena.c)
   target_link_libraries(xtr_asset_arena_test PRIVATE xtr_storage)
   add_test(NAME xtr_asset_arena COMMAND xtr_asset_arena_test)
+  add_executable(xtr_race_pcm_test tests/race_audio.c)
+  target_link_libraries(xtr_race_pcm_test PRIVATE xtr_storage xtr_race_rules)
+  add_test(NAME xtr_race_pcm COMMAND xtr_race_pcm_test)
   add_executable(xtr_driver_art_test tests/driver_art.c)
   target_link_libraries(xtr_driver_art_test PRIVATE xtr_menu_rules)
   add_test(NAME xtr_driver_art COMMAND xtr_driver_art_test)
