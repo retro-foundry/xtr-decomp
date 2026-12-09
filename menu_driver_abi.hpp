@@ -12,6 +12,23 @@ constexpr arecomp::u32 driver_poll_entry = 0x870260;
 constexpr arecomp::u32 driver_computer_entry = 0x8706d2;
 constexpr arecomp::u32 driver_start_grid_entry = 0x8738b8, driver_start_grid_return = 0x873928;
 
+inline XtrPlayerCountAction select_player_count(arecomp::M68kState& cpu, XtrMenuMemory memory, arecomp::u16 count) {
+    using namespace arecomp;
+    const auto action = xtr_select_player_count(memory, count);
+    if (action == XTR_PLAYERS_IGNORE_ADJUSTMENT) {
+        const auto* p = memory.span(memory.context, 0x876a76, 2);
+        sem::cmp16(cpu, (u16(p[0]) << 8) | p[1], 0);
+        return action;
+    }
+    cpu.d[0] = count;
+    cpu.a[0] = action == XTR_PLAYERS_OPEN_MODES ? 0x876c34 : u32(XTR_DRIVER_SETTINGS);
+    const auto link = *memory.span(memory.context, XTR_DRIVER_LINK, 1);
+    if (!link) sem::logic_flags<8>(cpu, 0);
+    else if (action == XTR_PLAYERS_WAIT_FOR_HOST) sem::logic_flags16(cpu, 3);
+    else sem::cmp<8>(cpu, *memory.span(memory.context, XTR_DRIVER_LINK_ROLE, 1), 1);
+    return action;
+}
+
 inline bool start_driver_grid(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMenuMemory memory) {
     using namespace arecomp;
     XtrStartingGrid grid;

@@ -7,6 +7,8 @@ enum {
     INPUT_COOLDOWN = 0x878b30, PAD_BYTES = 0x878b36,
     SETTINGS = XTR_DRIVER_SETTINGS, FIRST_GROUP = SETTINGS + 0xa, SECOND_GROUP = SETTINGS + 0xc,
     COMPUTER_COUNT = SETTINGS + 0xe, START_MODE_TABLE = 0x87393a,
+    MENU_STEP = 0x876a76, CLOSE_MENU = 0x876a7a,
+    CUP_LABEL = 0x87702e, SEASON_LABEL = 0x877038, ARENA_LABEL = 0x877052,
     LEFT = 4, RIGHT = 8, FIRE = 16,
 };
 
@@ -44,6 +46,24 @@ static void asset_views(XtrMenuMemory m, uint32_t base, uint32_t table,
 {
     for (unsigned i = 0; i < count; ++i)
         set_long(m, table + 4 * i, base + stride * i);
+}
+
+XtrPlayerCountAction xtr_select_player_count(XtrMenuMemory m, uint16_t count)
+{
+    if (word(m, MENU_STEP)) return XTR_PLAYERS_IGNORE_ADJUSTMENT;
+    const uint8_t role = *at(m, XTR_DRIVER_LINK_ROLE, 1);
+    const bool link = *at(m, XTR_DRIVER_LINK, 1) != 0;
+    set_word(m, FIRST_GROUP, role ? 0 : count);
+    set_word(m, SECOND_GROUP, role ? count : 0);
+    *at(m, ARENA_LABEL, 1) = count == 1 && !link;
+    *at(m, CUP_LABEL, 1) = link;
+    *at(m, SEASON_LABEL, 1) = link;
+    if (link && role == 1) {
+        *at(m, CLOSE_MENU, 1) = 0xff;
+        set_word(m, MENU_STATE, 3);
+        return XTR_PLAYERS_WAIT_FOR_HOST;
+    }
+    return XTR_PLAYERS_OPEN_MODES;
 }
 
 bool xtr_driver_setup(XtrMenuMemory m, XtrDriverSetup *setup)

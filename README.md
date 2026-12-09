@@ -79,5 +79,9 @@ results and upgrade screens. The Save button persists Setup and lap
 records, and the two autosave options apply independently on exit.
 Change Controls can rebind the five driving actions. Use Enter to
 confirm Redefine Controls when changing to keyboard input.
+Local split-screen Single Race starts with two, three, and four players
+are covered by replay tests, including independent acceleration.
+The default local assignments use the first two gamepads and then the
+keyboard bindings listed in Change Controls.
 Complete seasons, other cups and modes,
-and multiplayer are not yet fully qualified.
+and serial link-up are not yet fully qualified.

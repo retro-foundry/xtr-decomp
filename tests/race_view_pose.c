@@ -34,5 +34,17 @@ int main(void)
     if (views.slot != views.last_slot || xtr_next_viewport(&views) ||
         xtr_viewport_dirty_extent(30, 10) != 30 || xtr_viewport_dirty_extent(UINT16_MAX, 10) != 10)
         return EXIT_FAILURE;
+    uint8_t source[4 * 16], target[8 * 34];
+    for (unsigned i = 0; i < sizeof source; ++i) source[i] = (uint8_t)i;
+    for (unsigned i = 0; i < sizeof target; ++i) target[i] = 0xad;
+    if (!xtr_copy_indexed_viewport((XtrIndexedViewport){16, 4, 2, 32, 8, 34}, target, source))
+        return EXIT_FAILURE;
+    for (unsigned row = 0; row < 8; ++row) {
+        for (unsigned col = 0; col < 34; ++col) {
+            const unsigned source_col = (col & 15u) + (col >= 16u);
+            const unsigned index = row < 4 || col >= 32 ? 0xad : row / 2u * 16u + (source_col - (col & 1u));
+            if (target[row * 34 + col] != index) return EXIT_FAILURE;
+        }
+    }
     return EXIT_SUCCESS;
 }

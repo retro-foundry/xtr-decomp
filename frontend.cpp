@@ -193,7 +193,15 @@ public:
         else if (awaiting_menu_confirm_release_) controls &= ~16u;
         runtime_.write32(0x878b32, controls | (cancel_course_menu ? 1u << 10 : 0) |
                          (layout_course_menu ? 1u << 5 : 0));
-        runtime_.write32(0x878b36, controls); // The configured one-player controller also drives the modal selection.
+        const auto* map = controller_map();
+        auto player_controls = xtr_sample_frontend_players(map, &input_);
+        // Keep the SDL menu shortcuts for solo play even after a driving
+        // remap. In local multiplayer do not mirror a reassigned socket.
+        const bool solo = runtime_.read16(XTR_DRIVER_SETTINGS + 0xa) == 1 &&
+                          runtime_.read16(XTR_DRIVER_SETTINGS + 0xc) == 0;
+        if (solo || map[0] == 1) player_controls |= controls;
+        if (awaiting_menu_confirm_release_) player_controls &= ~16u;
+        runtime_.write32(0x878b36, player_controls);
         // Same 50 Hz counters as the original FrontEnd interrupt.
         xtr_menu_tick_timers(menu_memory());
         step();
@@ -1442,9 +1450,14 @@ private:
     }
 
     void acquire_race_frame() {
-        const auto source = xtr::live_road_bytes(ram_);
-        race_frame_.resize(source.size());
-        xtr::read_index_pixels(race_frame_, source);
+        if (xtr::race_view_count(ram_) > 1) {
+            race_frame_.resize(xtr::width * xtr::screen_height);
+            xtr::read_split_road(ram_, race_frame_);
+        } else {
+            const auto source = xtr::live_road_bytes(ram_);
+            race_frame_.resize(source.size());
+            xtr::read_index_pixels(race_frame_, source);
+        }
         ++race_frames_;
     }
 
@@ -5588,6 +5601,29 @@ private:
         case 0x886402: reverse_cup_grid(); return true;
         case 0x87309a: order_cup_points(); return true;
         case 0x873042: score_frontend_results(); return true;
+        case 0x86e68e: case 0x86e6a4: case 0x86e6b8: case 0x86e6cc: {
+            const u16 players = cpu_.pc == 0x86e68e ? 1 : cpu_.pc == 0x86e6a4 ? 2 : cpu_.pc == 0x86e6b8 ? 3 : 4;
+            if (xtr::select_player_count(cpu_, menu_memory(), players) == XTR_PLAYERS_OPEN_MODES)
+                call(0x86e486);
+            break;
+        }
+        case 0x86edcc: {
+            const auto adjustment = runtime_.read16(0x876a76);
+            sem::cmp16(cpu_, adjustment, 0);
+            if (adjustment) break;
+            u16 slots;
+            const auto count = xtr_limit_single_opponents(menu_memory(), &slots);
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | count;
+            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | slots;
+            cpu_.x = runtime_.read16(menu_preferences + 0xc) >
+                     static_cast<u16>(XTR_DRIVER_COUNT - runtime_.read16(menu_preferences + 0xa));
+            cpu_.a[0] = 0x876d8c;
+            call(0x86e486);
+            cpu_.a[0] = menu_preferences;
+            runtime_.write16(menu_preferences, 3);
+            sem::logic_flags16(cpu_, 3);
+            break;
+        }
         case xtr::driver_start_grid_entry:
             if (!xtr::start_driver_grid(runtime_, cpu_, menu_memory()))
                 throw FatalError{"invalid XTR race roster selection", XTR_DRIVER_SELECTED};

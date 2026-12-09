@@ -50,8 +50,8 @@ def verify_lifts(generated):
 def build_race_rules_oracle(arecomp, build, contract):
     # Compile the original rules selected by the oracles from the checked banks.
     ranges = ((0x86d0c4, 0x86d15e), (0x86d278, 0x86d2a4), (0x86d926, 0x86dafc), (0x86dafc, 0x86db24),
-              (0x86df3a, 0x86df76), (0x86e1b8, 0x86e2de), (0x86e31e, 0x86e3b4), (0x86e486, 0x86e5e2),
-              (0x86f5b2, 0x86f674), (0x87bfaa, 0x87bfd0),
+              (0x86dcfc, 0x86dde2), (0x86df3a, 0x86dfa4), (0x86e1b8, 0x86e2de), (0x86e31e, 0x86e3b4), (0x86e486, 0x86e5e2),
+              (0x86e68e, 0x86e73e), (0x86e756, 0x86e798), (0x86f5b2, 0x86f674), (0x87bfaa, 0x87bfd0),
               (0x86eaca, 0x86ebc2), (0x86ebf6, 0x86ed88),
               (0x86f686, 0x86f7c2), (0x86fbd6, 0x86fe16), (0x86fe40, 0x8701bc),
               (0x8701ca, 0x870708), (0x87074c, 0x870798), (0x870976, 0x870994),
@@ -82,8 +82,9 @@ def build_race_rules_oracle(arecomp, build, contract):
     setup_actions = {0x86eaca, 0x86eaf6, 0x86eb04, 0x86eb3a, 0x86eb7c, 0x86eb8a, 0x86eb98, 0x86eba6, 0x86ebb4}
     post_race = {0x872b2e, 0x872b44, 0x872b50, 0x872b5c, 0x872b70, 0x872b88, 0x872b94, 0x872bac,
                  0x872be0, 0x872be4, 0x872bf6, 0x872c6c, 0x8732d6, 0x8732f6}
-    entries = sorted({pc for pc in code['entry_points'] if in_lifts(pc, ranges)}
-                     | setup_actions | post_race | {0x870d16, 0x873c68, 0x912816})
+    player_menu = {0x86e6a4, 0x86e6b6, 0x86e6b8, 0x86e6ca, 0x86e6cc}
+    entries = sorted({pc for pc in code['entry_points'] if in_lifts(pc, ranges)} | player_menu
+                     | setup_actions | post_race | {0x86dd66, 0x86dd88, 0x870d16, 0x873c68, 0x912816})
     manifest = contract / 'race-rules-oracle.toml'
     manifest.write_text(select_code(source, entries, ranges), encoding='utf8', newline='\n')
     fragment = build / 'race-rules-oracle'

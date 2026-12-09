@@ -1172,6 +1172,27 @@ and PCM. All 63 tests passed. The main fragment fell from 1,613 to 1,271
 translated entries. Linked-player layout is fixture coverage, not
 end-to-end multiplayer verification.
 
+## Local controller and split-screen handoff
+
+The player-count menu actions now run in C. The frontend samples all four
+player lanes with the original action priority, and the Single Race
+menu limits computer opponents to the remaining grid slots. The SDL
+menu shortcuts remain available in solo play after changing driving
+bindings. In split-screen, each player receives their own controls
+and indexed viewport. The C raster reader applies the original byte-lane
+order and copies only the valid rows of each view. SDL draws per-driver
+status over the published views without invoking Amiga display code.
+
+The original-code oracle matched 4,096 input samples and 72 player-count
+actions. Solo Single Race, Season and Tortoise Cup matched 1,558 replay
+fields with no image, PCM or sampled-state differences. The saved
+controller remap still matches the original file and drives independently
+of the menu shortcuts. The two-, three-, and four-player SDL replays
+confirmed every driver, published distinct views and accelerated each
+car independently. Original split-screen pixel comparison and full
+Arena and serial link-up verification are still outstanding. The main
+fragment is down to 1,228 blocks.
+
 ## Still translated
 
 Parts of the FrontEnd, Race services, and legacy display paths

@@ -32,6 +32,10 @@ public:
     void compose(Screen& screen, std::span<const std::uint8_t> pixels, const Palette& palette,
                  const arecomp::GuestMemory& ram) const {
         using arecomp::u32;
+        if (race_view_count(ram) > 1) {
+            compose_split(screen, pixels, palette, ram);
+            return;
+        }
         const auto sky = ram.peek32(0x900f2c), ground = ram.peek32(0x900f30);
         const int height = ram.peek16(0x8e142a);
         const int sky_rows = (height - ram.peek16(0x8e14da)) * (ram.peek16(0x8e1432) ? 1 : 2);
@@ -70,8 +74,56 @@ public:
 private:
     enum { item_types = 20, item_width = 16, item_height = 15 };
 
+    void compose_split(Screen& screen, std::span<const std::uint8_t> pixels, const Palette& palette,
+                       const arecomp::GuestMemory& ram) const {
+        if (pixels.size() != screen.size())
+            throw arecomp::FatalError{"invalid XTR split-screen frame", race_publish};
+        const auto layout = split_view_layout(ram);
+        const auto sky = ram.peek32(0x900f2c), ground = ram.peek32(0x900f30);
+        const auto sky_rows = std::max(0, int(layout.rows) - int(ram.peek16(0x8e14da)));
+        const auto y_horizon = int(layout.panel_height) * sky_rows / int(layout.rows);
+        const auto phase = static_cast<std::int16_t>(ram.peek16(0x90ecc4));
+        const auto lights = ram.peek16(0x90d8c2);
+        const bool arena = (ram.peek16(pause::race_type) & 0x8000u) != 0;
+        const auto local = ram.peek16(0x8e141c);
+        const auto first_car = ram.peek16(0x8e1416) ? ram.peek16(0x8e1418) : 0;
+        screen.fill(0xff000000);
+        for (unsigned i = 0; i < layout.count; ++i) {
+            const auto top = layout.top + i * layout.panel_height;
+            for (unsigned y = 0; y < layout.panel_height; ++y) {
+                const auto distance = int(y) - y_horizon;
+                const auto gradient = distance >= 0 && ground ? ram.peek32(ground + std::min(distance, 255) * 4) :
+                                      sky ? ram.peek32(sky + std::clamp(-distance - 1, 0, 255) * 4) : palette[32];
+                const auto start = (top + y) * width + layout.left;
+                for (unsigned x = 0; x < layout.panel_width; ++x) {
+                    const auto index = pixels[start + x];
+                    screen[start + x] = 0xff000000u | (index == 32 ? gradient & 0xffffffu : palette[index]);
+                }
+            }
+            if (phase >= -1 && phase <= 4 && lights < 5 && layout.panel_width >= 64) {
+                const auto left = layout.left + (layout.panel_width - 64) / 2;
+                const auto y_start = layout.panel_height / 4;
+                const auto* light = lights_.data() + lights * 64 * 32;
+                for (unsigned y = 0; y < 32 && y + y_start < layout.panel_height; ++y)
+                    for (unsigned x = 0; x < 64; ++x)
+                        if (const auto colour = light[y * 64 + x])
+                            screen[(top + y_start + y) * width + left + x] = 0xff000000 | light_palette_[colour];
+            }
+            if (i >= local) continue; // The extra camera has no driver status.
+            const auto car = 0x8e16dau + (first_car + i) * 0xe2;
+            compose_hud(screen, hud_, {static_cast<std::int16_t>(ram.peek16(car + 0x9a)),
+                                      static_cast<std::int16_t>(ram.peek16(car + 0x9c)),
+                                      ram.peek16(car + 0xaa), ram.peek16(car + 0xa2)},
+                        arena ? 1 : static_cast<std::int16_t>(ram.peek16(pause::lap_times)),
+                        top, layout.panel_height, layout.left, layout.left + layout.panel_width);
+            if (phase <= -2 && static_cast<std::int16_t>(ram.peek16(car + 0xb2)) >= 0)
+                draw_item(screen, palette, ram, car, layout.left, top, layout.panel_height);
+        }
+        if (ram.peek16(0x8e151c) == 1) draw_options(screen, ram);
+    }
+
     void draw_item(Screen& screen, const Palette& palette, const arecomp::GuestMemory& ram,
-                   arecomp::u32 player) const noexcept {
+                   arecomp::u32 player, int left = 0, int top = 0, int height = screen_height) const noexcept {
         // Ship the flat atlas, not the original attached-sprite compositor.
         // The held-item word also changes during the original pickup roulette.
         const int item = static_cast<std::int16_t>(ram.peek16(player + 0x2c));
@@ -82,10 +134,10 @@ private:
             return;
         const auto index = item < 0 ? item_types - item - 1 : item - 1;
         const auto* icon = items_.data() + index * item_width * item_height;
-        for (int y = 0; y < item_height; ++y)
+        for (int y = 0; y < item_height && y + 1 < height; ++y)
             for (int x = 0; x < item_width; ++x)
                 if (const auto colour = icon[y * item_width + x])
-                    screen[(y + 1) * width + 8 + x] = 0xff000000u | palette[colour];
+                    screen[(top + y + 1) * width + left + 8 + x] = 0xff000000u | palette[colour];
     }
 
     static void draw_options(Screen& screen, const arecomp::GuestMemory& ram) {

@@ -50,6 +50,11 @@ typedef struct {
     uint32_t begin_mode;
 } XtrStartingGrid;
 
+typedef enum {
+    XTR_PLAYERS_IGNORE_ADJUSTMENT, XTR_PLAYERS_OPEN_MODES, XTR_PLAYERS_WAIT_FOR_HOST
+} XtrPlayerCountAction;
+
+XtrPlayerCountAction xtr_select_player_count(XtrMenuMemory memory, uint16_t count);
 bool xtr_driver_setup(XtrMenuMemory memory, XtrDriverSetup *setup);
 bool xtr_poll_drivers(XtrMenuMemory memory, XtrDriverPoll *poll);
 uint32_t xtr_fill_computer_drivers(XtrMenuMemory memory);

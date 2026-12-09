@@ -40,3 +40,23 @@ uint16_t xtr_viewport_dirty_extent(uint16_t old_rows, uint16_t new_rows)
 {
     return (old_rows ^ 0x8000u) < (new_rows ^ 0x8000u) ? new_rows : old_rows;
 }
+
+bool xtr_copy_indexed_viewport(XtrIndexedViewport v, uint8_t *target, const uint8_t *source)
+{
+    const bool expand_x = v.panel_width == 2u * v.columns;
+    if (!v.rows || !v.columns || (v.columns & 15) || !v.panel_height ||
+        (!expand_x && v.panel_width != v.columns) || v.panel_width > v.pitch ||
+        v.dirty_rows > v.rows) return false;
+
+    for (unsigned y = 0; y < v.panel_height; ++y) {
+        const unsigned row = (uint32_t)y * v.rows / v.panel_height;
+        if (row < (unsigned)(v.rows - v.dirty_rows)) continue;
+        const uint8_t *src = source + row * v.columns;
+        uint8_t *dst = target + y * v.pitch;
+        for (unsigned x = 0; x < v.panel_width; ++x) {
+            const unsigned column = x >> expand_x;
+            dst[x] = src[(column & ~15u) + 2 * (column & 7u) + ((column >> 3) & 1u)];
+        }
+    }
+    return true;
+}

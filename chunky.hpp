@@ -41,7 +41,8 @@ inline IndexedRoad read_road(std::span<const std::uint8_t, width * road_height> 
     return frame;
 }
 
-inline void compose_hud(Screen& screen, HudArt art, Hud hud, int lap_times = 1) {
+inline void compose_hud(Screen& screen, HudArt art, Hud hud, int lap_times = 1,
+                        int top = 0, int height = screen_height, int left = 0, int right = width) {
     constexpr std::array<std::uint32_t, 4> text_colours{0, 0, 0xffaa00, 0xf9f9f9};
     constexpr std::array<std::uint32_t, 4> best_colours{0, 0, 0xffaa00, 0xffaa00};
     constexpr auto lap_colours = [] {
@@ -55,7 +56,7 @@ inline void compose_hud(Screen& screen, HudArt art, Hud hud, int lap_times = 1) 
         for (int j = 0; j < h; ++j)
             for (int i = 0; i < w; ++i) {
                 const auto index = glyph[j * w + i];
-                if (index && index < colours.size())
+                if (index && index < colours.size() && y + j >= top && y + j < top + height)
                     screen[(y + j) * width + x + i] = 0xff000000u | colours[index];
             }
     };
@@ -72,16 +73,16 @@ inline void compose_hud(Screen& screen, HudArt art, Hud hud, int lap_times = 1) 
             chars = {mm / 10, mm % 10, 10, ss / 10, ss % 10, 10, cs / 10, cs % 10};
         }
         for (int i = 0; i < 8; ++i)
-            stamp(digits + chars[i] * 64, 256 + i * 8, y, 8, 8, colours);
+            stamp(digits + chars[i] * 64, right - 64 + i * 8, y, 8, 8, colours);
     };
-    if (lap_times >= 0) timer(hud.elapsed, 1, text_colours);
-    if (lap_times > 0) timer(hud.best, 10, best_colours);
+    if (lap_times >= 0) timer(hud.elapsed, top + 1, text_colours);
+    if (lap_times > 0) timer(hud.best, top + 10, best_colours);
     if (hud.lap) {
-        stamp(label, 8, 231, 16, 6, text_colours);
-        if (hud.lap < 10) stamp(laps + hud.lap * 256, 8, 238, 16, 16, lap_colours);
+        stamp(label, left + 8, top + height - 25, 16, 6, text_colours);
+        if (hud.lap < 10) stamp(laps + hud.lap * 256, left + 8, top + height - 18, 16, 16, lap_colours);
     }
     if (hud.rank >= 1 && hud.rank <= 8)
-        stamp(ranks + (hud.rank - 1) * 512, 288, 238, 32, 16, text_colours);
+        stamp(ranks + (hud.rank - 1) * 512, right - 32, top + height - 18, 32, 16, text_colours);
 }
 
 inline void compose(Screen& screen, const IndexedRoad& road, const Palette& palette,

@@ -26,6 +26,7 @@ typedef struct {
     uint8_t navigation;
 } XtrInputFrame;
 
+uint32_t xtr_sample_frontend_players(const uint8_t *map, const XtrInputFrame *);
 bool xtr_editor_player(XtrControlEditor *, int step);
 bool xtr_editor_device(XtrControlEditor *, uint8_t *, int step, bool adaptor);
 bool xtr_editor_type(XtrControlEditor *, uint8_t *, int step);

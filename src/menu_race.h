@@ -2,6 +2,7 @@
 #define XTR_MENU_RACE_H
 
 #include <stdbool.h>
+#include "menu_frontend.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,6 +33,7 @@ typedef enum {
 
 bool xtr_menu_prepare_race(XtrMenuRaceService service, void *context);
 XtrMenuRaceExit xtr_menu_restore_after_race(XtrMenuRaceService service, void *context);
+uint16_t xtr_limit_single_opponents(XtrMenuMemory memory, uint16_t *capacity);
 
 #ifdef __cplusplus
 }

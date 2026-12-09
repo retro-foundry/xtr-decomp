@@ -1,6 +1,37 @@
 #include "control_editor.h"
 #include <string.h>
 
+uint32_t xtr_sample_frontend_players(const uint8_t *map, const XtrInputFrame *input)
+{
+    uint32_t packed = 0;
+    for (unsigned player = 0; player < XTR_CONTROL_SLOTS; ++player) {
+        const uint8_t *record = map + player * XTR_CONTROL_BYTES;
+        unsigned bits = 0;
+        if (record[0] == XTR_CONTROL_KEYBOARD) {
+            for (unsigned action = 0; action < XTR_CONTROL_ACTIONS; ++action) {
+                const unsigned key = record[4 + action];
+                if (key && key < XTR_CONTROL_KEYS && input->key[key]) bits |= 1u << action;
+            }
+        } else {
+            const unsigned port = record[0] < 2 ? record[0] : record[0] - 1u;
+            if (port < XTR_CONTROL_SLOTS) {
+                // The frontend uses raw directions and Fire for pads. The
+                // remapped pad assignments are used separately by Race.
+                bits = input->port[port] & 31u;
+                if (port < 2) {
+                    // Resolve contradictory axes as the original JOY decoder does.
+                    if (bits & 8) bits &= ~4u;
+                    if (bits & 2) bits &= ~1u;
+                }
+            }
+        }
+        // The original field sampler keeps only the first active action per
+        // player, in accelerate, brake, left, right, fire order.
+        packed |= (uint32_t)(bits & (0u - bits)) << (8 * player);
+    }
+    return packed;
+}
+
 static uint8_t *slot(XtrControlEditor *ed, uint8_t *map)
 {
     return map + ed->player * XTR_CONTROL_BYTES;

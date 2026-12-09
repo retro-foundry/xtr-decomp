@@ -1,4 +1,5 @@
 #include "blocks.hpp"
+#include "control_editor.h"
 #include "menu_driver_abi.hpp"
 #include "program_image.hpp"
 
@@ -23,6 +24,7 @@ void check(bool ok, const char* why) {
 struct Fixture {
     GuestMemory ram;
     Runtime runtime{ram, RuntimeConfig{.unknown_target = UnknownTargetPolicy::Fatal}};
+    std::array<u16, XTR_CONTROL_SLOTS> sampled_pads{};
     const XtrMenuMemory memory{&ram, [](void* context, u32 addr, u32 size) {
         auto& ram = *static_cast<GuestMemory*>(context);
         auto* p = ram.host_ptr(addr);
@@ -87,6 +89,15 @@ struct Fixture {
             case 0x870194: cpu.pc = 0x8701a8; break;
             case 0x870444: cpu.pc = 0x8705c4; break;
             case 0x87062e: cpu.pc = 0x8706a4; break;
+            // These calls read physical ports. Exercise the remaining scan,
+            // key lookup and action priority on the decoded SDL inputs.
+            case 0x87242c: case 0x87254e: case 0x872670: case 0x8726be: {
+                const unsigned port = cpu.pc == 0x87242c ? 0 : cpu.pc == 0x87254e ? 1 :
+                                      cpu.pc == 0x872670 ? 2 : 3;
+                cpu.d[6] = sampled_pads[port];
+                cpu.pc = runtime.pop32(cpu);
+                break;
+            }
             default: runtime.step_block(cpu); break;
             }
             if (end(cpu.pc)) return;
@@ -297,6 +308,78 @@ void verify_start_grid(Fixture& original, Fixture& native) {
                     }
     std::printf("%u opening grids matched roster, tuning and dispatch state\n", cases);
 }
+
+void verify_frontend_inputs(Fixture& original) {
+    constexpr u32 map_address = 0x877eea, packed_address = 0x878b36;
+    unsigned cases = 0;
+    for (unsigned layout = 0; layout < 4; ++layout)
+        for (unsigned pad = 0; pad < 32; ++pad)
+            for (unsigned held = 0; held < 32; ++held) {
+                XtrInputFrame frame{};
+                std::array<u8, XTR_CONTROL_BYTES * XTR_CONTROL_SLOTS> map{};
+                constexpr u8 layouts[][4] = {{1, 0, 2, 2}, {0, 1, 3, 4}, {2, 4, 3, 1}, {4, 3, 0, 2}};
+                // No opposite axes on JOY0/1. Parallel devices expose raw wires.
+                frame.port[0] = static_cast<u16>((pad & 8 ? pad & ~4u : pad) & (pad & 2 ? ~1u : ~0u));
+                frame.port[1] = static_cast<u16>(frame.port[0] ^ 16);
+                frame.port[2] = static_cast<u16>(pad | 32u);
+                frame.port[3] = static_cast<u16>((pad ^ 7) | 64u);
+                for (unsigned i = 0; i < XTR_CONTROL_SLOTS; ++i) original.sampled_pads[i] = frame.port[i];
+                unsigned latch = 0;
+                for (unsigned action = 0; action < XTR_CONTROL_ACTIONS; ++action)
+                    if (held & (1u << action)) {
+                        frame.key[0x10 + action] = 1;
+                        original.ram.write8(0x8768c8 + latch++, static_cast<u8>(0x10 + action));
+                    }
+                while (latch < 8) original.ram.write8(0x8768c8 + latch++, 0xff);
+                for (unsigned i = 0; i < XTR_CONTROL_SLOTS; ++i) {
+                    auto* record = map.data() + i * XTR_CONTROL_BYTES;
+                    record[0] = layouts[layout][i];
+                    if (record[0] == 2) {
+                        for (unsigned action = 0; action < XTR_CONTROL_ACTIONS; ++action)
+                            record[4 + action] = static_cast<u8>(0x10 + (action + i) % XTR_CONTROL_ACTIONS);
+                    }
+                }
+                for (unsigned i = 0; i < map.size(); ++i) original.ram.write8(map_address + i, map[i]);
+                auto cpu = original.start(0x86dcfc, cases);
+                original.run_original(cpu, [](u32 pc) { return pc == stop; });
+                check(original.ram.peek32(packed_address) == xtr_sample_frontend_players(map.data(), &frame),
+                      "Packed frontend player controls differ");
+                ++cases;
+            }
+    std::printf("%u frontend player input samples matched\n", cases);
+}
+
+void verify_player_count(Fixture& original, Fixture& native) {
+    unsigned cases = 0;
+    const u32 entries[] = {0x86e68e, 0x86e6a4, 0x86e6b8, 0x86e6cc};
+    for (u16 count = 1; count <= 4; ++count)
+        for (u16 adjust : {0, 1, 0xffff})
+            for (u8 role : {0, 1, 2})
+                for (bool link : {false, true}) {
+                    for (auto* f : {&original, &native}) {
+                        f->seed(cases, 0, 1, role, link);
+                        f->ram.write16(0x876a76, adjust);
+                        f->ram.write16(0x876894, 2);
+                        f->ram.write8(0x876a7a, 0);
+                        for (auto a : {0x87702e, 0x877038, 0x877052}) f->ram.write8(a, 0xaa);
+                    }
+                    auto a = original.start(entries[count - 1], cases);
+                    auto b = native.start(entries[count - 1], cases);
+                    original.run_original(a, [](u32 pc) { return pc == stop || pc == 0x86e486; });
+                    const auto action = xtr::select_player_count(b, native.memory, count);
+                    if (action == XTR_PLAYERS_OPEN_MODES) {
+                        native.runtime.push32(b, 0x86e73c);
+                        b.pc = 0x86e486;
+                    } else b.pc = native.runtime.pop32(b);
+                    compare(original, native, a, b, cases);
+                    check(original.ram.peek32(settings + 10) == native.ram.peek32(settings + 10),
+                          "Player count differs");
+                    for (auto address : {0x876a7a, 0x87702e, 0x877038, 0x877052})
+                        check(original.ram.peek8(address) == native.ram.peek8(address), "Player menu flags differ");
+                    ++cases;
+                }
+    std::printf("%u player-count choices matched\n", cases);
+}
 }
 
 int main(int argc, char** argv) {
@@ -310,6 +393,8 @@ int main(int argc, char** argv) {
         verify_polls(original, native);
         verify_modal(original, native);
         verify_start_grid(original, native);
+        verify_frontend_inputs(original);
+        verify_player_count(original, native);
         return 0;
     } catch (const FatalError& error) {
         std::fprintf(stderr, "%s at %06x\n", error.reason, error.address);
