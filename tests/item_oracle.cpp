@@ -5,11 +5,13 @@
 #include "race_random.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -516,6 +518,151 @@ void check_item_responses(Fixture& original, Fixture& native) {
     std::printf("%u item response cases matched (%u declined, %u match-point cues, %u finish handoffs, %u rolled-back wins)\n",
                 sample, declined, points, open_finishes, reversed);
 }
+
+enum class PickupCase {
+    no_driver, held, active, globally_blocked, empty, first, append, full, max_full, immediate_respawn, sequence,
+};
+
+constexpr u32 pickup_entry = 0x916c24, pickup_end = 0x916e5e, pickup_restore = 0x919e76;
+constexpr u32 pickup_grid = 0x68000, pickup_slots = 0x7b000, pickup_blank = 0x1234af38;
+constexpr u32 pickup_journal = 0x8e1fdc, pickup_count = 0x8e1fda;
+
+struct PickupFixture {
+    u32 x, z, cell;
+    u16 count, limit;
+};
+
+PickupFixture initialize_pickup(Fixture& fixture, PickupCase mode, unsigned sample) {
+    using enum PickupCase;
+    fixture.initialize(sample);
+    auto& ram = fixture.ram;
+    ram.write16(car + 2, mode == no_driver ? 0 : 0xfffe);
+    ram.write16(car + 0x2c, mode == held ? 7 : mode == active ? 0xfffa : 0);
+    ram.write16(0x90d72e, mode == globally_blocked ? 2 : 0);
+    ram.write16(0x903b18, static_cast<u16>(11 + sample * 3));
+    ram.write32(0x8e1fa6, pickup_grid);
+    ram.write32(0x8e1fca, pickup_blank);
+    if (sample % 8 == 0) std::fill_n(ram.host_ptr(deck), 39, 0);
+
+    // Include rows from both sides of the original signed-word row wrap.
+    const unsigned col = (sample * 71 + 29) & 511;
+    const unsigned row = (sample * 53 + 8) & 511;
+    const u32 x = (col << 23) + 3431 * sample;
+    const u32 z = (row << 23) + 10789 * sample;
+    const int signed_row = (row & 128u ? int(row & 255u) - 256 : int(row & 255u));
+    const auto cell = pickup_grid + signed_row * 512 + col * 4;
+    ram.write32(cell, mode == empty ? pickup_blank : 0x174671a4u + sample);
+    ram.write32(cell + 4, 0x472a7389u + sample);
+    const u16 tracked = mode == full ? 7 : mode == max_full ? 256 : mode == append ? 4 : 0;
+    const u16 limit = mode == full ? 7 : mode == immediate_respawn ? 0 : mode == sequence ? 1 : 256;
+    ram.write16(pickup_count, tracked);
+    ram.write16(0x8e1fd2, limit);
+    std::fill_n(ram.host_ptr(pickup_journal), 256 * 8, 0x62);
+    for (unsigned i = 0; i < 256; ++i) {
+        const auto tile = pickup_slots + i * 4;
+        if (i < tracked) {
+            ram.write32(pickup_journal + i * 8, tile);
+            ram.write32(pickup_journal + i * 8 + 4, 0x170b1000u + i);
+        }
+        ram.write32(tile, pickup_blank);
+    }
+    return {x, z, cell, tracked, limit};
+}
+
+unsigned compare_surface_pickup(Fixture& original, Fixture& native, PickupFixture input, unsigned sample,
+                                XtrPickupStep expected_step) {
+    M68kState actual{};
+    for (unsigned i = 0; i < 8; ++i) {
+        actual.d[i] = 0x93768410 + sample + 0x20003u * i;
+        actual.a[i] = 0x974208 + i * 8;
+    }
+    actual.d[0] = input.x;
+    actual.d[1] = input.z;
+    actual.a[2] = pickup_entry;
+    actual.a[4] = car;
+    actual.a[7] = stack;
+    actual.pc = pickup_entry;
+    actual.set_ccr(static_cast<u8>(sample & 31u));
+    auto expect = actual;
+    unsigned calls = 0;
+    for (unsigned i = 0; i < 2048 && expect.pc != pickup_end; ++i) {
+        calls += expect.pc == pickup_restore;
+        original.runtime.step_block(expect);
+    }
+    XtrSurfacePickup pickup{};
+    check(xtr::collect_surface_pickup(actual, native.memory, &pickup), "Native rejected a valid pickup journal");
+    check(expect.pc == pickup_end && actual.pc == expect.pc && expect.ccr() == actual.ccr(),
+          "Surface pickup continuation or flags mismatch");
+    if (pickup.step != expected_step || pickup.restored != (calls ? input.count : 0)) {
+        std::fprintf(stderr, "Pickup sample %u step %d expected %d, restored %u expected %u\n",
+                     sample, pickup.step, expected_step, pickup.restored, calls ? input.count : 0);
+        throw std::runtime_error("Surface pickup did not exercise the intended step or respawn");
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        if (actual.d[i] == expect.d[i] && actual.a[i] == expect.a[i]) continue;
+        std::fprintf(stderr, "Pickup sample %u register %u D/A %08x/%08x, expected %08x/%08x\n",
+                     sample, i, actual.d[i], actual.a[i], expect.d[i], expect.a[i]);
+        throw std::runtime_error("Surface pickup registers differ");
+    }
+    for (const auto [address, size] : {std::pair{car, 0xe2u}, std::pair{input.cell, 4u}, std::pair{seed, 4u},
+                                      std::pair{pickup_count, 2u + 256u * 8u}, std::pair{pickup_slots, 256u * 4u}}) {
+        const auto a = native.ram.host_ptr(address), e = original.ram.host_ptr(address);
+        const auto diff = std::mismatch(e, e + size, a);
+        if (diff.first == e + size) continue;
+        std::fprintf(stderr, "Pickup sample %u RAM differs at %06x (%02x versus %02x)\n",
+                     sample, address + static_cast<u32>(diff.first - e), *diff.second, *diff.first);
+        throw std::runtime_error("Surface pickup RAM differs");
+    }
+    return calls;
+}
+
+void check_surface_pickups(Fixture& original, Fixture& native) {
+    using enum PickupCase;
+    const std::array cases{no_driver, held, active, globally_blocked, empty, first, append, full, max_full, immediate_respawn};
+    unsigned samples = 0, collects = 0, restores = 0, restored_tiles = 0;
+    for (unsigned variant = 0; variant < 24; ++variant) {
+        for (const auto mode : cases) {
+            const auto input = initialize_pickup(original, mode, variant);
+            initialize_pickup(native, mode, variant);
+            const auto expected_step = mode < empty ? XTR_PICKUP_INELIGIBLE : mode == empty ? XTR_PICKUP_MISSING :
+                                       XTR_PICKUP_COLLECTED;
+            const unsigned restored = compare_surface_pickup(original, native, input, samples++, expected_step);
+            check(restored == (expected_step == XTR_PICKUP_COLLECTED && input.count >= input.limit),
+                  "Pickup journal did not reach the intended original restore arm");
+            collects += expected_step == XTR_PICKUP_COLLECTED;
+            restores += restored;
+            restored_tiles += restored * input.count;
+        }
+
+        auto tile = initialize_pickup(original, sequence, variant);
+        initialize_pickup(native, sequence, variant);
+        check(compare_surface_pickup(original, native, tile, samples++, XTR_PICKUP_COLLECTED) == 0,
+              "First pickup unexpectedly restored the journal");
+        auto collect_next = [&](PickupFixture next, XtrPickupStep step, unsigned restoring) {
+            original.ram.write16(car + 0x2c, 0);
+            native.ram.write16(car + 0x2c, 0);
+            const auto calls = compare_surface_pickup(original, native, next, samples++, step);
+            check(calls == restoring, "Pickup sequence differed at the respawn boundary");
+            check(original.ram.read32(tile.cell) == native.ram.read32(tile.cell), "Respawned tile differs after taking the next one");
+            restores += calls;
+            restored_tiles += calls * next.count;
+            collects += step == XTR_PICKUP_COLLECTED;
+        };
+        ++collects;
+        tile.count = 1;
+        collect_next(tile, XTR_PICKUP_MISSING, 0);
+        auto second = tile;
+        second.cell += 4;
+        second.x += 1u << 23;
+        if ((tile.x >> 23) != 511) {
+            collect_next(second, XTR_PICKUP_COLLECTED, 1);
+            collect_next(tile, XTR_PICKUP_COLLECTED, 1);
+        }
+    }
+    check(restores && restored_tiles && collects, "Pickup fixtures missed collection or respawn");
+    std::printf("%u surface pickups matched (%u collected, %u journal restores, %u tiles restored)\n",
+                samples, collects, restores, restored_tiles);
+}
 }
 
 int main(int argc, char** argv) {
@@ -533,6 +680,7 @@ int main(int argc, char** argv) {
         check_planted_detonation(original, native);
         check_primary_contact(original, native);
         check_item_responses(original, native);
+        check_surface_pickups(original, native);
         return 0;
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "%s\n", problem.what());

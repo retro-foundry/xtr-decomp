@@ -365,6 +365,23 @@ The streams retain separate seeds, and the effect draw still indexes
 the loaded effect table. Nine fixed vectors, the 650-field Cup opening
 and all 25 countdown and boost fixtures matched.
 
+## Surface pickup and tile respawn
+
+Surface effect 3 now uses `src/race_items.c` at `$916c24`. Cars with no
+eligible driver, a held or active item, or a race-wide pickup block do not
+take a tile. An available tile enters the original eight-byte restoration
+journal, and the initial roll consumes one draw from the 39-byte deck.
+When the journal reaches the course threshold, C restores its tiles before
+recording the new pickup. The former full-journal call at `$916c74` no
+longer needs a generated block.
+
+The original-code oracle matched 334 cases, including 190 collections,
+118 restoration calls and a full 256-tile journal. Road Circuit pickup,
+Season boost, Floating City impact and Cup return matched 5,057, 3,609,
+1,793 and 791 replay artifacts, including PCM. The Road HUD/activation
+and Season boost gates, all three crash replays and all 45 tests passed.
+The main translated fragment fell from 10,958 to 10,914 entries.
+
 ## Computer driver steering
 
 `src/race_ai.c` replaces the route bearing at `$9137d6` and the forward,

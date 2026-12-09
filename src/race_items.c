@@ -2,15 +2,20 @@
 #include "race_random.h"
 
 enum {
-    CAR_MODE = 4, CAR_MODE_HEIGHT = 6, CAR_Y_VELOCITY = 8, CAR_BOUNCE = 10,
+    CAR_DRIVER = 2, CAR_MODE = 4, CAR_MODE_HEIGHT = 6, CAR_Y_VELOCITY = 8, CAR_BOUNCE = 10,
     CAR_STATE = 0x20, CAR_TIMER = 0x22, CAR_ROLLS = 0x24, CAR_FINAL_ROLL = 0x26,
     CAR_LINKED_ITEM = 0x28, CAR_ITEM = 0x2c, CAR_ID = 0x32, CAR_HANDLING = 0x40,
-    CAR_SPEED = 0x64, CAR_X = 0x6c, CAR_Z = 0x70, CAR_RANK = 0xaa, CAR_WAYPOINT = 0xae, CAR_CUE = 0xb4,
+    CAR_SPEED = 0x64, CAR_X = 0x6c, CAR_Z = 0x70, CAR_SURFACE_HINT = 0x78,
+    CAR_RANK = 0xaa, CAR_WAYPOINT = 0xae, CAR_CUE = 0xb4,
     CAR_DECK = 0xba, CAR_BYTES = 0xbe, CAR_BASE = 0x8e16da, CAR_STRIDE = 0xe2,
     ROLL_TABLE = 0x903afa, ITEM_DISPATCH = 0x9161e2, DECK_SIZE = 39, ITEM_STATES = 25,
     GAME_RNG = 0x91cd88, GLOBAL_CUE = 0x9202b0, FIELD = 0x8e14b6, RACE_MODE = 0x8e1540,
     MARKER_OWNER = 0x903b1a, MARKER_CLOCK = 0x903b1c, DRIVER_COUNT = 0x8e1422, STANDINGS = 0x8e1efa,
     ITEM_ROLLING = 22, ITEM_BLINKING = 24,
+    PICKUP_TIMER = 0x903b18, PICKUP_BLOCKED = 0x90d72e,
+    COURSE_TILE_GRID = 0x8e1fa6, EMPTY_PICKUP_TILE = 0x8e1fca,
+    PICKUP_LIMIT = 0x8e1fd2, PICKUP_COUNT = 0x8e1fda, PICKUP_JOURNAL = 0x8e1fdc,
+    PICKUP_JOURNAL_SIZE = 256, PICKUP_RECORD_BYTES = 8,
     SHOT_SPRITE = 2, SHOT_SPEED = 8, SHOT_HEADING = 10, SHOT_Y_VELOCITY = 12, SHOT_WAYPOINT = 12, SHOT_TARGET = 12,
     SHOT_X = 16, SHOT_Z = 20, SHOT_Y = 24, SHOT_CLOSEST = 24, SHOT_CUE_CLOCK = 24, SHOT_LIFE = 28,
     SPRITE_KIND = 0, SPRITE_HEIGHT = 6, SPRITE_ART = 8, SPRITE_PROJECTILE = 12,
@@ -137,6 +142,64 @@ bool xtr_redraw_race_item(XtrEffectMemory memory, uint32_t address, XtrItemSelec
     set_word(car + CAR_STATE, result->item);
     set_word(car + CAR_ITEM, result->item);
     return item_target(memory, result->item, result);
+}
+
+static void restore_pickup_tiles(XtrEffectMemory memory, uint16_t count)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        const uint8_t *record = span(memory, PICKUP_JOURNAL + PICKUP_RECORD_BYTES * i, PICKUP_RECORD_BYTES);
+        set_long(span(memory, longword(record), 4), longword(record + 4));
+    }
+}
+
+bool xtr_collect_surface_pickup(XtrEffectMemory memory, uint32_t address, uint32_t x, uint32_t z,
+                               XtrSurfacePickup *pickup)
+{
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    *pickup = (XtrSurfacePickup){.step = XTR_PICKUP_INELIGIBLE};
+    if (!word(car + CAR_DRIVER) || word(car + CAR_ITEM) || word(span(memory, PICKUP_BLOCKED, 2))) {
+        set_word(car + CAR_SURFACE_HINT, 1);
+        return true;
+    }
+
+    /* The course map stores longword tiles with the original signed-word
+     * row wrap. Coordinates here are the accepted 16.16 car position. */
+    const uint16_t row = (uint16_t)((z >> 23) << 8);
+    pickup->cell = longword(span(memory, COURSE_TILE_GRID, 4)) +
+                   (uint32_t)(signed_word(row) * 2) + (x >> 23) * 4u;
+    uint8_t *tile = span(memory, pickup->cell, 4);
+    pickup->previous_tile = longword(tile);
+    const uint32_t empty_tile = longword(span(memory, EMPTY_PICKUP_TILE, 4));
+    if (pickup->previous_tile == empty_tile) {
+        pickup->step = XTR_PICKUP_MISSING;
+        set_word(car + CAR_SURFACE_HINT, 1);
+        return true;
+    }
+
+    uint8_t *live_count = span(memory, PICKUP_COUNT, 2);
+    uint16_t count = word(live_count);
+    const uint16_t limit = word(span(memory, PICKUP_LIMIT, 2));
+    if (count > PICKUP_JOURNAL_SIZE || limit > PICKUP_JOURNAL_SIZE) return false;
+    if (count >= limit) {
+        restore_pickup_tiles(memory, count);
+        pickup->restored = count;
+        count = 0;
+    }
+    uint8_t *record = span(memory, PICKUP_JOURNAL + PICKUP_RECORD_BYTES * count, PICKUP_RECORD_BYTES);
+    set_word(live_count, (uint16_t)(count + 1u));
+    set_long(record, pickup->cell);
+    set_long(record + 4, pickup->previous_tile);
+    set_long(tile, empty_tile);
+
+    if (!pick_item(memory, car, false, &pickup->selection)) return false;
+    set_word(car + CAR_ITEM, pickup->selection.item);
+    set_word(car + CAR_STATE, ITEM_ROLLING);
+    set_word(car + CAR_TIMER, word(span(memory, PICKUP_TIMER, 2)));
+    set_word(car + CAR_ROLLS, 14);
+    car[CAR_CUE] = 9;
+    set_word(car + CAR_SURFACE_HINT, 1);
+    pickup->step = XTR_PICKUP_COLLECTED;
+    return true;
 }
 
 static void consume_item(uint8_t *car, unsigned item)

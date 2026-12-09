@@ -37,8 +37,8 @@ static void stop_on_hazard(XtrGroundCar *car, uint8_t cue)
     car->cue = cue;
 }
 
-/* The dispatch indices come from the original table at $9170ba. The
- * pickup path (3) still calls the original item grid and RNG. */
+/* The dispatch indices come from the original table at $9170ba.
+ * Pickups (3) are handled separately because they mutate the course grid. */
 XtrGroundResult xtr_ground_effect(XtrGroundCar *car, uint16_t surface, uint16_t field_mask)
 {
     switch (surface) {

@@ -14,6 +14,25 @@ inline void item_draw_registers(M68kState& cpu, const XtrItemSelection& selectio
     cpu.x = 1; // The final shift of the range-39 random draw.
 }
 
+inline bool collect_surface_pickup(M68kState& cpu, XtrEffectMemory memory, XtrSurfacePickup* result = nullptr) {
+    XtrSurfacePickup pickup{};
+    if (!xtr_collect_surface_pickup(memory, cpu.a[4], cpu.d[0], cpu.d[1], &pickup)) return false;
+    if (pickup.step == XTR_PICKUP_MISSING) {
+        cpu.a[3] = pickup.cell;
+        cpu.d[2] = (cpu.d[0] << 16) | (cpu.d[0] >> 23);
+        cpu.d[3] = pickup.previous_tile;
+        cpu.x = (cpu.d[1] >> 31) != 0;
+    } else if (pickup.step == XTR_PICKUP_COLLECTED) {
+        cpu.a[3] = pickup.cell;
+        cpu.d[2] = cpu.d[0];
+        item_draw_registers(cpu, pickup.selection);
+    }
+    sem::logic_flags16(cpu, 1);
+    cpu.pc = 0x916e5e;
+    if (result) *result = pickup;
+    return true;
+}
+
 inline bool tick_race_item(M68kState& cpu, XtrEffectMemory memory, bool forced) {
     XtrItemSelection selection{};
     if (!xtr_tick_race_item(memory, cpu.a[4], forced, static_cast<arecomp::u8>(cpu.d[6]), &selection))

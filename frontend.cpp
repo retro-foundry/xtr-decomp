@@ -3659,6 +3659,12 @@ private:
         sem::logic_flags16(cpu_, surface);
         cpu_.pc = 0x916e5e;
         if (!surface) return;
+        if (surface > 14) throw FatalError{"invalid XTR surface effect", 0x916b24};
+        cpu_.a[2] = runtime_.read32(0x9170ba + 4u * surface);
+        if (surface == 3) {
+            collect_item_from_surface();
+            return;
+        }
 
         const XtrGroundCar before{previous, runtime_.read16(car + 4), static_cast<u16>(cpu_.d[4]),
                                   runtime_.read16(car + 0x66), runtime_.read16(car + 0x6a),
@@ -3668,11 +3674,7 @@ private:
                                   runtime_.read8(car + 0xb4), runtime_.read8(car + 0xb5)};
         auto after = before;
         const auto result = xtr_ground_effect(&after, surface, runtime_.read16(0x8e14c4));
-        if (result == XTR_GROUND_UNLIFTED) {
-            cpu_.pc = 0x916b36; // Original pickup and indirect dispatch.
-            return;
-        }
-        cpu_.a[2] = runtime_.read32(0x9170ba + 4u * surface);
+        if (result == XTR_GROUND_UNLIFTED) throw FatalError{"unhandled XTR surface effect", 0x916b24};
         auto word = [&](u32 offset, u16 old_value, u16 value) {
             if (old_value != value) runtime_.write16(car + offset, value);
         };
@@ -3696,6 +3698,11 @@ private:
         } else {
             cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | after.speed;
         }
+    }
+
+    void collect_item_from_surface() {
+        if (!xtr::collect_surface_pickup(cpu_, race_effect_memory()))
+            throw FatalError{"invalid XTR pickup journal", 0x916c24};
     }
 
     void begin_wall_sweep() {
@@ -4435,6 +4442,7 @@ private:
         case 0x9162d8: integrate_steering(); return true;
         case 0x916704: follow_race_surface(); return true;
         case 0x916b24: apply_ground_effect(); return true;
+        case 0x916c24: collect_item_from_surface(); return true;
         case 0x913548: update_race_driver_inputs(); return true;
         case 0x91cfae: snapshot_race_view(); return true;
         case 0x90fd08: render_race_viewports(); return true;

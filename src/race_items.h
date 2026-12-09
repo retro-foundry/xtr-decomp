@@ -23,6 +23,18 @@ bool xtr_tick_race_item(XtrEffectMemory memory, uint32_t car, bool forced, uint8
                         XtrItemSelection *selection);
 bool xtr_redraw_race_item(XtrEffectMemory memory, uint32_t car, XtrItemSelection *selection);
 
+typedef enum { XTR_PICKUP_INELIGIBLE, XTR_PICKUP_MISSING, XTR_PICKUP_COLLECTED } XtrPickupStep;
+
+typedef struct {
+    XtrPickupStep step;
+    uint32_t cell, previous_tile;
+    XtrItemSelection selection;
+    uint16_t restored;
+} XtrSurfacePickup;
+
+bool xtr_collect_surface_pickup(XtrEffectMemory memory, uint32_t car, uint32_t x, uint32_t z,
+                               XtrSurfacePickup *pickup);
+
 typedef struct {
     XtrProjectileLaunch launch, completed;
     XtrProjectileAllocation allocation;
