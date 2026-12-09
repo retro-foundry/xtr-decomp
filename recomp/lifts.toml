@@ -21,6 +21,16 @@ entries = [
 ]
 
 [[lift]]
+name = "FrontEnd text, menu rows and title credit pages"
+source = "src/menu_text.c"
+spans = [
+    {start = 0x86e3b4, end = 0x86e484},
+    {start = 0x86f6be, end = 0x86f788},
+    {start = 0x87b546, end = 0x87b5b6},
+]
+entries = [0x86e3b4, 0x86f6be, 0x87b546, 0x87b55c, 0x87b570, 0x87b5ac]
+
+[[lift]]
 name = "Single Race track picker input"
 source = "src/track_picker.c"
 spans = [{start = 0x8710ae, end = 0x87118c}]

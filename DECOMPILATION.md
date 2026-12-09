@@ -28,8 +28,24 @@ passed within their existing qualification. Single Race browsed all 104
 tracks in both directions and launched three courses. Both Season routes,
 Single Race exit/retry and Road pause and return also passed.
 The main fragment fell from 9,245 to 9,054 translated entries.
-Menu-specific callbacks and text formatting still include translated
-code.
+Menu-specific actions and value callbacks still include translated code.
+
+## FrontEnd text and credits
+
+`src/menu_text.c` now reads the authored strings, font selectors,
+menu layout and title credit pages. Centering and cursor movement
+retain the original widths. Menu redraw calls the original dynamic
+value callbacks with the same text coordinates, then uses the
+existing chunky SDL glyph layer. Credits retain the original page
+and row offsets, delays and restart without invoking display hardware.
+
+The original-code oracle matched 160 text cases and 4,960 glyph
+placements across all five fonts, plus two credit pages and a restart.
+All 53 tests passed. Paired SDL replays matched 2,200 consecutive title
+fields across the credits cycle and 650 menu navigation fields.
+Setup, driver and preview screens passed against the original captures,
+and the full Cup, Season openings and Single Race save and reload
+passed. The main fragment fell from 9,054 to 8,922 entries.
 
 ## Race startup and field timing
 

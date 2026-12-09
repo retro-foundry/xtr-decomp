@@ -60,6 +60,7 @@
 #include "race_pause_abi.hpp"
 #include "race_display_scratch_abi.hpp"
 #include "menu_frontend_abi.hpp"
+#include "menu_text_abi.hpp"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -627,6 +628,130 @@ private:
         } else {
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
         }
+    }
+
+    void measure_menu_text() {
+        if (!xtr::measure_menu_text(cpu_, menu_memory()))
+            throw FatalError{"unterminated FrontEnd text", cpu_.a[0]};
+    }
+
+    void print_menu_text() {
+        const auto glyph = [](void* context, u8 ch, u16 column, u16 row, u32 style) {
+            return static_cast<xtr::FrontendArt*>(context)->glyph(ch, column, row, style);
+        };
+        if (!xtr::print_menu_text(cpu_, menu_memory(), glyph, &art_))
+            throw FatalError{"unsupported FrontEnd text layout", cpu_.a[0]};
+    }
+
+    void center_menu_rows() {
+        cpu_.d[0] = sem::lsr<32>(cpu_, 32u - cpu_.d[0], 1);
+        runtime_.write16(XTR_MENU_TEXT_ROW, static_cast<u16>(cpu_.d[0]));
+        sem::logic_flags16(cpu_, cpu_.d[0]);
+    }
+
+    void draw_menu_rows() {
+        const auto memory = menu_memory();
+        const auto low_word = [&](unsigned d, u16 value) {
+            cpu_.d[d] = (cpu_.d[d] & 0xffff0000u) | value;
+            sem::logic_flags16(cpu_, value);
+        };
+        const auto label_input = [&](XtrStyledText label) {
+            cpu_.a[0] = label.text;
+            cpu_.d[2] = label.style;
+            sem::logic_flags8(cpu_, label.style);
+        };
+        cpu_.a[1] = menu();
+        auto layout = xtr_menu_layout(memory, cpu_.a[1]);
+        cpu_.d[0] = layout.heading;
+        sem::logic_flags32(cpu_, layout.heading);
+        if (layout.heading) {
+            label_input(xtr_menu_styled_text(memory, layout.heading));
+            measure_menu_text();
+            cpu_.d[1] = 9;
+            print_menu_text();
+        }
+        if (!layout.count) throw FatalError{"FrontEnd menu has no rows", cpu_.a[1]};
+        cpu_.a[2] = layout.labels;
+        cpu_.a[3] = layout.values;
+        low_word(7, static_cast<u16>(sem::sub<16>(cpu_, layout.count, 1)));
+        low_word(0, layout.row);
+        runtime_.write16(XTR_MENU_TEXT_ROW, layout.row);
+        low_word(1, layout.flags);
+        if (layout.flags & 4) {
+            cpu_.d[0] = layout.count;
+            center_menu_rows();
+        }
+
+        for (unsigned i = 0; i <= UINT16_MAX; ++i) {
+            layout = xtr_menu_layout(memory, cpu_.a[1]);
+            label_input(xtr_menu_styled_text(memory, runtime_.read32(cpu_.a[2])));
+            cpu_.a[2] += 4;
+            runtime_.write8(XTR_MENU_LABEL_STYLE, static_cast<u8>(cpu_.d[2]));
+            low_word(1, layout.flags);
+            if (layout.flags & 1) measure_menu_text();
+            else low_word(0, layout.column);
+            low_word(1, runtime_.read16(XTR_MENU_TEXT_ROW));
+            print_menu_text();
+            cpu_.d[0] = cpu_.a[3];
+            sem::logic_flags32(cpu_, cpu_.d[0]);
+            if (cpu_.a[3]) {
+                const auto value = runtime_.read32(cpu_.a[3]);
+                cpu_.a[3] += 4;
+                cpu_.d[0] = value;
+                sem::logic_flags32(cpu_, value);
+                if (value && !(value & 0x80000000u)) {
+                    cpu_.a[0] = value;
+                    low_word(0, layout.value_column);
+                    low_word(1, runtime_.read16(XTR_MENU_TEXT_ROW));
+                    call(value);
+                    cpu_.a[0] = xtr_menu_styled_text(memory, cpu_.a[0]).text;
+                    cpu_.d[2] = runtime_.read8(XTR_MENU_LABEL_STYLE);
+                    print_menu_text();
+                }
+            }
+            const auto row = sem::add<16>(cpu_, runtime_.read16(XTR_MENU_TEXT_ROW), 1);
+            runtime_.write16(XTR_MENU_TEXT_ROW, row);
+            const auto next = static_cast<u16>(cpu_.d[7] - 1u);
+            cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | next;
+            if (next == 0xffffu) break;
+            if (i == UINT16_MAX) throw FatalError{"invalid FrontEnd menu row loop", cpu_.a[1]};
+        }
+
+        constexpr u32 main_menu = 0x876a80;
+        sem::cmp<32>(cpu_, menu(), main_menu);
+        if (cpu_.z) {
+            if (!art_.buttons(runtime_.read16(main_menu + 0x16), 1))
+                throw FatalError{"unsupported FrontEnd button", main_menu};
+            sem::logic_flags32(cpu_, 1);
+        }
+    }
+
+    void tick_title_credits() {
+        const auto countdown = runtime_.read16(XTR_MENU_CREDIT_DELAY);
+        sem::logic_flags16(cpu_, countdown);
+        if (countdown) return;
+        art_.clear_text();
+        runtime_.write32(0x876418, 0xb298);
+        sem::logic_flags32(cpu_, 0xb298);
+        const auto memory = menu_memory();
+        for (unsigned i = 0; i <= UINT16_MAX; ++i) {
+            const auto credit = xtr_menu_credit_next(memory);
+            if (credit.stage != XTR_CREDIT_TEXT) {
+                cpu_.a[0] = credit.next_script;
+                cpu_.d[0] = 0;
+                if (credit.stage == XTR_CREDIT_DELAY) sem::logic_flags32(cpu_, credit.next_script);
+                else sem::logic_flags16(cpu_, 0);
+                return;
+            }
+            cpu_.a[0] = credit.line.text;
+            cpu_.d[2] = credit.line.style;
+            measure_menu_text();
+            const auto row = runtime_.read16(XTR_MENU_CREDIT_ROW);
+            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | row;
+            print_menu_text();
+            runtime_.write16(XTR_MENU_CREDIT_ROW, sem::add<16>(cpu_, row, 1));
+        }
+        throw FatalError{"unterminated FrontEnd credit page", cpu_.a[0]};
     }
 
     bool tick_boundary() const noexcept {
@@ -4182,7 +4307,6 @@ private:
         // Keep the ordinary state writes after each copper synchronization.
         case 0x86f61c: cpu_.pc = 0x86f630; return true;
         case 0x86f63c: cpu_.pc = 0x86f650; return true;
-        case 0x86f6ce: cpu_.pc = 0x86f6e2; return true;
         case 0x86e2be: cpu_.pc = 0x86e2d2; return true;
         case dispatcher: case xtr::menu_after_callback: case xtr::menu_finish_pass:
             xtr::dispatch_menu(runtime_, cpu_, menu_memory());
@@ -4234,6 +4358,14 @@ private:
         case 0x86e5dc:
             cpu_.pc = xtr::menu_draw_entry;
             return true;
+        case xtr::menu_draw_entry: draw_menu_rows(); break;
+        case xtr::menu_measure_text: measure_menu_text(); break;
+        case xtr::menu_center_rows: center_menu_rows(); break;
+        case xtr::menu_print_text: print_menu_text(); break;
+        case xtr::menu_font_entry:
+            sem::logic_flags32(cpu_, xtr_menu_select_font(menu_memory(), static_cast<u16>(cpu_.d[2])));
+            break;
+        case xtr::menu_credits_entry: tick_title_credits(); break;
         case 0x86f5a2: {
             constexpr u32 title_timer = 0x8773ee;
             const auto counter = runtime_.read16(title_timer);
@@ -4839,7 +4971,7 @@ private:
             else throw FatalError{"unknown native FrontEnd background source", cpu_.a[0]};
             break;
         }
-        case 0x87b5ce: { // Original character/cursor loop remains translated at $87b570.
+        case 0x87b5ce: { // Standalone glyph writes used by a few original callers.
             const auto font = runtime_.read32(0x876630);
             const auto style = runtime_.read32(0x87b5ca) - font;
             if (style % 0xa00 || !art_.glyph(static_cast<u8>(cpu_.d[0]),
