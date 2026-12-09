@@ -21,6 +21,7 @@
 #include "race_view_pose.h"
 #include "race_backdrop.h"
 #include "race_projection.h"
+#include "race_setup.h"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -413,6 +414,20 @@ public:
         if (!out) throw std::runtime_error("Could not write XTR projection witness " + path.string());
     }
 
+    void save_race_setup_witness(const fs::path& path) {
+        std::ofstream out(path, std::ios::binary);
+        const auto save = [&](u32 address, u32 length) {
+            out.write(reinterpret_cast<const char*>(track_memory(address, length)), length);
+        };
+        save(0x8e1404, 0x176); // Race rules, clock, view and lap state.
+        save(0x8e157a, 9 * 0x2c); // Driver tuning and the first car's header.
+        save(0x8e16da, 9 * 0xe2); // Eight cars and the extra camera car.
+        save(0x8e1ecc, 0x184); // Grid, course pointers and start order.
+        save(0x90d72e, 4); // Items and race-start state.
+        save(0x8dfa80, 4); // Selected renderer resource profile.
+        if (!out) throw std::runtime_error("Could not write XTR race setup witness " + path.string());
+    }
+
 private:
     bool tick_boundary() const noexcept {
         // The driver and preview callbacks originally wait in tight loops
@@ -456,6 +471,141 @@ private:
         race_frame_.resize(source.size());
         xtr::read_index_pixels(race_frame_, source);
         ++race_frames_;
+    }
+
+    void setup_race_course() {
+        const auto rules = xtr_race_start_rules({
+            runtime_.read16(0x8e1418), runtime_.read16(0x8e141a), runtime_.read16(0x8e1420),
+            runtime_.read16(0x8e1404), runtime_.read16(0x8e1406),
+            static_cast<std::int16_t>(runtime_.read16(0x8e1540)),
+            static_cast<std::int16_t>(runtime_.read16(0x8e1412)),
+            runtime_.read16(0x8e1542) != 0, runtime_.read16(0x8e1416) != 0,
+            runtime_.read16(0x8e1410) != 0, runtime_.read16(0x90d72e) == 0,
+        });
+        if (rules.total == 0 || rules.total > 8)
+            throw FatalError{"invalid XTR starting field size", 0x919334};
+        for (const auto address : {0x8e14b6u, 0x8e14c2u, 0x8e14c6u, 0x8e14beu})
+            runtime_.write32(address, 0);
+        runtime_.write16(0x8e141c, rules.local);
+        runtime_.write16(0x8e1422, rules.total);
+        if (!rules.demo) runtime_.write16(0x8e1410, 0);
+        runtime_.write16(0x8e1404, rules.first_power_limit);
+        runtime_.write16(0x8e1406, rules.second_power_limit);
+        runtime_.write16(0x90d730, rules.items_locked);
+        constexpr std::pair<u32, u16> startup_words[] = {
+            {0x912c14, 0xffff}, {0x912c16, 1}, {0x903b1a, 0xffff}, {0x8e1506, 0},
+            {0x8e151c, 2}, {0x8e151e, 1}, {0x90ecc4, 5}, {0x90ecc6, 100},
+            {0x8e1536, 0}, {0x8e1538, 0}, {0x8e153a, 1}, {0x8e153c, 0},
+            {0x8e1464, 0}, {0x8e144e, 0},
+        };
+        for (auto [address, value] : startup_words) runtime_.write16(address, value);
+        runtime_.write16(0x8e153e, runtime_.read16(0x8e1414) >= 2 ? runtime_.read16(0x90cee4) - 1u : 0);
+        runtime_.write32(0x8dfa80, runtime_.read16(cpu_.a[0] + 0x36) & 0x30u ? 0x8dfad4 : 0x8dfa84);
+
+        // Bind the authored course fields to the legacy Race consumers.
+        const auto track = runtime_.read32(0x8e1fa2);
+        constexpr std::pair<u32, u32> pointers[] = {
+            {0x5c, 0x8e1fa6}, {0x64, 0x8e1fae}, {0x60, 0x8e1faa}, {0xb6, 0x8e1fb2},
+            {0xa6, 0x8e1fb6}, {0xaa, 0x8e1fba}, {0xae, 0x8e1fbe}, {0xb2, 0x8e1fc2},
+            {0x146, 0x8e1fd4}, {0x112, 0x8e1fca}, {0x14e, 0x8e140a}, {0x74, 0x8e1fc6},
+            {0x7c, 0x900f2c}, {0x80, 0x900f30}, {0xc2, 0x902352}, {0xc6, 0x90234a},
+        };
+        for (auto [source, dest] : pointers) runtime_.write32(dest, runtime_.read32(track + source));
+        runtime_.write16(0x8e1f9e, runtime_.read16(track + 0xba));
+        runtime_.write16(0x8e1fa0, runtime_.read16(track + 0xbc));
+        runtime_.write16(0x8e1fd8, runtime_.read16(track + 0x144));
+        const auto surface = runtime_.read16(track + 0x140);
+        runtime_.write16(0x8e1fce, surface);
+        runtime_.write32(0x90ced6, runtime_.read32(0x90ce8e + 4u * sign_extend_16(surface)));
+        const auto surface_limit = runtime_.read16(track + 0x142);
+        runtime_.write16(0x8e1fd0, surface_limit);
+        runtime_.write16(0x8e1fd2, xtr_course_surface_limit(surface_limit));
+        runtime_.write16(0x8e1fda, 0);
+        runtime_.write16(0x9047e8, runtime_.read16(track + 0xbe) - 1u);
+        runtime_.write16(0x902348, runtime_.read16(track + 0xc0) - 1u);
+        runtime_.write32(0x90234e, track + 0xfa);
+        for (const auto address : {0x9047e4u, 0x903558u, 0x9047e6u, 0x904482u})
+            runtime_.write16(address, 0xffff);
+        for (unsigned i = 0; i < 8; ++i) {
+            runtime_.write16(0x902372 + i * 0x1e8, 0xffff);
+            runtime_.write32(0x8e1efa + 4 * i, ((i + 1u) << 16) | (0xffffu - i));
+        }
+        for (unsigned i = 0; i < rules.total; ++i)
+            runtime_.write16(0x8e1efa + 4 * i, runtime_.read16(0x8e1eda + 2 * i) + 1u);
+        // The palette stage still consumes these two register aliases.
+        cpu_.a[4] = 0x8e16da;
+        cpu_.a[5] = track;
+        cpu_.pc = 0x91968e;
+    }
+
+    void write_start_pose(u32 car, XtrGridPlacement pose) {
+        runtime_.write32(car + 0x6c, pose.position.x);
+        runtime_.write32(car + 0x70, pose.position.z);
+        runtime_.write16(car + 0x5a, pose.position.heading);
+        runtime_.write16(car + 0x8a, pose.position.heading);
+        runtime_.write32(car + 0x56, pose.fixed_heading);
+        runtime_.write32(car + 0x5c, pose.fixed_heading);
+        runtime_.write32(car + 0x8e, pose.camera_x);
+        runtime_.write32(car + 0x92, pose.camera_z);
+        runtime_.write16(car + 0x96, pose.camera_cell_x);
+        runtime_.write16(car + 0x98, pose.camera_cell_z);
+    }
+
+    void setup_race_grid() {
+        constexpr u32 cars = 0x8e16da, stride = 0xe2;
+        const auto count = runtime_.read16(0x8e1422);
+        const auto track = runtime_.read32(0x8e1fa2);
+        const auto authored_pose = [&](unsigned slot) -> XtrStartPose {
+            return {runtime_.read32(track + 0x04 + 4 * slot), runtime_.read32(track + 0x24 + 4 * slot),
+                    runtime_.read16(track + 0x44 + 2 * slot)};
+        };
+        auto grid = xtr_start_grid(authored_pose(0));
+        const auto route = runtime_.read32(0x8e1fc2);
+        const auto gear_limit = runtime_.read32(0x901bd4);
+        const auto traction_limit = runtime_.read32(0x901be4);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto slot = runtime_.read16(0x8e1eda + 2 * i);
+            if (slot >= 8) throw FatalError{"invalid XTR starting grid slot", 0x8e1eda + 2 * i};
+            const auto car = cars + stride * slot;
+            const auto placement = xtr_next_grid_place(&grid);
+            write_start_pose(car, placement);
+            runtime_.write16(car + 0x74, placement.cell_x);
+            runtime_.write16(car + 0x76, placement.cell_z);
+            runtime_.write16(car + 0xaa, count == 1 ? 0 : i + 1);
+            runtime_.write16(car + 0xa2, count == 1 ? 12 : 0);
+            runtime_.write32(car + 0x82, car);
+            runtime_.write32(car + 0x3c, 0);
+            constexpr std::pair<u32, u16> car_seed[] = {
+                {0x00, 0xb68e}, {0x04, 0}, {0x1a, 0}, {0x1c, 0}, {0x34, 0},
+                {0x52, 0}, {0x54, 0}, {0x64, 0}, {0x6a, 0}, {0x78, 0}, {0x86, 0x55},
+                {0x88, 0x298}, {0x9a, 0xfff6}, {0x9c, 0xfff6}, {0xa0, 0},
+                {0xb0, 0}, {0xb2, 0}, {0xbe, 0}, {0xc8, 0x18}, {0xca, 0xffff}, {0xcc, 0x2ee},
+            };
+            for (auto [offset, value] : car_seed) runtime_.write16(car + offset, value);
+            runtime_.write16(car + 0x46, runtime_.read16(gear_limit + 2u * sign_extend_16(runtime_.read16(car + 0x44))));
+            runtime_.write16(car + 0x48, runtime_.read16(traction_limit + 2u * sign_extend_16(runtime_.read16(car + 0x42))));
+            runtime_.write16(car + 0xae, runtime_.read16(0x8e1f9e) - 1u);
+            const auto profile = 0x8e157a + 0x2c * runtime_.read16(car + 0x30);
+            const auto model = runtime_.read32(profile + 0x14);
+            runtime_.write16(car + 0x7c, runtime_.read16(model));
+            runtime_.write16(car + 0x7e, runtime_.read16(model + 0x30));
+            runtime_.write16(car + 0x80, runtime_.read16(model + 2));
+            const auto lookahead = runtime_.read16(car + 0xc6);
+            runtime_.write16(car + 0xc4, lookahead);
+            runtime_.write16(car + 0xc0, xtr_start_route_target(
+                runtime_.read16(route), runtime_.read16(route + 4), lookahead));
+            runtime_.write16(car + 0xc2, xtr_start_route_target(
+                runtime_.read16(route + 2), runtime_.read16(route + 6), lookahead));
+            runtime_.write8(car + 0xb4, 1);
+        }
+        if (count == 1) {
+            runtime_.write16(0x8e1522, 2);
+            runtime_.write16(0x90d72e, 1);
+        }
+        if (runtime_.read16(0x8e1540) & 0x8000u)
+            for (unsigned i = 0; i < count; ++i)
+                write_start_pose(cars + stride * i, xtr_start_pose(authored_pose(i)));
+        cpu_.pc = 0x919a3e;
     }
 
     void snapshot_race_view() {
@@ -2783,6 +2933,8 @@ private:
             rebuild_road_projection();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
+        case 0x919334: setup_race_course(); return true;
+        case 0x91974c: setup_race_grid(); return true;
         case 0x919d3e: cpu_.pc = 0x919d4c; return true;
         case 0x91a89e:
             xtr::LiveRaceDisplay::start_palette(ram_, race_palette_);
@@ -3340,6 +3492,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     bool capture_tiles = std::getenv("XTR_TEST_TRACK_TILES") != nullptr;
     bool capture_sound_bank = std::getenv("XTR_TEST_COURSE_SOUND") != nullptr;
     const bool capture_projection = std::getenv("XTR_TEST_RACE_PROJECTION") != nullptr;
+    const bool capture_setup = std::getenv("XTR_TEST_RACE_SETUP") != nullptr;
     unsigned audio_from{};
     if (const auto* value = std::getenv("XTR_TEST_AUDIO_FROM")) {
         audio_from = number(value);
@@ -3354,6 +3507,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             if (event->second.pressed) controls |= event->second.bit;
             else controls &= static_cast<u8>(~event->second.bit);
         const auto previous_frame = frontend.race_frames();
+        const bool was_racing = frontend.race_started();
         try {
             frontend.tick(controls);
         } catch (...) {
@@ -3362,6 +3516,8 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             throw;
         }
         const bool capture = field == frames[i];
+        if (capture_setup && !was_racing && frontend.race_started())
+            frontend.save_race_setup_witness(output / ("race-setup-" + std::to_string(field) + ".bin"));
         if (audio_from) {
             const auto pcm = frontend.mix_audio();
             if (field >= audio_from) {

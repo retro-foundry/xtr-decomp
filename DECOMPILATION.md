@@ -442,6 +442,22 @@ independently verifies all 29 samples, the engine loop and the four
 countdown waves. Translated callers still use the original placement
 of the shared course descriptor and the allocation footprint.
 
+## Race startup
+
+`src/race_setup.c` now calculates the opening field and power thresholds,
+grid spacing, each car's initial camera pose and its first AI route
+target. Its native adapter binds the course resources, sets the initial
+race flags and clock, and seeds the car records in the original grid
+order. A regular grid alternates cars across the track. Arena starts
+keep their individual authored coordinates and yaw.
+
+The first Road Circuit and Space Port publications match the original
+Amiga frame indices. Paired native replay checks also match the setup
+buffers, frames, telemetry and PCM across all three engine classes,
+including Turbo Nutter in both Cup and Single Race. Arena and
+short-field arithmetic have C coverage where exercised by the unit
+tests, not a full original arena replay.
+
 ## Still translated
 
 Most of the FrontEnd and track loader, the race setup and car simulation,

@@ -1,0 +1,64 @@
+#include "race_setup.h"
+
+#include <stdlib.h>
+
+static bool check_grid(void)
+{
+    static const struct {
+        uint16_t heading;
+        uint32_t camera_x, camera_z, second_x, second_z, third_x, third_z;
+    } cases[] = {
+        {0,   0x03000000, 0x06a60000, 0x02800000, 0x06800000, 0x03000000, 0x07000000},
+        {180, 0x025a0000, 0x06000000, 0x02800000, 0x05800000, 0x02000000, 0x06000000},
+        {360, 0x03000000, 0x055a0000, 0x03800000, 0x05800000, 0x03000000, 0x05000000},
+        {540, 0x03a60000, 0x06000000, 0x03800000, 0x06800000, 0x04000000, 0x06000000},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        XtrStartPose origin = {0x03000000, 0x06000000, cases[i].heading};
+        XtrStartGrid grid = xtr_start_grid(origin);
+        const XtrGridPlacement arena = xtr_start_pose(origin);
+        const XtrGridPlacement first = xtr_next_grid_place(&grid);
+        const XtrGridPlacement second = xtr_next_grid_place(&grid);
+        const XtrGridPlacement third = xtr_next_grid_place(&grid);
+        if (first.position.x != origin.x || first.position.z != origin.z ||
+            first.cell_x != 384 || first.cell_z != 768 ||
+            first.camera_x != cases[i].camera_x || first.camera_z != cases[i].camera_z ||
+            first.fixed_heading != (uint32_t)origin.heading << 10 ||
+            arena.camera_x != first.camera_x || arena.camera_z != first.camera_z ||
+            second.position.x != cases[i].second_x || second.position.z != cases[i].second_z ||
+            third.position.x != cases[i].third_x || third.position.z != cases[i].third_z)
+            return false;
+    }
+    return true;
+}
+
+int main(void)
+{
+    XtrRaceStartInputs input = {.home = 1, .computer = 7, .engine = 1, .wants_demo = true,
+                                .allow_race_items = true, .first_power_limit = 5, .second_power_limit = 7};
+    XtrRaceStartRules rules = xtr_race_start_rules(input);
+    if (rules.local != 1 || rules.total != 8 || !rules.demo || rules.items_locked ||
+        rules.first_power_limit != 4 || rules.second_power_limit != 7)
+        return EXIT_FAILURE;
+
+    input.special_mode = true;
+    input.engine = -1;
+    input.home = 2;
+    input.visitors = 3;
+    input.computer = 2;
+    input.visiting_view = true;
+    rules = xtr_race_start_rules(input);
+    if (rules.local != 3 || rules.total != 7 || rules.demo || !rules.items_locked ||
+        rules.first_power_limit != 2 || rules.second_power_limit != 6)
+        return EXIT_FAILURE;
+
+    input.engine = 2;
+    rules = xtr_race_start_rules(input);
+    if (rules.first_power_limit != 5 || rules.second_power_limit != 7 ||
+        !check_grid() || xtr_start_route_target(10, 23, 3) != 15 ||
+        xtr_start_route_target(0, 0x8000u, 3) != 4096 ||
+        xtr_course_surface_limit(0) != 256 || xtr_course_surface_limit(257) != 256 ||
+        xtr_course_surface_limit(258) != 0 || xtr_course_surface_limit(3) != 2)
+        return EXIT_FAILURE;
+    return EXIT_SUCCESS;
+}

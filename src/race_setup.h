@@ -1,0 +1,50 @@
+#ifndef XTR_RACE_SETUP_H
+#define XTR_RACE_SETUP_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    uint16_t home, visitors, computer;
+    uint16_t first_power_limit, second_power_limit;
+    int16_t race_mode, engine;
+    bool special_mode, visiting_view, wants_demo, allow_race_items;
+} XtrRaceStartInputs;
+
+typedef struct {
+    uint16_t local, total, first_power_limit, second_power_limit;
+    bool demo, items_locked;
+} XtrRaceStartRules;
+
+typedef struct {
+    uint32_t x, z;
+    uint16_t heading;
+} XtrStartPose;
+
+typedef struct {
+    XtrStartPose next;
+    uint32_t alternating_offset, view_x, view_z;
+} XtrStartGrid;
+
+typedef struct {
+    XtrStartPose position;
+    uint32_t camera_x, camera_z, fixed_heading;
+    uint16_t cell_x, cell_z, camera_cell_x, camera_cell_z;
+} XtrGridPlacement;
+
+XtrRaceStartRules xtr_race_start_rules(XtrRaceStartInputs inputs);
+uint16_t xtr_course_surface_limit(uint16_t source);
+XtrStartGrid xtr_start_grid(XtrStartPose origin);
+XtrGridPlacement xtr_start_pose(XtrStartPose position);
+XtrGridPlacement xtr_next_grid_place(XtrStartGrid *grid);
+uint16_t xtr_start_route_target(uint16_t previous, uint16_t next, uint16_t factor);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

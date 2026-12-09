@@ -273,3 +273,8 @@ spans = [{start = 0x9fba46, end = 0x9fbb36}, {start = 0x9fbdd0, end = 0x9fbe10},
 name = "horizon projection table and invalidated road rows"
 source = "src/race_projection.c"
 spans = [{start = 0x918ba0, end = 0x918c9a}]
+
+[[lift]]
+name = "race startup rules, course bindings and starting grid"
+source = "src/race_setup.c"
+spans = [{start = 0x919334, end = 0x91968e}, {start = 0x91974c, end = 0x919a3e}]

@@ -28,6 +28,8 @@ def capture(exe, args, output):
         env['XTR_TEST_COURSE_SOUND'] = '1'
     if args.require_projection:
         env['XTR_TEST_RACE_PROJECTION'] = '1'
+    if args.require_race_setup:
+        env['XTR_TEST_RACE_SETUP'] = '1'
     env.pop('XTR_TEST_SAVE_DIR', None)
     data = args.data.resolve()
     cmd = [exe.resolve(), data / 'FrontEnd.xtrp', data / 'assets', data / 'art',
@@ -50,6 +52,8 @@ def main():
     parser.add_argument('--require-course-tiles', action='store_true', help='Compare the relocated chunky tile banks')
     parser.add_argument('--require-sound-bank', action='store_true', help='Compare the relocated samples and records')
     parser.add_argument('--require-projection', action='store_true', help='Compare road projection tables and dirty rows')
+    parser.add_argument('--require-race-setup', action='store_true', help='Compare Race startup rules and car state')
+    parser.add_argument('--engine-class', type=int, choices=(0, 1, 2), help='Require this engine in all race samples')
     args = parser.parse_args()
     if not 0 <= args.start < args.first <= args.last <= 50000 or args.last - args.first >= 725:
         parser.error('Use an ordered replay window of at most 725 fields')
@@ -88,6 +92,13 @@ def main():
             raise RuntimeError('Reference replay did not observe the live sound bank')
         if args.require_projection and not any(name.startswith('projection-') for name in hashes[0]):
             raise RuntimeError('Reference replay did not observe the live projection table')
+        if args.require_race_setup and not any(name.startswith('race-setup-') for name in hashes[0]):
+            raise RuntimeError('Reference replay did not observe Race initialization')
+        if args.engine_class is not None:
+            telemetry = tuple(folders[0].glob('race-*.json'))
+            if not telemetry or any(json.loads(p.read_bytes())['engine_class'] != args.engine_class
+                                    for p in telemetry):
+                raise RuntimeError('Reference replay did not drive the requested engine class')
         if args.audio_from is not None and 'race-s16le.pcm' not in hashes[0]:
             raise RuntimeError('Reference replay did not capture the requested audio')
         different = sorted(name for name in hashes[0].keys() | hashes[1].keys()
