@@ -1,0 +1,272 @@
+#include "blocks.hpp"
+#include "menu_driver_abi.hpp"
+#include "program_image.hpp"
+
+#include <array>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+using namespace arecomp;
+constexpr u32 stop = 0x17100;
+constexpr u32 settings = 0x8785f2, controls = 0x878b36, wait = 0x878b30;
+constexpr u32 send_drivers = 0x86e082, receive_drivers = 0x86e0aa;
+constexpr u32 free_screen = 0x8701bc;
+
+void check(bool ok, const char* why) {
+    if (!ok) throw std::runtime_error(why);
+}
+
+struct Fixture {
+    GuestMemory ram;
+    Runtime runtime{ram, RuntimeConfig{.unknown_target = UnknownTargetPolicy::Fatal}};
+    const XtrMenuMemory memory{&ram, [](void* context, u32 addr, u32 size) {
+        auto& ram = *static_cast<GuestMemory*>(context);
+        auto* p = ram.host_ptr(addr);
+        check(p && ram.host_ptr(addr + size - 1) == p + size - 1, "Invalid driver fixture RAM");
+        return p;
+    }};
+
+    Fixture(const xtr::ProgramImage& image, bool bytecode) {
+        ram.set_strict_unmapped(true);
+        ram.add_ram(0, 0x200000, RegionKind::Fast);
+        ram.add_ram(0x800000, 0x200000, RegionKind::Fast);
+        image.install(ram);
+        if (bytecode) generated::install_blocks(runtime.blocks());
+    }
+
+    void seed(unsigned sample, unsigned first, unsigned count, unsigned role, bool linked) {
+        for (unsigned i = 0; i < 0x164; ++i)
+            ram.write8(XTR_DRIVER_DONE + i, static_cast<u8>(sample + i * 159u));
+        ram.write8(XTR_DRIVER_DONE, 0);
+        ram.write16(XTR_DRIVER_FIRST, static_cast<u16>(first));
+        ram.write16(XTR_DRIVER_LOCAL_COUNT, static_cast<u16>(count));
+        ram.write16(XTR_DRIVER_CONFIRMED_COUNT, 0);
+        ram.write8(XTR_DRIVER_LINK_ROLE, static_cast<u8>(role));
+        ram.write8(XTR_DRIVER_LINK, linked ? 0xff : 0);
+        ram.write8(XTR_DRIVER_LINK_FAILED, 0);
+        ram.write16(settings + 10, static_cast<u16>(count + first));
+        ram.write16(settings + 12, 0);
+        ram.write32(0x8766ca, 0x2e000 + 2 * sample);
+        ram.write32(0x8766e8, 0x30000 + 2 * sample);
+        ram.write32(0x876702, 0x42000 + 2 * sample);
+        ram.write32(0x876756, 0x56000 + 2 * sample);
+        ram.write16(wait, 0);
+        ram.write32(controls, 0);
+        for (unsigned i = 0; i < XTR_DRIVER_COUNT; ++i) {
+            ram.write16(XTR_DRIVER_SELECTED + 2 * i, static_cast<u16>((i + sample) & 7));
+            ram.write8(XTR_DRIVER_TAKEN + i, 0);
+            ram.write8(XTR_DRIVER_CONFIRMED + i, 0);
+        }
+    }
+
+    M68kState start(u32 entry, unsigned sample) {
+        M68kState cpu{};
+        for (unsigned i = 0; i < 8; ++i) {
+            cpu.d[i] = 0xb7ae2480u + i * 0x1372u + 17u * sample;
+            cpu.a[i] = 0x821422u + i * 162u + 2u * sample;
+        }
+        cpu.pc = entry;
+        cpu.a[7] = 0x15000;
+        cpu.set_ccr(static_cast<u8>(sample & 31));
+        runtime.push32(cpu, stop);
+        return cpu;
+    }
+
+    template<class End>
+    void run_original(M68kState& cpu, End end) {
+        for (unsigned i = 0; i < 2048; ++i) {
+            switch (cpu.pc) {
+            // The SDL baseline already replaces only these hardware operations.
+            case 0x86fbd6: case 0x87b148: cpu.pc = runtime.pop32(cpu); break;
+            case 0x86fefa: cpu.pc = 0x870160; break;
+            case 0x870166: cpu.pc = 0x87017a; break;
+            case 0x870194: cpu.pc = 0x8701a8; break;
+            case 0x870444: cpu.pc = 0x8705c4; break;
+            case 0x87062e: cpu.pc = 0x8706a4; break;
+            default: runtime.step_block(cpu); break;
+            }
+            if (end(cpu.pc)) return;
+        }
+        throw std::runtime_error("Original driver menu missed its boundary");
+    }
+};
+
+void compare(const Fixture& original, const Fixture& native, const M68kState& a, const M68kState& b,
+             unsigned sample) {
+    if (a.pc != b.pc || a.ccr() != b.ccr()) {
+        std::fprintf(stderr, "Driver case %u PC/CCR %06x/%02x expected %06x/%02x\n",
+                     sample, b.pc, b.ccr(), a.pc, a.ccr());
+        throw std::runtime_error("Driver CPU boundary differs");
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        if (a.d[i] == b.d[i] && a.a[i] == b.a[i]) continue;
+        std::fprintf(stderr, "Driver case %u D/A%u %08x/%08x expected %08x/%08x\n",
+                     sample, i, b.d[i], b.a[i], a.d[i], a.a[i]);
+        throw std::runtime_error("Driver registers differ");
+    }
+    const auto same = [&](u32 addr, unsigned size) {
+        for (unsigned i = 0; i < size; ++i) {
+            if (original.ram.peek8(addr + i) == native.ram.peek8(addr + i)) continue;
+            std::fprintf(stderr, "Driver case %u RAM differs at %06x\n", sample, addr + i);
+            throw std::runtime_error("Driver tables differ");
+        }
+    };
+    same(XTR_DRIVER_DONE, 0x164);
+    same(XTR_DRIVER_DISPLAY, 4);
+    same(XTR_DRIVER_LINK_FAILED, 1);
+    same(0x87645a, 4);
+    same(0x876894, 2);
+    same(0x8768c7, 1);
+    same(wait, 2);
+    if (a.a[7] < 0x15000) same(a.a[7], 0x15000 - a.a[7]);
+}
+
+void verify_setup(Fixture& original, Fixture& native) {
+    unsigned sample = 0;
+    for (unsigned role : {0u, 1u, 2u})
+        for (unsigned count = 1; count <= 4; ++count)
+            for (unsigned first = 0; first <= 4; ++first) {
+                for (auto* f : {&original, &native}) {
+                    f->seed(sample, first, count, role, role != 0);
+                    f->ram.write16(settings + 10, static_cast<u16>(role ? first : count));
+                    f->ram.write16(settings + 12, static_cast<u16>(role ? count : 0));
+                }
+                auto a = original.start(xtr::driver_setup_entry, sample);
+                auto b = native.start(xtr::driver_setup_entry, sample);
+                original.run_original(a, [](u32 pc) { return pc == stop; });
+                check(xtr::set_up_driver_menu(b, native.memory), "Driver setup rejected a valid fixture");
+                b.pc = native.runtime.pop32(b);
+                compare(original, native, a, b, sample++);
+            }
+    std::printf("%u roster initializations matched\n", sample);
+}
+
+void verify_polls(Fixture& original, Fixture& native) {
+    constexpr std::array<u32, 13> pads{
+        0, 0x80030201, 4, 8, 12, 16, 28, 0x04040404, 0x08080808, 0x10101010,
+        0x08100410, 0x100c100c, 0x1c1c1c1c,
+    };
+    unsigned sample = 0;
+    for (unsigned mode : {0u, 1u, 2u})
+        for (unsigned count = 0; count <= 4; ++count)
+            for (unsigned first : {0u, 1u, 2u, 4u})
+                for (unsigned scenario = 0; scenario < 6; ++scenario)
+                    for (u32 input : pads) {
+                        for (auto* f : {&original, &native}) {
+                            f->seed(sample, first, count, mode, mode != 0);
+                            f->ram.write16(settings + 10, static_cast<u16>(count));
+                            f->ram.write32(controls, input);
+                            if (scenario == 1) f->ram.write16(wait, 10);
+                            if (scenario == 2) {
+                                // Two people attempting the same driver in the same poll.
+                                for (unsigned i = 0; i < count; ++i)
+                                    f->ram.write16(XTR_DRIVER_SELECTED + 2 * (first + i), 2);
+                            }
+                            if (scenario == 3 || scenario == 4) {
+                                // One locked seat, including when another attempts its driver.
+                                const auto locked = f->ram.peek16(XTR_DRIVER_SELECTED + first * 2);
+                                f->ram.write8(XTR_DRIVER_CONFIRMED + first, 0xff);
+                                f->ram.write8(XTR_DRIVER_TAKEN + locked, 0xff);
+                                f->ram.write16(XTR_DRIVER_CONFIRMED_COUNT, 1);
+                                if (scenario == 4 && count >= 2)
+                                    f->ram.write16(XTR_DRIVER_SELECTED + (first + 1) * 2, locked);
+                            }
+                            if (scenario == 5) {
+                                f->ram.write8(XTR_DRIVER_TAKEN, 0x80);
+                                f->ram.write8(XTR_DRIVER_TAKEN + 7, 1);
+                            }
+                        }
+                        auto a = original.start(xtr::driver_poll_entry, sample);
+                        auto b = native.start(xtr::driver_poll_entry, sample);
+                        original.run_original(a, [](u32 pc) { return pc == stop; });
+                        check(xtr::poll_driver_menu(native.runtime, b, native.memory), "Driver poll rejected a valid fixture");
+                        b.pc = native.runtime.pop32(b);
+                        compare(original, native, a, b, sample++);
+                    }
+    std::printf("%u driver polls matched\n", sample);
+}
+
+void verify_modal(Fixture& original, Fixture& native) {
+    unsigned sample = 0;
+    for (unsigned role : {0u, 1u, 2u})
+        for (const bool already_done : {false, true})
+            for (const bool pressed : {false, true})
+                for (const u16 link_result : {0, 0xffff}) {
+                    for (auto* f : {&original, &native}) {
+                        f->seed(sample, 0, 1, role, role != 0);
+                        f->ram.write8(XTR_DRIVER_DONE, already_done ? 0xff : 0);
+                        f->ram.write32(controls, pressed ? 16 : 0);
+                    }
+                    auto a = original.start(xtr::driver_modal_entry, sample);
+                    auto b = native.start(xtr::driver_modal_entry, sample);
+                    const auto boundary = [](u32 pc) {
+                        return xtr::driver_menu_yield(pc) || pc == stop ||
+                               pc == send_drivers || pc == receive_drivers || pc == xtr::driver_leave_entry;
+                    };
+                    bool presented = false, cleaned = false;
+                    const bool expect_cleanup = already_done || pressed || (role == 1 && link_result);
+                    for (unsigned step = 0; step < 10; ++step) {
+                        original.run_original(a, boundary);
+                        do {
+                            check(xtr::run_driver_menu(native.runtime, b, native.memory), "Driver modal rejected the fixture");
+                        } while (!boundary(b.pc));
+                        compare(original, native, a, b, sample);
+                        if (a.pc == send_drivers || a.pc == receive_drivers) {
+                            // Stub the same transport outcome at both boundaries.
+                            if (a.pc == receive_drivers) {
+                                a.d[0] = b.d[0] = 0xff770000u | link_result;
+                            }
+                            a.pc = original.runtime.pop32(a);
+                            b.pc = native.runtime.pop32(b);
+                        } else if (a.pc == xtr::driver_leave_entry) {
+                            original.run_original(a, [](u32 pc) { return pc == free_screen; });
+                            xtr_leave_driver_menu(native.memory);
+                            sem::logic_flags32(b, 0);
+                            b.pc = free_screen;
+                            compare(original, native, a, b, sample);
+                            // Model the same completed resource release in both versions.
+                            a.pc = original.runtime.pop32(a);
+                            b.pc = native.runtime.pop32(b);
+                            if (a.pc != stop) {
+                                original.run_original(a, [](u32 pc) { return pc == stop; });
+                                check(xtr::run_driver_menu(native.runtime, b, native.memory), "Driver modal did not return");
+                            }
+                            compare(original, native, a, b, sample);
+                            cleaned = true;
+                            break;
+                        } else if (xtr::driver_menu_yield(a.pc)) {
+                            if (presented) break;
+                            presented = true;
+                        }
+                    }
+                    check(cleaned == expect_cleanup, "Driver modal did not reach the expected final state");
+                    ++sample;
+                }
+    std::printf("%u modal routes matched to the input, link or cleanup boundary\n", sample);
+}
+}
+
+int main(int argc, char** argv) {
+    try {
+        check(argc == 2, "Supply the authored FrontEnd.xtrp");
+        std::ifstream source(argv[1], std::ios::binary);
+        const std::vector<u8> bytes{std::istreambuf_iterator<char>{source}, {}};
+        const xtr::ProgramImage image(bytes);
+        Fixture original(image, true), native(image, false);
+        verify_setup(original, native);
+        verify_polls(original, native);
+        verify_modal(original, native);
+        return 0;
+    } catch (const FatalError& error) {
+        std::fprintf(stderr, "%s at %06x\n", error.reason, error.address);
+    } catch (const GuestFault& error) {
+        std::fprintf(stderr, "Guest fault %u at %06x\n", unsigned(error.vector), error.address);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+    }
+    return 1;
+}

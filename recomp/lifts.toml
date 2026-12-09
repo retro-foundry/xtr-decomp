@@ -31,6 +31,15 @@ spans = [
 entries = [0x86e3b4, 0x86f6be, 0x87b546, 0x87b55c, 0x87b570, 0x87b5ac]
 
 [[lift]]
+name = "Driver menu setup, selection, confirmation and computer roster"
+source = "src/menu_driver.c"
+spans = [{start = 0x86fbd6, end = 0x86fe16}, {start = 0x86fe40, end = 0x8701bc},
+         {start = 0x8701ca, end = 0x870708}]
+entries = [0x86fe40, 0x870186, 0x8701ca, 0x8701de, 0x8701f0, 0x870202, 0x870212,
+           0x870218, 0x87022a, 0x870230, 0x870232, 0x870244, 0x87024a, 0x87025e,
+           0x870260, 0x8706d2]
+
+[[lift]]
 name = "Single Race track picker input"
 source = "src/track_picker.c"
 spans = [{start = 0x8710ae, end = 0x87118c}]

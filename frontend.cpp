@@ -61,6 +61,7 @@
 #include "race_display_scratch_abi.hpp"
 #include "menu_frontend_abi.hpp"
 #include "menu_text_abi.hpp"
+#include "menu_driver_abi.hpp"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -757,7 +758,7 @@ private:
     bool tick_boundary() const noexcept {
         // The driver and preview callbacks originally wait in tight loops
         // while a physical VBlank interrupt refreshes their control words.
-        return cpu_.pc == dispatcher || cpu_.pc == 0x8701de || cpu_.pc == 0x87070c ||
+        return cpu_.pc == dispatcher || xtr::driver_menu_yield(cpu_.pc) || cpu_.pc == 0x87070c ||
                cpu_.pc == 0x8730ea || cpu_.pc == 0x873c08 || cpu_.pc == 0x8736e2 || // Result modal Fire polls.
                cpu_.pc == 0x87156e || // Season garage control loop.
                cpu_.pc == 0x8742b2 || // Race launch error acknowledgement.
@@ -4386,16 +4387,30 @@ private:
         case 0x870ff8: cpu_.pc = 0x87100c; return true; // Activate the track picker text and input state.
         case 0x871068: cpu_.pc = 0x87107c; return true; // Leave the picker for the normal track preview.
         case 0x8710ae: tick_track_picker(); break;
-        case 0x870166: cpu_.pc = 0x87017a; return true;
-        case 0x870194: cpu_.pc = 0x8701a8; return true;
+        case xtr::driver_setup_entry:
+            if (!xtr::set_up_driver_menu(cpu_, menu_memory()))
+                throw FatalError{"invalid original driver setup", XTR_DRIVER_LOCAL_COUNT};
+            break;
+        case xtr::driver_leave_entry:
+            xtr_leave_driver_menu(menu_memory());
+            sem::logic_flags32(cpu_, 0);
+            cpu_.pc = 0x8701bc; // Release the screen assets before returning to the dispatcher.
+            return true;
+        case xtr::driver_poll_entry:
+            if (!xtr::poll_driver_menu(runtime_, cpu_, menu_memory()))
+                throw FatalError{"invalid original driver selection", XTR_DRIVER_SELECTED};
+            break;
+        case xtr::driver_computer_entry:
+            xtr::finish_computer_driver_list(cpu_, xtr_fill_computer_drivers(menu_memory()));
+            break;
+        case xtr::driver_modal_entry:
+        case 0x8701de: case 0x8701f0: case 0x870202: case 0x870212: case 0x870218:
+        case 0x87022a: case 0x870230: case 0x870232: case 0x870244: case 0x87024a: case 0x87025e:
+            if (!xtr::run_driver_menu(runtime_, cpu_, menu_memory()))
+                throw FatalError{"invalid original driver selection", XTR_DRIVER_SELECTED};
+            return true;
         case 0x870a06: cpu_.pc = 0x870a1a; return true;
         case 0x870a38: cpu_.pc = 0x870a4c; return true;
-        // Only the driver-selection RAM tables are needed. The original
-        // writes to the display at initialization, cycling and confirmation
-        // are replaced by drawing those tables into the host renderer.
-        case 0x86fefa: cpu_.pc = 0x870160; return true;
-        case 0x870444: cpu_.pc = 0x8705c4; return true;
-        case 0x87062e: cpu_.pc = 0x8706a4; return true;
         case 0x8dce40:
         case 0x90fb24:
             start_race_lifecycle();
@@ -5030,7 +5045,6 @@ private:
             art_.lap_record();
             break;
         case xtr::FrontendServices::exec_base - 0x27c: // No guest instruction cache.
-        case 0x86fbd6: // Copper assignment of the driver markers.
         case 0x87b148: // Marker coordinates in the original sprite headers.
         case 0x87088e: // Sprite pointer writes for the track preview text.
         case 0x870d8c: // Track preview title frame.

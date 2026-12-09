@@ -47,6 +47,29 @@ Setup, driver and preview screens passed against the original captures,
 and the full Cup, Season openings and Single Race save and reload
 passed. The main fragment fell from 9,054 to 8,922 entries.
 
+## Driver selection
+
+`src/menu_driver.c` initializes the driver grid, polls the four packed
+pad bytes, cycles through unused drivers, locks selections, and fills
+the computer roster in the original order. Fire takes priority over
+Left, which takes priority over Right. The ten-field cooldown applies
+to the next poll, not to later pads in the same poll. SDL still draws
+from the authored portraits, vehicles, names, and markers. The original
+blitter paths and copper marker setup are no longer linked.
+
+The original-code oracle matched 60 initializations, 4,680 polls and 24
+modal routes, including the calls and return points of the original
+link branches with synthetic send/receive outcomes. This does not
+qualify live linked play. Driver asset loading and release services
+still contain translated code.
+
+All 54 tests passed. The SDL replay matched 650 consecutive driver
+and course preview fields and 1,069 artifacts. The full Tortoise Cup
+matched 1,161 artifacts, including PCM and all four race handoffs.
+The retained original Road and Kiwi comparisons passed, as did both
+Season routes and browsing all 104 Single Race tracks in both directions.
+The main fragment fell from 8,922 to 8,429 translated entries.
+
 ## Race startup and field timing
 
 | Subsystem | Source | Original behaviour retained |
