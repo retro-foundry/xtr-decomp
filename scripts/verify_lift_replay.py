@@ -60,12 +60,15 @@ def main():
     parser.add_argument('--require-object-motion', action='store_true', help='Require trackside object animation in the window')
     parser.add_argument('--require-transient-effects', action='store_true', help='Require an active transient sprite in the window')
     parser.add_argument('--require-dust', action='store_true', help='Require live wheel or surface particles in the window')
+    parser.add_argument('--require-projectile-kind', type=int, action='append', choices=range(1, 27),
+                        help='Require the specified live projectile or timed car effect in the window')
     parser.add_argument('--race-starts', type=int, help='Require this many matched Race starts')
     parser.add_argument('--race-exits', type=int, help='Require this many exits with an empty Race heap')
     parser.add_argument('--viewports', type=int, help='Require this many viewport witnesses at start or resume')
     parser.add_argument('--engine-class', type=int, choices=(0, 1, 2), help='Require this engine in all race samples')
     args = parser.parse_args()
-    if args.require_palette_motion or args.require_object_motion or args.require_transient_effects or args.require_dust:
+    if (args.require_palette_motion or args.require_object_motion or args.require_transient_effects
+            or args.require_dust or args.require_projectile_kind):
         args.require_race_fields = True
     counts = (args.race_starts, args.race_exits, args.viewports)
     if any(count is not None for count in counts):
@@ -127,12 +130,22 @@ def main():
                 raise RuntimeError('Reference replay did not witness effects for every sampled field')
             kinds = set()
             dust_kinds = set()
+            projectile_kinds = set()
             for path in effects.values():
                 data = path.read_bytes()
                 if not data[0] & 0x80:
                     for pos in range(2, 2 + 48 * 18, 18):
                         if any(data[pos + 2:pos + 6]):
                             kinds.add(int.from_bytes(data[pos:pos + 2], 'big', signed=True))
+                projectile_pool = 2 + 48 * 18 + 2 + 150 * 16
+                left = int.from_bytes(data[projectile_pool:projectile_pool + 2], 'big', signed=True) + 1
+                for pos in range(projectile_pool + 2, projectile_pool + 2 + 41 * 36, 36):
+                    if left <= 0:
+                        break
+                    kind = int.from_bytes(data[pos:pos + 2], 'big', signed=True)
+                    if kind:
+                        left -= 1
+                        projectile_kinds.add(kind)
                 dust = memoryview(data)[-8 * 0x1e8:]
                 for bank in range(0, len(dust), 0x1e8):
                     left = int.from_bytes(dust[bank:bank + 2], 'big', signed=True) + 1
@@ -150,6 +163,9 @@ def main():
             if args.require_dust and not dust_kinds:
                 raise RuntimeError('No wheel or surface particles in the sampled race window')
             report['dust_effect_kinds'] = sorted(dust_kinds)
+            if missing := set(args.require_projectile_kind or ()) - projectile_kinds:
+                raise RuntimeError(f'Projectile or timed effect kinds not observed: {sorted(missing)}')
+            report['projectile_kinds'] = sorted(projectile_kinds)
         if args.require_course_index and not any(name.startswith('track-') for name in hashes[0]):
             raise RuntimeError('Reference replay did not observe a course preview')
         if args.require_course_tiles and 'race-tiles.bin' not in hashes[0]:

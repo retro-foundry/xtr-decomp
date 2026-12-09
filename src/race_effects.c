@@ -276,3 +276,90 @@ bool xtr_tick_race_dust(uint8_t dust[XTR_DUST_CARS * XTR_DUST_BANK_BYTES], uint3
     }
     return true;
 }
+
+enum {
+    SHOT_KIND = 0, SHOT_OBJECT = 2, SHOT_HEADING = 10, SHOT_X = 16, SHOT_Z = 20,
+    SHOT_LIFE = 28, SHOT_OWNER = 30, SHOT_DELAY = 34,
+    CAR_EFFECT = 0x20, CAR_EFFECT_ACTIVE = 0x2c, CAR_PROFILE = 0x30, CAR_HANDLING = 0x40,
+};
+
+int xtr_next_projectile(XtrProjectileScan *scan, const uint8_t slots[XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES])
+{
+    /* $91842c: the active count is captured once. Empty slots do not
+     * consume it and a replacement created by a callback cannot extend it. */
+    if (!scan->remaining)
+        return XTR_PROJECTILES_DONE;
+    if (scan->cursor > XTR_PROJECTILE_SLOTS || scan->remaining > XTR_PROJECTILE_SLOTS - scan->cursor)
+        return XTR_PROJECTILES_INVALID;
+    while (scan->cursor < XTR_PROJECTILE_SLOTS) {
+        const unsigned index = scan->cursor++;
+        if (word(slots + index * XTR_PROJECTILE_BYTES + SHOT_KIND)) {
+            --scan->remaining;
+            return (int)index;
+        }
+    }
+    return XTR_PROJECTILES_INVALID;
+}
+
+XtrProjectileClock xtr_tick_projectile_clock(uint8_t slot[XTR_PROJECTILE_BYTES])
+{
+    /* The collision delay stops at -1; the lifetime expires when
+     * its separately decremented word becomes negative. */
+    if (!(word(slot + SHOT_DELAY) & 0x8000u))
+        decrement(slot + SHOT_DELAY, 1);
+    const uint16_t previous = word(slot + SHOT_LIFE);
+    const uint16_t life = decrement(slot + SHOT_LIFE, 1);
+    return (XtrProjectileClock){previous, life, (life & 0x8000u) != 0};
+}
+
+uint32_t xtr_retire_projectile(uint8_t slot[XTR_PROJECTILE_BYTES], uint8_t active_last[2])
+{
+    /* $91844a keeps the linked object address for the burst callback. */
+    const uint32_t object = longword(slot + SHOT_OBJECT);
+    set_word(slot + SHOT_KIND, 0);
+    decrement(active_last, 1);
+    return object;
+}
+
+XtrProjectileMove xtr_move_straight_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
+                                             uint16_t speed)
+{
+    const uint16_t heading = word(slot + SHOT_HEADING);
+    const uint32_t vector = memory.vectors + (uint32_t)(2 * signed_word(heading));
+    const int32_t sine = signed_word(word(memory.memory(memory.context, vector, 2)));
+    const int32_t cosine = signed_word(word(memory.memory(memory.context, vector + 0x168, 2)));
+    const uint32_t x = longword(slot + SHOT_X) + (uint32_t)(sine * (int32_t)speed);
+    const uint32_t z = longword(slot + SHOT_Z) - (uint32_t)(cosine * (int32_t)speed);
+    const bool on_course = !((x | z) & UINT32_C(0x80000000));
+    if (on_course) {
+        uint8_t *object = memory.memory(memory.context, longword(slot + SHOT_OBJECT), XTR_EFFECT_OBJECT_BYTES);
+        set_long(slot + SHOT_X, x);
+        set_long(slot + SHOT_Z, z);
+        set_word(object + OBJECT_X, (uint16_t)(x >> 17));
+        set_word(object + OBJECT_Z, (uint16_t)(z >> 17));
+    }
+    return (XtrProjectileMove){x, z, heading, on_course};
+}
+
+void xtr_tick_car_effect(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
+                         uint8_t active_last[2], uint32_t handling_table, bool restore_handling)
+{
+    uint8_t *car = memory.memory(memory.context, longword(slot + SHOT_OWNER), CAR_HANDLING + 2);
+    if (word(car + CAR_EFFECT_ACTIVE) && word(slot + SHOT_LIFE))
+        return;
+    xtr_retire_projectile(slot, active_last);
+    if (restore_handling) {
+        const uint32_t profile = handling_table + 0x2cu * word(car + CAR_PROFILE);
+        set_word(car + CAR_HANDLING, word(memory.memory(memory.context, profile, 2)));
+    }
+    set_word(car + CAR_EFFECT, 0);
+    set_word(car + CAR_EFFECT_ACTIVE, 0);
+}
+
+void xtr_flash_projectile(XtrEffectMemory memory, const uint8_t slot[XTR_PROJECTILE_BYTES],
+                           uint16_t field_effect, uint32_t dark_art, uint32_t light_art)
+{
+    if (!(field_effect & 1u)) return;
+    uint8_t *object = memory.memory(memory.context, longword(slot + SHOT_OBJECT), XTR_EFFECT_OBJECT_BYTES);
+    set_long(object + OBJECT_ART, longword(object + OBJECT_ART) == dark_art ? light_art : dark_art);
+}

@@ -523,10 +523,11 @@ but the live palette updates do not use them.
 Trackside prototypes now update their horizontal oscillation and
 vertical cycles in C. The original sprite frame delays and indices
 advance in the same order. C now advances the transient sprite
-controllers for debris and animated scenery. The projectile and
-homing rules still enter the translated effects dispatcher. Wheel
-and surface particles and the two shared pickup sprite clocks now
-advance in C.
+controllers for debris and animated scenery. Wheel and surface
+particles and the two shared pickup sprite clocks also advance in C.
+Projectile scheduling, expiry, straight-shot movement and timed car
+effect cleanup now use C. The guided and ballistic variants still
+call their translated rules.
 
 ## Still translated
 

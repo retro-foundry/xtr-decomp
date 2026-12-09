@@ -564,7 +564,7 @@ public:
         save(0x904482, 2 + XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES);
         save(0x9047e6, 2);
         save(0x903b1e, 150 * 16); // Rendered temporary objects.
-        save(0x903558, 0x903b1e - 0x903558); // Projectile controls before the object pool.
+        save(0x903558, 2 + XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES);
         for (const u32 alias : {0x905370u, 0x905394u}) {
             const auto shape = runtime_.read32(alias);
             if (shape) save(shape, XTR_COURSE_SHAPE_HEADER_BYTES); // Two shared pickup sprite clocks.
@@ -2046,27 +2046,112 @@ private:
         cpu_.d[7] |= 0xffffu;
     }
 
-    void animate_race_transients() {
-        constexpr u32 slots = 0x904484, vectors = 0x8e2d7c;
-        const auto active = runtime_.read16(0x904482);
-        if (active & 0x8000u) return;
-        const XtrEffectMemory memory{
+    XtrEffectMemory race_effect_memory() {
+        return {
             this,
             [](void* context, u32 address, u32 bytes) {
                 return static_cast<Frontend*>(context)->track_memory(address, bytes);
             },
-            vectors, runtime_.read32(0x8e154a),
+            0x8e2d7c, runtime_.read32(0x8e154a),
         };
+    }
+
+    void animate_race_transients() {
+        constexpr u32 slots = 0x904484;
+        const auto active = runtime_.read16(0x904482);
+        if (active & 0x8000u) return;
+        const auto memory = race_effect_memory();
         XtrTransientState state{active, runtime_.read16(0x9047e6), 0, 0, 0};
         if (!xtr_tick_transient_effects(memory, &state, track_memory(slots, XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES)))
             throw FatalError{"invalid XTR transient sprite list", slots};
         runtime_.write16(0x904482, state.active_last);
         runtime_.write16(0x9047e6, state.object_last);
-        cpu_.a[0] = vectors;
+        cpu_.a[0] = memory.vectors;
         cpu_.a[1] = slots + XTR_TRANSIENT_BYTES * state.visited;
         cpu_.a[5] = state.last_object;
         cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | state.last_kind;
         cpu_.d[6] |= 0xffffu;
+    }
+
+    static constexpr u32 projectile_count = 0x903558, projectile_slots = 0x90355a, projectile_step_end = 0x91891a;
+
+    void expire_race_projectile() {
+        const auto previous = runtime_.read16(projectile_count);
+        cpu_.a[1] = xtr_retire_projectile(track_memory(cpu_.a[2], XTR_PROJECTILE_BYTES),
+                                         track_memory(projectile_count, 2));
+        sem::sub<16>(cpu_, previous, 1);
+        race_phase(0x914cfc, 0x91845c); // The original shared burst/spawn routine.
+        cpu_.pc = projectile_step_end;
+    }
+
+    void step_race_projectile(const XtrEffectMemory& memory, u8* slot, u16 kind) {
+        const auto clock = xtr_tick_projectile_clock(slot);
+        sem::sub<16>(cpu_, clock.previous_life, 1);
+        if (clock.expired) {
+            expire_race_projectile();
+            return;
+        }
+        // Original dispatch table in Race. Only listed variants have moved
+        // to C here. The rest return to the same boundary after their step.
+        const auto entry = runtime_.read32(0x918928 + 4u * sign_extend_16(kind));
+        switch (entry) {
+        case 0x918468:
+        case 0x9186b8: {
+            cpu_.a[0] = memory.vectors;
+            const auto move = xtr_move_straight_projectile(memory, slot, entry == 0x918468 ? 122 : 125);
+            cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | move.heading;
+            if (!move.on_course) {
+                expire_race_projectile();
+                break;
+            }
+            cpu_.a[1] = read_ram32_68020(runtime_, cpu_.a[2] + 2);
+            cpu_.d[0] = (move.x << 16) | (move.x >> 17);
+            cpu_.d[1] = (move.z << 16) | (move.z >> 17);
+            cpu_.x = (move.z & 0x10000u) != 0;
+            sem::logic_flags16(cpu_, static_cast<u16>(cpu_.d[1]));
+            break;
+        }
+        case 0x918706:
+            xtr_flash_projectile(memory, slot, runtime_.read16(0x8e14c4), 0x9076b4, 0x9077d6);
+            break;
+        case 0x918734:
+        case 0x91876e:
+        case 0x9187a8:
+            cpu_.a[4] = read_ram32_68020(runtime_, cpu_.a[2] + 0x1e);
+            xtr_tick_car_effect(memory, slot, track_memory(projectile_count, 2), 0x8e1592, entry != 0x9187a8);
+            break;
+        case projectile_step_end:
+            break;
+        default:
+            if (!entry) throw FatalError{"invalid XTR projectile kind", cpu_.a[2]};
+            cpu_.pc = entry;
+            until(projectile_step_end);
+            break;
+        }
+    }
+
+    void animate_race_projectiles() {
+        const auto active = runtime_.read16(projectile_count);
+        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | active;
+        sem::logic_flags16(cpu_, active);
+        if (!(active & 0x8000u)) {
+            const auto memory = race_effect_memory();
+            auto* const slots = track_memory(projectile_slots, XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES);
+            XtrProjectileScan scan{0, active + 1u};
+            for (;;) {
+                const int index = xtr_next_projectile(&scan, slots);
+                if (index == XTR_PROJECTILES_DONE) break;
+                if (index == XTR_PROJECTILES_INVALID) throw FatalError{"invalid XTR projectile list", projectile_slots};
+                const auto offset = static_cast<unsigned>(index) * XTR_PROJECTILE_BYTES;
+                cpu_.a[2] = projectile_slots + offset;
+                const auto kind = runtime_.read16(cpu_.a[2]);
+                cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | kind;
+                cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | scan.remaining;
+                step_race_projectile(memory, slots + offset, kind);
+            }
+            cpu_.d[6] |= 0xffffu;
+        }
+        animate_race_dust();
     }
 
     void animate_race_dust() {
@@ -4184,6 +4269,12 @@ private:
             return true;
         case 0x918994:
             animate_race_dust();
+            return true;
+        case 0x91841c:
+            animate_race_projectiles();
+            return true;
+        case 0x91844a:
+            expire_race_projectile();
             return true;
         case 0x9166e8:
             tick_launch_boost();

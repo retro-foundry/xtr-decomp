@@ -343,6 +343,13 @@ source = "src/race_effects.c"
 spans = [{start = 0x918994, end = 0x918ac8}]
 
 [[lift]]
+name = "projectile schedule, straight movement and timed car effects"
+source = "src/race_effects.c"
+spans = [{start = 0x91841c, end = 0x9184b6}, {start = 0x9186b8, end = 0x9187d0},
+         {start = 0x91891a, end = 0x918928}]
+entries = [0x91841c, 0x91844a, 0x91891a]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

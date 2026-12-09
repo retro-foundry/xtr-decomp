@@ -77,9 +77,84 @@ static bool check_dust(void)
            !word(falling + 2) && word(falling + 8) == (uint16_t)-185;
 }
 
+static bool check_projectiles(void)
+{
+    uint8_t ram[0x800] = {0};
+    uint8_t slots[XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES] = {0};
+    uint8_t *const a = slots + 2 * XTR_PROJECTILE_BYTES, *const b = slots + 7 * XTR_PROJECTILE_BYTES;
+    uint8_t *const object = ram + FIRST;
+    const XtrEffectMemory memory_map = {ram, memory, VECTORS, 0};
+    set_word(a, 7);
+    set_word(b, 6);
+    XtrProjectileScan scan = {.remaining = 2};
+    if (xtr_next_projectile(&scan, slots) != 2 || scan.cursor != 3 || scan.remaining != 1)
+        return false;
+    set_word(a, 0);
+    if (xtr_next_projectile(&scan, slots) != 7 || scan.cursor != 8 ||
+        xtr_next_projectile(&scan, slots) != XTR_PROJECTILES_DONE)
+        return false;
+    scan = (XtrProjectileScan){.remaining = 2};
+    if (xtr_next_projectile(&scan, slots) != 7 ||
+        xtr_next_projectile(&scan, slots) != XTR_PROJECTILES_INVALID)
+        return false;
+
+    set_word(a, 7);
+    set_long(a + 2, FIRST);
+    set_word(a + 10, 1);
+    set_word(a + 28, 1);
+    const XtrProjectileClock first = xtr_tick_projectile_clock(a);
+    if (first.previous_life != 1 || first.life || first.expired || word(a + 34) != 0xffff ||
+        !xtr_tick_projectile_clock(a).expired || word(a + 34) != 0xffff)
+        return false;
+
+    set_word(ram + VECTORS + 2, 0x7fff);
+    set_word(ram + VECTORS + 2 + 0x168, 0x8000);
+    set_long(a + 16, 0x10020000);
+    set_long(a + 20, 0x10040000);
+    const XtrProjectileMove moved = xtr_move_straight_projectile(memory_map, a, 125);
+    if (!moved.on_course || moved.heading != 1 ||
+        moved.x != 0x10020000 + 32767 * 125 || moved.z != 0x10040000 + 32768 * 125 ||
+        longword(a + 16) != moved.x || longword(a + 20) != moved.z ||
+        word(object + 2) != moved.x >> 17 || word(object + 4) != moved.z >> 17)
+        return false;
+    set_word(ram + VECTORS + 2 + 0x168, 0x7fff);
+    set_long(a + 20, 1);
+    if (xtr_move_straight_projectile(memory_map, a, 122).on_course ||
+        longword(a + 16) != moved.x || longword(a + 20) != 1 || word(object + 4) != moved.z >> 17)
+        return false;
+    uint8_t active_last[2] = {0, 1};
+    if (xtr_retire_projectile(a, active_last) != FIRST || word(a) || longword(a + 2) != FIRST || word(active_last))
+        return false;
+
+    enum { CAR = 0x580, TUNING = 0x650 };
+    set_long(b + 30, CAR);
+    set_word(b + 28, 2);
+    set_word(ram + CAR + 0x20, 6);
+    set_word(ram + CAR + 0x2c, 1);
+    set_word(ram + CAR + 0x30, 1);
+    set_word(ram + CAR + 0x40, 128);
+    set_word(ram + TUNING + 0x2c, 155);
+    xtr_tick_car_effect(memory_map, b, active_last, TUNING, true);
+    if (word(b) != 6 || word(ram + CAR + 0x40) != 128 || word(active_last))
+        return false;
+    set_word(b + 28, 0);
+    xtr_tick_car_effect(memory_map, b, active_last, TUNING, true);
+    if (word(b) || word(ram + CAR + 0x20) || word(ram + CAR + 0x2c) ||
+        word(ram + CAR + 0x40) != 155 || word(active_last) != 0xffff)
+        return false;
+
+    set_long(object + 8, 0x330);
+    xtr_flash_projectile(memory_map, a, 2, 0x330, 0x350);
+    if (longword(object + 8) != 0x330) return false;
+    xtr_flash_projectile(memory_map, a, 3, 0x330, 0x350);
+    if (longword(object + 8) != 0x350) return false;
+    xtr_flash_projectile(memory_map, a, 3, 0x330, 0x350);
+    return longword(object + 8) == 0x330;
+}
+
 int main(void)
 {
-    if (!check_dust()) return EXIT_FAILURE;
+    if (!check_dust() || !check_projectiles()) return EXIT_FAILURE;
     uint8_t ram[0x800] = {0};
     uint8_t slots[XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES] = {0};
     uint8_t *const a = slots + XTR_TRANSIENT_BYTES, *const b = slots + 3 * XTR_TRANSIENT_BYTES;
