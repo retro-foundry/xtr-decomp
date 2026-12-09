@@ -2,13 +2,13 @@
 
 
 #include "native_callback.hpp"
+#include "asset_arena.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <map>
 #include <optional>
 #include <random>
 #include <span>
@@ -147,15 +147,13 @@ public:
     }
 
     void reserve_fast_program(Word base, Word size) {
-        if (!fast_.has_free(base, size))
+        if (!fast_.claim(base, size))
             throw Fatal{"XTR canonical Race fast pool is not available", base};
-        fast_.claim(base, size);
     }
 
     void reserve_low_program(Word base, Word size) {
-        if (!low_.has_free(base, size))
+        if (!low_.claim(base, size))
             throw Fatal{"XTR Race low pool overlaps live FrontEnd data", base};
-        low_.claim(base, size);
     }
 
     enum class TrackPool { fast, reverse_fast, samples };
@@ -216,114 +214,70 @@ private:
     static constexpr Word lap_times_memory = 0x878b3c, lap_times_size = 0x2600;
     class Arena {
     public:
-        Arena(Word begin, Word end) : head_(begin - 8), free_{{begin, end - begin}} {}
+        Arena(Word begin, Word end) {
+            if (!xtr_asset_arena_init(&pool_, begin, end)) throw std::bad_alloc{};
+        }
+        ~Arena() { xtr_asset_arena_destroy(&pool_); }
+        Arena(const Arena&) = delete;
+        Arena& operator=(const Arena&) = delete;
 
-        void allocate(abi::CallbackIO& runtime, Cpu& cpu, bool recoverable = false) {
+        void allocate(abi::CallbackIO& io, Cpu& cpu, bool recoverable = false) {
             const Word requested = cpu.d[0];
-            const Word size = aligned(requested);
-            const bool reverse = (cpu.d[1] & 0x40000u) != 0;
-            const auto fits = [size](const auto& span) { return span.second >= size; };
-            auto free = free_.end();
-            if (reverse) {
-                const auto tail = std::find_if(free_.rbegin(), free_.rend(), fits);
-                if (tail != free_.rend()) free = std::prev(tail.base());
-            } else free = std::ranges::find_if(free_, fits);
-            if ((!size || free == free_.end()) && recoverable) {
+            XtrArenaAllocation allocation;
+            const auto status = xtr_asset_arena_allocate(&pool_, requested, cpu.d[1] & 0x40000u, &allocation);
+            if (status == XTR_ARENA_NO_MEMORY) throw std::bad_alloc{};
+            if (status != XTR_ARENA_OK) {
+                if (!recoverable) throw Fatal{"native FrontEnd arena exhausted", cpu.pc};
                 result(cpu, 0);
                 return;
             }
-            if (!size || free == free_.end())
-                throw Fatal{"native FrontEnd arena exhausted", cpu.pc};
-            const auto [start, available] = *free;
-            const Word base = reverse ? start + available - size : start;
-            const Word previous = free == free_.begin() ? head_ : std::prev(free)->first;
-            free_.erase(free);
-            if (available != size)
-                free_.emplace(reverse ? start : base + size, available - size);
-            live_.emplace(base, requested);
-            // The observed WHDLoad service clears complete requested longs,
-            // even when the caller did not pass MEMF_CLEAR.
-            for (Word offset = 0; offset < (requested & ~3u); offset += 4)
-                runtime.write32(base + offset, 0);
-            cpu.a[0] = requested >= 4 ? base + (requested & ~3u) : requested;
-            cpu.a[1] = previous;
-            cpu.d[1] = 0;
-            cpu.x = 0;
-            result(cpu, base);
+            // The original WHDLoad allocation hook clears complete requested
+            // longs, even without MEMF_CLEAR. The rounded tail remains alone.
+            const auto clear = requested & ~3u;
+            for (Word offset = 0; offset < clear; offset += 4)
+                io.write32(allocation.base + offset, 0);
+            cpu.a[0] = clear ? allocation.base + clear : requested;
+            cpu.a[1] = allocation.previous_free;
+            cpu.d[1] = cpu.x = 0;
+            result(cpu, allocation.base);
         }
 
         void release(Cpu& cpu) {
-            Word base = cpu.a[1];
-            const auto used = live_.find(base);
-            // The original course loader may free an aligned allocation
-            // with the unpadded payload count (e.g. $8bcbe for $8bcc0).
-            if (used == live_.end() || aligned(used->second) != aligned(cpu.d[0]))
+            XtrArenaRelease released;
+            if (xtr_asset_arena_release(&pool_, cpu.a[1], cpu.d[0], &released) != XTR_ARENA_OK)
                 throw Fatal{"FrontEnd released an unknown allocation", cpu.pc};
-            const Word size = aligned(used->second);
-            live_.erase(used);
-            auto next = free_.lower_bound(base);
-            Word total = size;
-            if (next != free_.begin()) {
-                const auto prior = std::prev(next);
-                if (prior->first + prior->second == base) {
-                    base = prior->first;
-                    total = abi::sem::add<32>(cpu, prior->second, size);
-                    free_.erase(prior);
-                }
-            }
-            cpu.d[0] = size;
-            cpu.a[0] = head_;
-            cpu.a[1] = base;
-            if (next == free_.end()) {
+            // Compatibility outputs from the old release ABI, not inputs to
+            // the C coalescer which has already finished updating the pool.
+            Word total = released.size;
+            if (released.left_size) total = abi::sem::add<32>(cpu, released.left_size, released.size);
+            cpu.d[0] = released.size;
+            cpu.a[0] = pool_.head;
+            cpu.a[1] = released.base;
+            if (!released.next_base) {
                 cpu.d[1] = 0;
                 abi::sem::logic_flags32(cpu, 0);
             } else {
-                cpu.d[1] = base + total;
-                abi::sem::cmp32(cpu, cpu.d[1], next->first);
+                cpu.d[1] = released.base + total;
+                abi::sem::cmp32(cpu, cpu.d[1], released.next_base);
                 if (cpu.z) {
-                    cpu.d[1] = next->second;
-                    total = abi::sem::add<32>(cpu, total, next->second);
-                    free_.erase(next);
+                    cpu.d[1] = released.next_size;
+                    abi::sem::add<32>(cpu, total, released.next_size);
                 }
             }
-            free_.emplace(base, total);
         }
 
         bool contains(Word base, std::size_t size) const {
-            const auto row = live_.find(base);
-            return row != live_.end() && size <= row->second;
+            return xtr_asset_arena_contains(&pool_, base, size);
         }
-
-        Word largest() const noexcept {
-            Word size = 0;
-            for (const auto& span : free_) size = std::max(size, span.second);
-            return size;
-        }
-
-        bool has_free(Word base, Word size) const {
-            const auto next = free_.upper_bound(base);
-            if (!size || (base | size) & 7u || next == free_.begin()) return false;
-            const auto [start, length] = *std::prev(next);
-            return base >= start && size <= length && base - start <= length - size;
-        }
-
-        void claim(Word base, Word size) {
-            const auto span = std::prev(free_.upper_bound(base));
-            const auto [start, length] = *span;
-            const Word end = start + length;
-            free_.erase(span);
-            if (start < base) free_.emplace(start, base - start);
-            if (base + size < end) free_.emplace(base + size, end - base - size);
-            live_.emplace(base, size);
+        Word largest() const noexcept { return xtr_asset_arena_largest(&pool_); }
+        bool claim(Word base, Word size) {
+            const auto status = xtr_asset_arena_claim(&pool_, base, size);
+            if (status == XTR_ARENA_NO_MEMORY) throw std::bad_alloc{};
+            return status == XTR_ARENA_OK;
         }
 
     private:
-        static Word aligned(Word size) noexcept {
-            return size <= 0xa00000 ? (size + 7) & ~7u : 0;
-        }
-        Word head_;
-        std::map<Word, Word> free_;
-        std::map<Word, Word> live_;
+        XtrAssetArena pool_{};
     };
 
     static void result(Cpu& cpu, Word value) noexcept {

@@ -1390,3 +1390,23 @@ both course failure paths, and Setup save/reload passed. Road Circuit
 The C++ bridge and the original packed data layouts are still present.
 Removing the framework runtime does not verify all courses, competition
 endings or the unsupported Amiga serial link-up.
+
+## C program-data loader and asset arenas
+
+C parses the two bundled program-data images, checks the section links
+and Race pool placement, and preflights every destination before staging
+bytes. The tests stage all 17 FrontEnd and eight Race sections byte for
+byte, reject malformed images, and verify that a bad destination leaves
+earlier sections untouched.
+
+The low and fast asset pools now use ordered C ranges. First-fit and
+reverse allocation keep the same offsets, rounded lengths and clear
+behavior. Release coalesces adjoining spans and reports the nearest free
+span for the legacy callback outputs. A separate occupancy model checks
+35,000 operations, including invalid claims and releases.
+
+All 68 tests passed. Four paired replays matched 2,208 fields including
+PCM, tracker state and Race allocation records. The full Tortoise Cup
+returned to title and both course-error paths returned to the menu.
+Road Circuit 1 and Kiwi Space Port 1 matched their original opening
+fields.
