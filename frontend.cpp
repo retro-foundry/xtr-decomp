@@ -30,7 +30,7 @@
 #include "race_item_contact_abi.hpp"
 #include "race_track_contact_abi.hpp"
 #include "race_car_motion_abi.hpp"
-#include "race_car_recovery_abi.hpp"
+#include "race_recovery_update.h"
 #include "race_driver_notice_abi.hpp"
 #include "race_extra_view_abi.hpp"
 #include "race_control_scan_abi.hpp"
@@ -4716,26 +4716,27 @@ private:
             return true;
         case xtr::car_flight: case xtr::car_land_bounce:
             xtr::update_car_flight(cpu_, race_effect_memory()); return true;
-        case xtr::recovery_rise: case xtr::recovery_wait: case xtr::recovery_delay:
-            xtr::update_recovery_hold(cpu_, race_effect_memory()); return true;
-        case xtr::recovery_begin:
-            if (!xtr::clear_recovery_item(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR recovery item state", cpu_.pc};
-            xtr::begin_track_return(cpu_, race_effect_memory()); return true;
+        case XTR_RECOVERY_LIFT: case XTR_RECOVERY_WAIT_PHASE: case XTR_RECOVERY_DELAY_PHASE:
+        case XTR_RECOVERY_BEGIN: case XTR_RECOVERY_TRAVEL: case XTR_RECOVERY_DROP: case XTR_RECOVERY_HAZARD: {
+            static constexpr XtrRecoveryEffects effects{
+                [](XtrCallbackState* frame, XtrEffectMemory memory) {
+                    return xtr::clear_recovery_item(*static_cast<CallbackFrame*>(frame), memory);
+                },
+                [](XtrCallbackState* frame, XtrEffectMemory memory) {
+                    return xtr::spawn_projectile_effect(*static_cast<CallbackFrame*>(frame), memory, 0x914eb0);
+                },
+                [](XtrCallbackState* frame, XtrEffectMemory memory) {
+                    return xtr::emit_car_trail(*static_cast<CallbackFrame*>(frame), memory);
+                },
+            };
+            if (!xtr_car_recovery_step(&cpu_, race_effect_memory(), &effects))
+                throw FatalError{"invalid XTR return-to-track state", cpu_.pc};
+            return true;
+        }
         case 0x917ddc:
             if (!xtr::clear_recovery_item(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR recovery item state", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case xtr::recovery_travel:
-            xtr::update_return_travel(cpu_, race_effect_memory()); return true;
-        case xtr::recovery_drop:
-            if (!xtr::update_return_drop(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR car descent state", cpu_.pc};
-            return true;
-        case xtr::recovery_hazard:
-            if (!xtr::update_hazard_recovery(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR hazard effect state", cpu_.pc};
             return true;
         case xtr::car_spin: xtr::update_car_spin(cpu_, race_effect_memory()); return true;
         case xtr::car_reset_mode: xtr::reset_car_motion_mode(cpu_, race_effect_memory()); return true;

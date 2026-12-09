@@ -1,7 +1,7 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
 #include "race_car_motion_abi.hpp"
-#include "race_car_recovery_abi.hpp"
+#include "race_recovery_update.h"
 #include "race_driver_notice_abi.hpp"
 #include "race_extra_view_abi.hpp"
 #include "race_items_abi.hpp"
@@ -78,6 +78,50 @@ struct Fixture {
         throw std::runtime_error("Original car motion exceeded its instruction bound");
     }
 };
+
+XtrCallbackState to_native_frame(const M68kState& state) {
+    XtrCallbackState frame{};
+    for (unsigned i = 0; i < 8; ++i) {
+        frame.d[i] = state.d[i];
+        frame.a[i] = state.a[i];
+    }
+    frame.pc = state.pc;
+    xtr_callback_set_flags(&frame, state.ccr());
+    return frame;
+}
+
+void from_native_frame(M68kState& state, const XtrCallbackState& frame) {
+    for (unsigned i = 0; i < 8; ++i) {
+        state.d[i] = frame.d[i];
+        state.a[i] = frame.a[i];
+    }
+    state.pc = frame.pc;
+    state.set_ccr(xtr_callback_flags(&frame));
+}
+
+template <bool (*Effect)(M68kState&, XtrEffectMemory)>
+bool recovery_effect(XtrCallbackState* frame, XtrEffectMemory memory) {
+    M68kState state{};
+    from_native_frame(state, *frame);
+    const bool valid = Effect(state, memory);
+    *frame = to_native_frame(state);
+    return valid;
+}
+
+bool recovery_burst(M68kState& cpu, XtrEffectMemory memory) {
+    return xtr::spawn_projectile_effect(cpu, memory, 0x914eb0);
+}
+
+void step_recovery(M68kState& state, XtrEffectMemory memory) {
+    static constexpr XtrRecoveryEffects effects{
+        recovery_effect<xtr::clear_recovery_item>,
+        recovery_effect<recovery_burst>,
+        recovery_effect<xtr::emit_car_trail>,
+    };
+    auto frame = to_native_frame(state);
+    check(xtr_car_recovery_step(&frame, memory, &effects), "Native recovery rejected an authored state");
+    from_native_frame(state, frame);
+}
 
 void compare(Fixture& original, Fixture& native, const M68kState& expected,
              const M68kState& actual, u32 entry, unsigned sample) {
@@ -196,21 +240,10 @@ void check_spin_and_contact(Fixture& original, Fixture& native) {
             original.ram.write16(car + 0xcc, window);
             native.ram.write16(car + 0xcc, window);
             original.run_to(expected, {XTR_VEHICLE_ACCEPT, XTR_VEHICLE_SWEEP});
-            XtrCallbackState frame{};
-            for (unsigned i = 0; i < 8; ++i) {
-                frame.d[i] = actual.d[i];
-                frame.a[i] = actual.a[i];
-            }
-            frame.pc = actual.pc;
-            xtr_callback_set_flags(&frame, actual.ccr());
+            auto frame = to_native_frame(actual);
             const XtrVehicleContact vehicle{native.memory, &frame, nullptr, nullptr};
             xtr_vehicle_contact_step(&vehicle);
-            for (unsigned i = 0; i < 8; ++i) {
-                actual.d[i] = frame.d[i];
-                actual.a[i] = frame.a[i];
-            }
-            actual.pc = frame.pc;
-            actual.set_ccr(xtr_callback_flags(&frame));
+            from_native_frame(actual, frame);
             if (actual.pc == XTR_VEHICLE_SWEEP) {
                 check(original.ram.read32(expected.a[7]) == native.ram.read32(actual.a[7]), "Wall return differs");
             }
@@ -359,45 +392,44 @@ void check_return_drive(Fixture& original, Fixture& native) {
     unsigned transfer = 0, arrivals = 0, arenas = 0;
     for (const bool arena : {false, true})
         for (unsigned variant = 0; variant < 12; ++variant) {
-            auto expected = original.initialize(xtr::recovery_begin, variant);
-            auto actual = native.initialize(xtr::recovery_begin, variant);
+            auto expected = original.initialize(XTR_RECOVERY_BEGIN, variant);
+            auto actual = native.initialize(XTR_RECOVERY_BEGIN, variant);
             for (auto* fixture : {&original, &native}) {
                 initialize_recovery(*fixture, variant);
                 fixture->ram.write16(recover_modes, arena ? 0x8000 : 0);
                 fixture->ram.write16(car + 0x2c, variant & 1u ? 0xfffa : 0);
                 fixture->ram.write16(car + 0x30, 2);
             }
-            original.run_to(expected, {xtr::recovery_driver_tail, xtr::recovery_drop});
-            check(xtr::clear_recovery_item(actual, native.memory), "Native return refused its item cleanup");
-            xtr::begin_track_return(actual, native.memory);
-            compare_recovery(original, native, expected, actual, xtr::recovery_begin, transfer++);
+            original.run_to(expected, {XTR_RECOVERY_DRIVER_TAIL, XTR_RECOVERY_DROP});
+            step_recovery(actual, native.memory);
+            compare_recovery(original, native, expected, actual, XTR_RECOVERY_BEGIN, transfer++);
             arenas += arena;
             for (unsigned tick = 2; tick <= 75; ++tick) {
-                expected.pc = actual.pc = xtr::recovery_travel;
+                expected.pc = actual.pc = XTR_RECOVERY_TRAVEL;
                 original.ram.write32(frame_tick, 2000 + tick);
                 native.ram.write32(frame_tick, 2000 + tick);
-                original.run_to(expected, {xtr::recovery_driver_tail, xtr::recovery_drop});
-                xtr::update_return_travel(actual, native.memory);
-                compare_recovery(original, native, expected, actual, xtr::recovery_travel, transfer++);
-                check((expected.pc == xtr::recovery_drop) == (tick == 75), "Car transfer did not reach the exact arrival field");
-                arrivals += expected.pc == xtr::recovery_drop;
+                original.run_to(expected, {XTR_RECOVERY_DRIVER_TAIL, XTR_RECOVERY_DROP});
+                step_recovery(actual, native.memory);
+                compare_recovery(original, native, expected, actual, XTR_RECOVERY_TRAVEL, transfer++);
+                check((expected.pc == XTR_RECOVERY_DROP) == (tick == 75), "Car transfer did not reach the exact arrival field");
+                arrivals += expected.pc == XTR_RECOVERY_DROP;
             }
         }
     std::printf("%u track-return travel steps matched (%u complete transfers, %u arena starts)\n", transfer, arrivals, arenas);
 }
 
 void check_recovery_holds(Fixture& original, Fixture& native) {
-    constexpr auto tail = xtr::recovery_driver_tail, depart = xtr::recovery_begin;
+    constexpr auto tail = XTR_RECOVERY_DRIVER_TAIL, depart = XTR_RECOVERY_BEGIN;
     struct HoldCase { u32 entry; u16 height, velocity, phase, rise; u32 end; };
     const std::array cases{
-        HoldCase{xtr::recovery_delay, 1, 0, 0, 0, tail}, HoldCase{xtr::recovery_delay, 0, 0, 0, 0, depart},
-        HoldCase{xtr::recovery_wait, 1, 1, 1, 0, tail}, HoldCase{xtr::recovery_wait, 0, 0, 0, 0, tail},
-        HoldCase{xtr::recovery_wait, 1, 0, 0, 0, tail}, HoldCase{xtr::recovery_wait, 1, 0, 1, 0, depart},
-        HoldCase{xtr::recovery_rise, 0, 0, 0, 689, tail}, HoldCase{xtr::recovery_rise, 0, 0, 0, 690, depart},
-        HoldCase{xtr::recovery_rise, 0, 0, 0, 0xfffc, tail},
-        HoldCase{xtr::recovery_hazard, 0xffed, 0, 0, 0, tail}, HoldCase{xtr::recovery_hazard, 0xffee, 0, 0, 0, tail},
-        HoldCase{xtr::recovery_hazard, 0xffd9, 0, 0, 0, tail}, HoldCase{xtr::recovery_hazard, 0xff9e, 0, 0, 0, tail},
-        HoldCase{xtr::recovery_hazard, 0xff9d, 0, 0, 0, depart},
+        HoldCase{XTR_RECOVERY_DELAY_PHASE, 1, 0, 0, 0, tail}, HoldCase{XTR_RECOVERY_DELAY_PHASE, 0, 0, 0, 0, depart},
+        HoldCase{XTR_RECOVERY_WAIT_PHASE, 1, 1, 1, 0, tail}, HoldCase{XTR_RECOVERY_WAIT_PHASE, 0, 0, 0, 0, tail},
+        HoldCase{XTR_RECOVERY_WAIT_PHASE, 1, 0, 0, 0, tail}, HoldCase{XTR_RECOVERY_WAIT_PHASE, 1, 0, 1, 0, depart},
+        HoldCase{XTR_RECOVERY_LIFT, 0, 0, 0, 689, tail}, HoldCase{XTR_RECOVERY_LIFT, 0, 0, 0, 690, depart},
+        HoldCase{XTR_RECOVERY_LIFT, 0, 0, 0, 0xfffc, tail},
+        HoldCase{XTR_RECOVERY_HAZARD, 0xffed, 0, 0, 0, tail}, HoldCase{XTR_RECOVERY_HAZARD, 0xffee, 0, 0, 0, tail},
+        HoldCase{XTR_RECOVERY_HAZARD, 0xffd9, 0, 0, 0, tail}, HoldCase{XTR_RECOVERY_HAZARD, 0xff9e, 0, 0, 0, tail},
+        HoldCase{XTR_RECOVERY_HAZARD, 0xff9d, 0, 0, 0, depart},
     };
     unsigned steps = 0, starts = 0;
     for (const auto c : cases)
@@ -411,13 +443,11 @@ void check_recovery_holds(Fixture& original, Fixture& native) {
                 fixture->ram.write16(car + 0xa, c.phase);
                 fixture->ram.write16(car + 0x1c, c.rise);
                 fixture->ram.write16(car + 0xe, 0xfffd);
-                if (c.entry == xtr::recovery_hazard) fixture->ram.write32(car + 8, 0x9092d2);
+                if (c.entry == XTR_RECOVERY_HAZARD) fixture->ram.write32(car + 8, 0x9092d2);
                 fixture->ram.write32(frame_tick, 0x100 + sample);
             }
             original.run_to(expected, {tail, depart});
-            if (c.entry == xtr::recovery_hazard)
-                check(xtr::update_hazard_recovery(actual, native.memory), "Native hazard recovery rejected an authored effect");
-            else xtr::update_recovery_hold(actual, native.memory);
+            step_recovery(actual, native.memory);
             check(expected.pc == c.end, "Recovery hold fixture did not reach its expected continuation");
             compare_recovery(original, native, expected, actual, c.entry, steps++);
             starts += expected.pc == depart;
@@ -426,7 +456,7 @@ void check_recovery_holds(Fixture& original, Fixture& native) {
 }
 
 void check_recovery_drop(Fixture& original, Fixture& native) {
-    constexpr auto tail = xtr::recovery_driver_tail, landing = xtr::car_land_bounce;
+    constexpr u32 tail = XTR_RECOVERY_DRIVER_TAIL, landing = xtr::car_land_bounce;
     struct DropCase { u16 height, velocity; bool human, peer; u32 end; };
     const std::array cases{
         DropCase{0x1903, 0, false, false, tail}, DropCase{0x1901, 0xfff1, true, true, tail},
@@ -439,8 +469,8 @@ void check_recovery_drop(Fixture& original, Fixture& native) {
     unsigned steps = 0, landings = 0, shield = 0, held = 0, staggered = 0;
     for (const auto c : cases)
         for (unsigned sample = 0; sample < 12; ++sample) {
-            auto expected = original.initialize(xtr::recovery_drop, steps);
-            auto actual = native.initialize(xtr::recovery_drop, steps);
+            auto expected = original.initialize(XTR_RECOVERY_DROP, steps);
+            auto actual = native.initialize(XTR_RECOVERY_DROP, steps);
             expected.a[5] = actual.a[5] = 0x18780;
             const unsigned selected = sample & 1u ? 1 : 2;
             for (auto* fixture : {&original, &native}) {
@@ -459,9 +489,9 @@ void check_recovery_drop(Fixture& original, Fixture& native) {
                 }
             }
             original.run_to(expected, {tail, landing});
-            check(xtr::update_return_drop(actual, native.memory), "Native descent rejected an authored roster");
+            step_recovery(actual, native.memory);
             check(expected.pc == c.end, "Descent fixture did not reach its expected continuation");
-            compare_recovery(original, native, expected, actual, xtr::recovery_drop, steps++);
+            compare_recovery(original, native, expected, actual, XTR_RECOVERY_DROP, steps++);
             landings += expected.pc == landing;
             shield += original.ram.read16(0x90355a + 0x1c) == 200;
             held += expected.pc == tail && c.height == 0x1900 && original.ram.read16(car + 6) == 0x1900;
