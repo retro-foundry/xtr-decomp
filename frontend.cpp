@@ -211,6 +211,10 @@ public:
             std::printf("%u airborne bounces, %u reflections, %u crashes\n",
                         air_bounces_, air_reflections_, air_crashes_);
             std::printf("%u close car crashes, %u contact spins\n", close_crashes_, contact_spins_);
+            std::printf("%u prop value, %u solid, %u fade, %u spin, %u push dispatches\n",
+                        track_contacts_[XTR_TRACK_VALUE], track_contacts_[XTR_TRACK_SOLID], track_contacts_[XTR_TRACK_FADE],
+                        track_contacts_[XTR_TRACK_SPIN], track_contacts_[XTR_TRACK_PUSH]);
+            std::printf("%u prop top glances, %u underside crashes\n", track_glances_, track_underside_crashes_);
         }
         if (trace_ai_)
             std::printf("%u computer driver gate advances, %u recoveries, %u item decisions\n",
@@ -4343,10 +4347,23 @@ private:
             if (!xtr::tick_planted_item(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR planted item state", cpu_.pc};
             return true;
-        case xtr::track_contact_start: case xtr::track_contact_resume:
-            if (xtr::scan_track_contact(cpu_, race_effect_memory()) == XTR_TRACK_UNDERSIDE_CRASH)
+        case xtr::track_contact_start: case xtr::track_contact_resume: {
+            unsigned glances;
+            const auto result = xtr::scan_track_contact(cpu_, race_effect_memory(), trace_contacts_ ? &glances : nullptr);
+            if (result == XTR_TRACK_UNDERSIDE_CRASH) {
+                if (trace_contacts_) ++track_underside_crashes_;
                 cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            }
+            if (trace_contacts_) track_glances_ += glances;
             return true;
+        }
+        case xtr::track_contact_response: {
+            XtrTrackResponseKind observed;
+            if (!xtr::respond_to_track_contact(cpu_, race_effect_memory(), trace_contacts_ ? &observed : nullptr))
+                throw FatalError{"invalid XTR course object response", cpu_.pc};
+            if (trace_contacts_) ++track_contacts_[observed];
+            return true;
+        }
         case 0x9145c4: case 0x9145ce: case 0x914618:
             if (!xtr::primary_item_contact(cpu_, race_effect_memory(), cpu_.pc))
                 throw FatalError{"invalid XTR primary contact list", cpu_.pc};
@@ -4767,6 +4784,8 @@ private:
     unsigned wall_contacts_ = 0;
     unsigned wall_rebounds_ = 0;
     unsigned wall_stops_ = 0;
+    std::array<unsigned, XTR_TRACK_RESPONSE_COUNT> track_contacts_{};
+    unsigned track_glances_ = 0, track_underside_crashes_ = 0;
     unsigned car_contacts_ = 0;
     unsigned car_impacts_ = 0;
     unsigned air_bounces_ = 0;

@@ -1,16 +1,18 @@
 #include "race_track_contact.h"
+#include "race_motion.h"
 #include "race_random.h"
 
 enum {
     COURSE_OBJECTS = 0x902352, COURSE_LAST = 0x9047e8, GAME_RNG = 0x91cd88,
     GLOBAL_CUE = 0x9202b0, COURSE_SPRITE = 8, COURSE_X = 2, COURSE_Z = 4, COURSE_HEIGHT = 6,
     OBJECT_X = 0, OBJECT_Z = 8, OBJECT_HEIGHT = 0x10, OBJECT_TYPE = 0x18, OBJECT_ART = 0x1a,
-    OBJECT_UNDERSIDE = 0x14, OBJECT_SOLID = 0x16,
+    OBJECT_UNDERSIDE = 0x14, OBJECT_SOLID = 0x16, COURSE_VALUE = 0xc,
+    CAR_DRIVER = 2, CAR_ITEM = 0x2c, CAR_REBOUND_TIMER = 0x3c, CAR_CASH = 0xa6, CAR_ROUTE_TIMER = 0xc8,
     CAR_MODE = 4, CAR_MODE_CLOCK = 6, CAR_VERTICAL_SPEED = 8, CAR_VERTICAL_PHASE = 0xa,
     CAR_HEADING_FINE = 0x56, CAR_HEADING = 0x5a, CAR_SPEED = 0x64, CAR_DRIFT = 0x66,
-    CAR_DRIFT_HEADING = 0x68, CAR_SPIN = 0x6a, CAR_HEIGHT = 0x78, CAR_WIDTH = 0x7c,
+    CAR_DRIFT_HEADING = 0x68, CAR_SPIN = 0x6a, CAR_X = 0x6c, CAR_Z = 0x70, CAR_HEIGHT = 0x78, CAR_WIDTH = 0x7c,
     CAR_CLEARANCE = 0x80, CAR_CUE = 0xb4, CAR_DAMAGE = 0xb5,
-    ANGLE_FINE_TURN = 0xb4000, ANGLE_TURN = 0x2d0,
+    ANGLE_FINE_TURN = 0xb4000, ANGLE_TURN = 0x2d0, RACE_RANDOM_PARITY = 0x8e14b9,
     CARRY = 1, OVERFLOW = 2, ZERO = 4, NEGATIVE = 8, EXTEND = 16,
 };
 
@@ -261,4 +263,79 @@ XtrTrackContactResult xtr_scan_track_contact(XtrEffectMemory memory, uint32_t dr
         scan->object += XTR_EFFECT_OBJECT_BYTES;
         if (--scan->remaining == UINT16_MAX) return XTR_TRACK_NO_CONTACT;
     }
+}
+
+XtrTrackResponse xtr_track_response(XtrEffectMemory memory, uint32_t object, uint32_t definition, uint32_t car)
+{
+    XtrTrackResponse response = {.value = word(span(memory, object + COURSE_VALUE, 2))};
+    if (signed_word(response.value) > 0) {
+        response.kind = XTR_TRACK_VALUE;
+    } else {
+        response.type = word(span(memory, definition + OBJECT_TYPE, 2));
+        response.kind = !response.type ? XTR_TRACK_SOLID :
+                         response.type & 0x8000u ? XTR_TRACK_FADE :
+                         response.type == 4 ? XTR_TRACK_SPIN : XTR_TRACK_PUSH;
+    }
+    if (response.kind == XTR_TRACK_VALUE || response.kind == XTR_TRACK_PUSH)
+        response.driver = word(span(memory, car + CAR_DRIVER, 2));
+    return response;
+}
+
+void xtr_collect_track_value(XtrEffectMemory memory, uint32_t driver, uint16_t value)
+{
+    uint8_t *car = span(memory, driver, CAR_CUE + 1);
+    set_long(car + CAR_CASH, longword(car + CAR_CASH) + value);
+    car[CAR_CUE] = 7;
+}
+
+bool xtr_spin_from_track_hit(XtrEffectMemory memory, uint32_t driver)
+{
+    uint8_t *car = span(memory, driver, CAR_CUE + 1);
+    car[CAR_CUE] = 3;
+    *span(memory, GLOBAL_CUE, 1) = 3;
+    if (word(car + CAR_ITEM) == 0xfffb) return false;
+
+    uint8_t *random = span(memory, GAME_RNG, 4);
+    uint32_t seed = longword(random);
+    const uint32_t angle = (uint32_t)xtr_race_random(&seed, 480) * 32u + 0xb400u;
+    set_long(random, seed);
+    set_word(car + CAR_MODE, 11);
+    set_long(car + CAR_MODE_CLOCK, angle);
+    set_word(car + CAR_VERTICAL_PHASE, *span(memory, RACE_RANDOM_PARITY, 1) & 1u ? 1 : 0xffff);
+    return true;
+}
+
+static XtrRaceDirection read_heading(XtrEffectMemory memory, uint16_t heading)
+{
+    const uint32_t address = memory.vectors + (uint32_t)(signed_word(heading) * 2);
+    return (XtrRaceDirection){word(span(memory, address, 2)), word(span(memory, address + 0x168, 2))};
+}
+
+XtrTrackRebound xtr_rebound_from_track(XtrEffectMemory memory, uint32_t driver)
+{
+    uint8_t *car = span(memory, driver, CAR_ROUTE_TIMER + 2);
+    const uint16_t speed = (uint16_t)(0u - shift_signed_word(word(car + CAR_SPEED), 2));
+    const uint32_t timer = signed_word(speed) > 0 ? 0x7fff0000u : 0;
+    int32_t drift = -signed_word(shift_signed_word(word(car + CAR_DRIFT), 2));
+    if (drift < 0) {
+        if (drift > -512) drift = -512;
+    } else if (drift < 512) {
+        drift = 512;
+    }
+    set_word(car + CAR_ROUTE_TIMER, (uint16_t)(word(car + CAR_ROUTE_TIMER) - 3u));
+    set_long(car + CAR_REBOUND_TIMER, timer);
+    car[CAR_CUE] = 3;
+    set_word(car + CAR_SPEED, speed);
+    set_word(car + CAR_DRIFT, (uint16_t)drift);
+
+    const uint16_t heading = word(car + CAR_DRIFT_HEADING);
+    const XtrRacePosition origin = {longword(car + CAR_X), longword(car + CAR_Z)};
+    const XtrRaceDirection forward = read_heading(memory, word(car + CAR_HEADING));
+    const XtrRaceDirection recoil = read_heading(memory, heading);
+    const XtrRaceMotion motion = xtr_race_retry_motion(origin, forward, recoil, speed, (uint16_t)drift);
+    const XtrRacePosition last = motion.vector;
+    return (XtrTrackRebound){.x = motion.position.x, .z = motion.position.z,
+        .final_x = last.x, .final_z = last.z, .final_z_origin = motion.position.z + last.z, .timer = timer,
+        .speed_step = shift_signed_word(speed, 6), .drift_step = shift_signed_word((uint16_t)drift, 6),
+        .heading = heading};
 }

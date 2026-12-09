@@ -28,6 +28,25 @@ XtrTrackContactResult xtr_scan_track_contact(XtrEffectMemory memory, uint32_t ca
                                              uint32_t x, uint32_t z, XtrTrackScanEntry entry,
                                              XtrTrackContact *scan);
 
+typedef enum {
+    XTR_TRACK_VALUE, XTR_TRACK_SOLID, XTR_TRACK_FADE, XTR_TRACK_SPIN, XTR_TRACK_PUSH, XTR_TRACK_RESPONSE_COUNT,
+} XtrTrackResponseKind;
+
+typedef struct {
+    XtrTrackResponseKind kind;
+    uint16_t value, type, driver;
+} XtrTrackResponse;
+
+typedef struct {
+    uint32_t x, z, final_x, final_z, final_z_origin, timer;
+    uint16_t speed_step, drift_step, heading;
+} XtrTrackRebound;
+
+XtrTrackResponse xtr_track_response(XtrEffectMemory memory, uint32_t object, uint32_t definition, uint32_t car);
+void xtr_collect_track_value(XtrEffectMemory memory, uint32_t car, uint16_t value);
+bool xtr_spin_from_track_hit(XtrEffectMemory memory, uint32_t car);
+XtrTrackRebound xtr_rebound_from_track(XtrEffectMemory memory, uint32_t car);
+
 #ifdef __cplusplus
 }
 #endif

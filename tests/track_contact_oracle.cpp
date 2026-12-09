@@ -9,18 +9,25 @@
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
 using namespace arecomp;
 constexpr u32 car = 0x8e16da, vectors = 0x8e2d7c, seed = 0x91cd88, cue = 0x9202b0;
 constexpr u32 objects = 0x12000, definitions = 0x12100, art = 0x12200, stack = 0x15000, stop = 0x17100;
+constexpr u32 transient = 0x903b1e, transient_last = 0x9047e6, course_last = 0x9047e8;
+constexpr u32 slots = 0x904484, slots_last = 0x904482;
 
 enum Test {
     empty, x_miss, z_miss, tangent, diagonal_miss, cosmetic, level, near_below, far_below, far_above,
     top_glance, top_glance_edge, top_inside, typed_top, underside, hollow, sheltered,
     start_hole, middle_hole, resume_contact, resume_end, glance_then_contact, two_glances,
     count,
+};
+
+enum ResponseTest {
+    cash, ignored_cash, push, ignored_push, fade, spin, shielded_spin, rebound, hold_position, response_count,
 };
 
 void check(bool condition, const char* what) {
@@ -46,6 +53,7 @@ struct Fixture {
         ram.add_ram(0, 0x200000, RegionKind::Fast);
         ram.add_ram(0x800000, 0x200000, RegionKind::Fast);
         image.install(ram);
+        ram.write32(0x8e154a, memory.decay_sprite_bank);
     }
 
     void object(unsigned i, unsigned sample, int dx, int dz, int rise, u16 type = 0,
@@ -76,7 +84,7 @@ struct Fixture {
         std::fill_n(ram.host_ptr(car), 0xe2, static_cast<u8>(30 + sample));
         std::fill_n(ram.host_ptr(objects), 0x500, 0);
         ram.write32(0x902352, objects);
-        ram.write16(0x9047e8, kind == empty ? 0xffff :
+        ram.write16(course_last, kind == empty ? 0xffff :
                               (kind == middle_hole || kind == resume_contact || kind == glance_then_contact ||
                                kind == two_glances) ? 1 : 0);
         ram.write16(car + 0x78, 100);
@@ -145,6 +153,40 @@ struct Fixture {
         return cpu;
     }
 
+    M68kState initialize_response(ResponseTest kind, unsigned sample) {
+        auto cpu = initialize(level, sample);
+        cpu.pc = xtr::track_contact_response;
+        cpu.a[1] = objects;
+        cpu.a[2] = definitions;
+        cpu.a[6] = kind == hold_position ? 0xffffffffu : 0x34000;
+        ram.write16(car + 2, kind == ignored_cash || kind == ignored_push ? 0 : 0xffff);
+        ram.write16(car + 0x2c, kind == shielded_spin ? 0xfffb : 0x0003);
+        ram.write16(car + 0x5a, static_cast<u16>((63 * sample) % 720));
+        ram.write16(car + 0x68, static_cast<u16>((523 + 46 * sample) % 720));
+        ram.write32(car + 0x6c, sample & 4u ? 0xfff8fff7 : 0xf00000);
+        ram.write32(car + 0x70, sample & 2u ? 0x10001 : 0xf00000);
+        ram.write32(car + 0xa6, sample & 2u ? 0xffffffe0u : 5100u);
+        ram.write16(car + 0xc8, sample & 1u ? 1 : 0x40);
+        ram.write8(0x8e14b9, static_cast<u8>(sample));
+        for (unsigned i = 0; i < 900; ++i)
+            ram.write16(vectors + 2 * i, static_cast<u16>((i * 857u) % 65536u + 2797u));
+        if (sample % 5 == 0) ram.write16(car + 0x66, 1); // Zero after division still gets a rebound kick.
+        else if (sample & 1u) ram.write16(car + 0x66, 0x0016);
+        ram.write16(objects + 0xc, kind == cash || kind == ignored_cash ? 0x179 : 0);
+        ram.write16(definitions + 0x18, kind == fade ? 0xffff : kind == spin || kind == shielded_spin ? 4 :
+                                           kind == ignored_push || kind == push ? 1 : 0);
+        ram.write32(definitions + 0x1e, sample % 4 ? 0x1212bc : 0);
+        std::fill_n(ram.host_ptr(transient), course_last + 2 - transient, 0x65);
+        ram.write16(course_last, 0);
+        const auto fill = sample % 3;
+        ram.write16(transient_last, fill == 0 ? 0xffff : fill == 1 ? 1 : 149);
+        ram.write16(slots_last, fill == 0 ? 0xffff : fill == 1 ? 1 : 47);
+        ram.write16(transient + 2 + 16 * 2, sample & 1u ? 0 : 0xffff);
+        ram.write16(transient + 2 + 16 * 3, 0xffff);
+        ram.write32(slots + 2 + 18 * 2, 0);
+        return cpu;
+    }
+
     unsigned run_original(M68kState& cpu) {
         unsigned glances = 0;
         for (unsigned i = 0; i < 1024; ++i) {
@@ -154,6 +196,16 @@ struct Fixture {
             runtime.step_block(cpu);
         }
         throw std::runtime_error("Original contact scan exceeded its instruction bound");
+    }
+
+    void run_original_response(M68kState& cpu) {
+        for (unsigned i = 0; i < 4096; ++i) {
+            if (cpu.pc == xtr::track_contact_resume || cpu.pc == xtr::track_wall_retry ||
+                cpu.pc == xtr::track_hold_position || cpu.pc == xtr::track_wreck || cpu.pc == xtr::track_return)
+                return;
+            runtime.step_block(cpu);
+        }
+        throw std::runtime_error("Original course response exceeded its instruction bound");
     }
 };
 
@@ -184,6 +236,37 @@ void compare(Fixture& original, Fixture& native, Test kind, unsigned sample, uns
     glances += expected_glances;
     wrecks += expect.pc == stop;
 }
+
+void compare_response(Fixture& original, Fixture& native, ResponseTest kind, unsigned sample) {
+    auto expect = original.initialize_response(kind, sample);
+    auto actual = native.initialize_response(kind, sample);
+    original.run_original_response(expect);
+    check(xtr::respond_to_track_contact(actual, native.memory), "Native course response rejected a valid layout");
+    if (expect.pc != actual.pc || expect.ccr() != actual.ccr())
+        std::fprintf(stderr, "Response route/CCR %d/%u: %06x/%u != %06x/%u\n", kind, sample,
+                     expect.pc, expect.ccr(), actual.pc, actual.ccr());
+    check(expect.pc == actual.pc && expect.ccr() == actual.ccr(), "Course response route or condition mismatch");
+    for (unsigned i = 0; i < 8; ++i) {
+        if (expect.d[i] != actual.d[i] || expect.a[i] != actual.a[i])
+            std::fprintf(stderr, "Response register %u case %d/%u: D %08x != %08x, A %08x != %08x\n", i, kind, sample,
+                         expect.d[i], actual.d[i], expect.a[i], actual.a[i]);
+        check(expect.d[i] == actual.d[i] && expect.a[i] == actual.a[i], "Course response scratch mismatch");
+    }
+    for (const auto [address, size] : {std::pair{car, 0xe2u}, std::pair{objects, 0x500u},
+                                      std::pair{transient, course_last + 2 - transient},
+                                      std::pair{seed, 4u}, std::pair{cue, 1u}}) {
+        const auto src = original.ram.host_ptr(address), dst = native.ram.host_ptr(address);
+        const auto diff = std::mismatch(src, src + size, dst);
+        if (diff.first != src + size)
+            std::fprintf(stderr, "Response RAM case %d/%u at %06x: %02x != %02x\n", kind, sample,
+                         address + static_cast<u32>(diff.first - src), *diff.first, *diff.second);
+        check(diff.first == src + size, "Course response RAM mismatch");
+    }
+    const u32 expected_pc = kind == rebound ? xtr::track_wall_retry : kind == hold_position ? xtr::track_hold_position :
+                            kind == fade ? xtr::track_wreck : kind == spin || kind == shielded_spin ?
+                            xtr::track_return : xtr::track_contact_resume;
+    check(expected_pc == expect.pc, "Course response fixture did not reach its intended branch");
+}
 }
 
 int main(int argc, char** argv) {
@@ -203,6 +286,10 @@ int main(int argc, char** argv) {
               "Track contact fixtures did not reach the expected collision branches");
         std::printf("%u course contact scans matched (%u dispatched contacts, %u glances, %u underside crashes)\n",
                     count * samples, contacts, glances, wrecks);
+        for (unsigned kind = 0; kind < response_count; ++kind)
+            for (unsigned sample = 0; sample < samples; ++sample)
+                compare_response(original, native, static_cast<ResponseTest>(kind), sample);
+        std::printf("%u course responses matched across all nine branches\n", response_count * samples);
         return 0;
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "%s\n", problem.what());

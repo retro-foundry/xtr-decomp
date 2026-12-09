@@ -61,6 +61,8 @@ typedef struct {
 } XtrTrackDebris;
 bool xtr_break_track_sprite(XtrEffectMemory memory, uint32_t sprite, uint32_t prototype,
                              uint32_t car, bool fade, XtrTrackDebris *debris);
+bool xtr_push_track_sprite(XtrEffectMemory memory, uint32_t object, uint32_t prototype,
+                           uint32_t car, bool *extend);
 bool xtr_spawn_track_effect(XtrEffectMemory memory, uint32_t x, uint32_t z, uint32_t art, XtrEffectSpawn *spawn);
 bool xtr_trigger_car_wreck(XtrEffectMemory memory, uint32_t car, XtrCarWreck *wreck);
 void xtr_set_quiet_wreck_mode(XtrEffectMemory memory, uint32_t car);

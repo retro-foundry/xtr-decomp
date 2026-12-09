@@ -217,7 +217,7 @@ bool xtr_land_moving_projectile(XtrEffectMemory memory, uint32_t address, uint32
     return xtr_park_projectile(memory, car, released.position, 25, scan_counter, launch, allocation);
 }
 
-static bool allocate_transient_sprite(XtrEffectMemory memory, XtrEffectSpawn *spawn)
+static bool allocate_course_effect(XtrEffectMemory memory, XtrEffectSpawn *spawn, bool pushed)
 {
     uint8_t *last = span(memory, TRANSIENT_LAST, 2);
     const uint16_t previous = word(last);
@@ -237,12 +237,29 @@ static bool allocate_transient_sprite(XtrEffectMemory memory, XtrEffectSpawn *sp
                 set_long(slots + i * XTR_TRANSIENT_BYTES + EFFECT_SPRITE, 0);
             next = 0;
         } else {
-            spawn->sprite = available_sprite(memory, TRANSIENT_BASE, XTR_TRANSIENT_SPRITES);
+            if (pushed) {
+                /* The pushed-prop search accepts zero as well as a negative X. */
+                spawn->sprite = 0;
+                for (unsigned i = 0; i < XTR_TRANSIENT_SPRITES; ++i) {
+                    const uint32_t object = TRANSIENT_BASE + i * XTR_EFFECT_OBJECT_BYTES;
+                    if (signed_word(word(span(memory, object + SPRITE_X, 2))) <= 0) {
+                        spawn->sprite = object;
+                        break;
+                    }
+                }
+            } else {
+                spawn->sprite = available_sprite(memory, TRANSIENT_BASE, XTR_TRANSIENT_SPRITES);
+            }
             if (!spawn->sprite) return false;
         }
     }
     set_word(last, next);
     return true;
+}
+
+static bool allocate_transient_sprite(XtrEffectMemory memory, XtrEffectSpawn *spawn)
+{
+    return allocate_course_effect(memory, spawn, false);
 }
 
 static uint8_t *begin_transient_animation(XtrEffectMemory memory, XtrEffectSpawn *spawn, uint16_t kind)
@@ -341,6 +358,40 @@ bool xtr_break_track_sprite(XtrEffectMemory memory, uint32_t address, uint32_t p
     set_long(sprite + SPRITE_ART, broken ? broken : longword(prototype + 0x1a));
     set_word(sprite + SPRITE_SUBFRAME, broken ? 1 : UINT16_MAX);
     return start_rising_debris(memory, car, &debris->spawn, &debris->speed);
+}
+
+bool xtr_push_track_sprite(XtrEffectMemory memory, uint32_t object, uint32_t prototype_address,
+                           uint32_t car_address, bool *extend)
+{
+    XtrEffectSpawn spawn;
+    if (!allocate_course_effect(memory, &spawn, true)) return false;
+    const uint8_t *prototype = span(memory, prototype_address, 0x22);
+    uint8_t *old = span(memory, object, XTR_EFFECT_OBJECT_BYTES);
+    uint8_t *sprite = span(memory, spawn.sprite, XTR_EFFECT_OBJECT_BYTES);
+    set_long(sprite, longword(old));
+    set_word(sprite + SPRITE_X, (uint16_t)(word(old + SPRITE_X) + shift_signed_word(word(prototype), 7)));
+    set_word(sprite + SPRITE_Z, (uint16_t)(word(old + SPRITE_Z) + shift_signed_word(word(prototype + 8), 7)));
+    const uint16_t height = word(prototype + 0x10);
+    set_word(sprite + SPRITE_HEIGHT, height & 0x8000u ? 0 : height >> 5);
+    set_long(sprite + SPRITE_ART, longword(prototype + 0x1e));
+    set_word(sprite + SPRITE_SUBFRAME, UINT16_MAX);
+    set_word(old + SPRITE_X, 0);
+    uint8_t *last = span(memory, TRACK_LAST, 2);
+    set_word(last, (uint16_t)(word(last) - 1u));
+
+    uint8_t *car = span(memory, car_address, CAR_CUE + 1);
+    uint8_t *slot = begin_transient_animation(memory, &spawn, 2);
+    if (!slot) return false;
+    set_word(slot + EFFECT_HEADING, word(car + CAR_BODY_HEADING));
+    const uint16_t reduced = shift_signed_word(word(car + CAR_DIRECTION), 2);
+    set_word(car + CAR_DIRECTION, reduced);
+    set_word(slot + EFFECT_SPEED, shift_signed_word(reduced, 3));
+    set_word(slot + EFFECT_PASSES, 0);
+    set_long(slot + EFFECT_FRAME, 0);
+    *extend = (reduced & 4u) != 0;
+    car[CAR_CUE] = 10;
+    *span(memory, 0x9202b0, 1) = 10;
+    return true;
 }
 
 bool xtr_replace_projectile_sprite(XtrEffectMemory memory, uint32_t address, bool short_animation,

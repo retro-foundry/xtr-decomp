@@ -342,6 +342,20 @@ City impact windows matched 632 and 224 fields, including PCM. The last
 tapes also matched or passed. The main translated fragment fell from
 11,236 to 11,106 entries.
 
+The C response at `$914366` also replaces the original prop dispatch.
+It credits cash pickups, transfers pushed and broken objects into the
+transient pool, starts spins or wrecks, and retries solid collisions
+with the rebound at `$91452c`. A second collision holds the last safe
+position. The pushed-prop search treats zero and negative X as free,
+unlike ordinary debris. All nine response paths matched original code
+in 216 fixtures, including a full transient pool and shielded spin hits.
+
+All 45 tests passed. A trace in the matched Floating City impact window
+records one fade response absent from the prefix through field 11,792.
+The paired Road pickup, Floating City impact and Tortoise Cup return
+matched 5,057, 1,793 and 791 artifacts, with PCM. The three known race
+crash regressions passed. The main fragment now has 10,958 entries.
+
 ## Race random streams
 
 `src/race_random.c` replaces the gameplay draw at `$91cd50` and the

@@ -50,7 +50,7 @@ def verify_lifts(generated):
 def build_race_rules_oracle(arecomp, build, contract):
     # Compile the original effect and item routines from the checked Race bank.
     ranges = ((0x9134a0, 0x913548), (0x913e20, 0x913e94), (0x913f36, 0x913fac),
-              (0x9141ae, 0x914366), (0x9145c4, 0x9149aa), (0x914a1e, 0x91520c),
+              (0x9141ae, 0x9149aa), (0x914a1e, 0x91520c),
               (0x915210, 0x915224),
               (0x915646, 0x9161e2), (0x916246, 0x9162d8),
               (0x917a04, 0x917b24), (0x917b48, 0x917d82), (0x917d8e, 0x917ddc),
