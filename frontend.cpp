@@ -49,6 +49,7 @@
 #include "season_flow.h"
 #include "startup_catalog.h"
 #include "frontend_startup.h"
+#include "frontend_field.h"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -82,13 +83,11 @@ namespace fs = std::filesystem;
 class Frontend {
     static constexpr u32 dispatcher = XTR_MENU_DISPATCH_ENTRY;
     static constexpr u32 native_return = 0xfffffff0;
-    static constexpr u32 menu_shutdown = 0x86c30c, menu_stack_top = 0x9f1e00;
+    static constexpr u32 menu_stack_top = 0x9f1e00;
     static constexpr xtr::ProgramImage::Pool race_low{0xf158, 0x3000};
     static constexpr xtr::ProgramImage::Pool race_fast{0x8dce38, 0x47000};
 
 public:
-    static constexpr u8 escape_key = XTR_SDL_ESCAPE;
-    static constexpr u8 help_key = XTR_SDL_HELP;
     ~Frontend() { xtr_race_renderer_release(&renderer_); }
 
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
@@ -138,50 +137,18 @@ public:
     }
 
     void tick(const XtrInputFrame& input) {
-        if (exited()) return;
-        input_ = input;
-        u8 controls = input.navigation;
-        if (race_started_) {
-            advance_race(static_cast<u8>(controls & ~help_key));
-            return;
-        }
-        if (control_editor_.binding) {
-            const auto* labels = track_memory(0x878184, XTR_CONTROL_KEYS);
-            if (xtr_editor_bind(&control_editor_, controller_map(), &input_, labels)) {
-                const auto foreground = cpu_;
-                draw_menu_rows();
-                cpu_ = foreground;
-                if (!control_editor_.binding) awaiting_menu_confirm_release_ = true;
-            }
-            xtr_menu_tick_timers(menu_memory());
-            return;
-        }
-        const bool course_menu = art_.scene() == xtr::FrontendArt::Scene::TrackPicker ||
-                                 art_.scene() == xtr::FrontendArt::Scene::TrackPreview;
-        const bool cancel_course_menu = course_menu && (controls & escape_key);
-        const bool layout_course_menu = course_menu && (controls & help_key);
-        controls &= 31;
-        if (!(controls & 16)) awaiting_menu_confirm_release_ = false;
-        else if (awaiting_menu_confirm_release_) controls &= ~16u;
-        runtime_.write32(0x878b32, controls | (cancel_course_menu ? 1u << 10 : 0) |
-                         (layout_course_menu ? 1u << 5 : 0));
-        const auto* map = controller_map();
-        auto player_controls = xtr_sample_frontend_players(map, &input_);
-        // Keep the SDL menu shortcuts for solo play even after a driving
-        // remap. In local multiplayer do not mirror a reassigned socket.
-        const bool solo = runtime_.read16(XTR_DRIVER_SETTINGS + 0xa) == 1 &&
-                          runtime_.read16(XTR_DRIVER_SETTINGS + 0xc) == 0;
-        if (solo || map[0] == 1) player_controls |= controls;
-        if (awaiting_menu_confirm_release_) player_controls &= ~16u;
-        runtime_.write32(0x878b36, player_controls);
-        // Same 50 Hz counters as the original FrontEnd interrupt.
-        xtr_menu_tick_timers(menu_memory());
-        step();
-        for (unsigned limit = 500000; !tick_boundary(); --limit) {
-            if (!limit) throw FatalError{"FrontEnd did not reach the next tick boundary", cpu_.pc};
-            step();
-        }
-        if (exited()) shutdown();
+        const auto scene = art_.scene();
+        const XtrFrontendField field{
+            menu_memory(), &cpu_, &input_, &control_editor_, &awaiting_menu_confirm_release_,
+            &race_started_, xtr::frontend_race_start_stop,
+            [](void* context, u8 controls) { static_cast<Frontend*>(context)->advance_race(controls); },
+            [](void* context) { static_cast<Frontend*>(context)->draw_menu_rows(); },
+            [](void* context) { static_cast<Frontend*>(context)->step(); },
+            [](void* context) { static_cast<Frontend*>(context)->shutdown(); },
+        };
+        if (!xtr_frontend_tick(&field, &input, scene == xtr::FrontendArt::Scene::TrackPicker ||
+                                              scene == xtr::FrontendArt::Scene::TrackPreview))
+            throw FatalError{"FrontEnd did not reach the next tick boundary", cpu_.pc};
     }
 
     void shutdown() {
@@ -217,7 +184,7 @@ public:
     u16 state() { return runtime_.read16(0x876894); }
     u32 pc() const noexcept { return cpu_.pc; }
     bool race_started() const noexcept { return race_started_; }
-    bool exited() const noexcept { return cpu_.pc == menu_shutdown; }
+    bool exited() const noexcept { return cpu_.pc == XTR_FRONTEND_SHUTDOWN; }
     bool race_paused() const { return race_started_ && ram_.peek16(0x8e151c) == 1; }
     unsigned race_frames() const noexcept { return race_frames_; }
     void report_race_probes() const {
@@ -700,7 +667,7 @@ private:
         xtr_clear_menu_input(memory);
         xtr_request_first_title(memory);
         cpu_.a[6] = 0xdff000; // Compatibility token for remaining callers.
-        push_data32(runtime_, cpu_, menu_shutdown);
+        push_data32(runtime_, cpu_, XTR_FRONTEND_SHUTDOWN);
     }
 
     void load_frontend_catalog() {
@@ -1049,15 +1016,6 @@ private:
             runtime_.write16(XTR_MENU_CREDIT_ROW, sem::add<16>(cpu_, row, 1));
         }
         throw FatalError{"unterminated FrontEnd credit page", cpu_.a[0]};
-    }
-
-    bool tick_boundary() const noexcept {
-        // The driver and preview callbacks originally wait in tight loops
-        // while a physical VBlank interrupt refreshes their control words.
-        return exited() || cpu_.pc == dispatcher || xtr_driver_menu_yield(cpu_.pc) || cpu_.pc == XTR_COURSE_PREVIEW_WAIT ||
-               xtr_menu_panel_waiting(cpu_.pc) ||
-               cpu_.pc == 0x8742b2 || // Race launch error acknowledgement.
-               (race_started_ && cpu_.pc == xtr::frontend_race_start_stop);
     }
 
     void begin_race() {
@@ -1501,11 +1459,11 @@ private:
                 auto& front = *static_cast<Frontend*>(ctx);
                 front.race_input_.set(controls & 4, controls & 8, controls & 1, controls & 2, fire);
                 xtr_publish_race_keyboard(front.race_effect_memory(), front.input_.key, XTR_CONTROL_KEYS,
-                                          (controls & escape_key) != 0);
+                                          (controls & XTR_INPUT_ESCAPE) != 0);
             },
             [](void* ctx) {
                 auto& front = *static_cast<Frontend*>(ctx);
-                return !front.race_started_ && front.tick_boundary();
+                return !front.race_started_ && xtr_frontend_field_boundary(front.cpu_.pc, false, 0);
             },
             [](void* ctx) { static_cast<Frontend*>(ctx)->step(); },
         };
@@ -2833,7 +2791,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             (controls.key[0x4c] ? 1 : 0) | (controls.key[0x4d] ? 2 : 0) |
             (controls.key[0x4f] ? 4 : 0) | (controls.key[0x4e] ? 8 : 0) |
             ((controls.key[0x44] || controls.key[0x40]) ? 16 : 0) |
-            (controls.key[0x45] ? Frontend::escape_key : 0) | (controls.key[0x5f] ? Frontend::help_key : 0));
+            (controls.key[0x45] ? XTR_INPUT_ESCAPE : 0) | (controls.key[0x5f] ? XTR_INPUT_HELP : 0));
         const auto previous_frame = frontend.race_frames();
         const bool was_racing = frontend.race_started();
         const bool was_paused = capture_setup && frontend.race_paused();

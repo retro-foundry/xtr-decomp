@@ -1,0 +1,79 @@
+#include "frontend_field.h"
+#include "course_menu.h"
+#include "frontend_startup.h"
+#include "menu_flow.h"
+#include "menu_panels.h"
+#include "menu_ram.h"
+
+enum {
+    MENU_DIRECTIONS_AND_FIRE = 31, FIRE = 16, MENU_INPUT = 0x878b32, PLAYER_INPUT = 0x878b36,
+    KEY_LABELS = 0x878184, COURSE_ALTERNATE_VIEW = 1u << 5, COURSE_CANCEL = 1u << 10,
+    RACE_ERROR_ACKNOWLEDGEMENT = 0x8742b2, MAX_MENU_STEPS = 500000
+};
+
+bool xtr_frontend_field_boundary(uint32_t pc, bool racing, uint32_t race_start_stop)
+{
+    /* These callbacks originally waited in place while VBlank updated their controls. */
+    return pc == XTR_FRONTEND_SHUTDOWN || pc == XTR_MENU_DISPATCH_ENTRY || xtr_driver_menu_yield(pc) ||
+           pc == XTR_COURSE_PREVIEW_WAIT || xtr_menu_panel_waiting(pc) || pc == RACE_ERROR_ACKNOWLEDGEMENT ||
+           (racing && pc == race_start_stop);
+}
+
+static uint8_t *controller_map(XtrMenuMemory memory)
+{
+    return memory.span(memory.context, XTR_BOOT_INPUT_MAP, XTR_CONTROL_BYTES * XTR_CONTROL_SLOTS);
+}
+
+static void publish_menu_controls(const XtrFrontendField *field, const XtrInputFrame *input, bool course_menu)
+{
+    const XtrMenuMemory m = field->memory;
+    unsigned controls = input->navigation & MENU_DIRECTIONS_AND_FIRE;
+    if (!(controls & FIRE)) *field->wait_confirm_release = false;
+    else if (*field->wait_confirm_release) controls &= ~FIRE;
+    const bool cancel = course_menu && (input->navigation & XTR_INPUT_ESCAPE);
+    const bool layout = course_menu && (input->navigation & XTR_INPUT_HELP);
+    xtr_menu_write32(m, MENU_INPUT, controls | (cancel ? COURSE_CANCEL : 0) | (layout ? COURSE_ALTERNATE_VIEW : 0));
+
+    const uint8_t *map = controller_map(m);
+    uint32_t players = xtr_sample_frontend_players(map, input);
+    /* Solo retains the navigation shortcuts after a remap. Multiplayer must
+       not mirror a reassigned socket. */
+    const bool solo = xtr_menu_read16(m, XTR_DRIVER_SETTINGS + 0xa) == 1 &&
+                      xtr_menu_read16(m, XTR_DRIVER_SETTINGS + 0xc) == 0;
+    if (solo || map[0] == 1) players |= controls;
+    if (*field->wait_confirm_release) players &= ~FIRE;
+    xtr_menu_write32(m, PLAYER_INPUT, players);
+}
+
+bool xtr_frontend_tick(const XtrFrontendField *field, const XtrInputFrame *input, bool course_menu)
+{
+    XtrCallbackState *frame = field->frame;
+    const XtrMenuMemory m = field->memory;
+    if (frame->pc == XTR_FRONTEND_SHUTDOWN) return true;
+    *field->latched = *input;
+    input = field->latched;
+    if (*field->racing) {
+        field->race(m.context, (uint8_t)(input->navigation & ~XTR_INPUT_HELP));
+        return true;
+    }
+    if (field->editor->binding) {
+        const uint8_t *labels = m.span(m.context, KEY_LABELS, XTR_CONTROL_KEYS);
+        if (xtr_editor_bind(field->editor, controller_map(m), input, labels)) {
+            const XtrCallbackState foreground = *frame;
+            field->redraw(m.context);
+            *frame = foreground;
+            if (!field->editor->binding) *field->wait_confirm_release = true;
+        }
+        xtr_menu_tick_timers(m);
+        return true;
+    }
+    publish_menu_controls(field, input, course_menu);
+    xtr_menu_tick_timers(m);
+    field->step(m.context);
+    for (unsigned left = MAX_MENU_STEPS; !xtr_frontend_field_boundary(frame->pc, *field->racing, field->race_start_stop); --left) {
+        if (!left) return false;
+        field->step(m.context);
+    }
+    if (frame->pc == XTR_FRONTEND_SHUTDOWN) field->shutdown(m.context);
+    return true;
+}

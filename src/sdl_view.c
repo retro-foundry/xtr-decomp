@@ -79,8 +79,8 @@ uint8_t xtr_sdl_game_keys(void)
     return (uint8_t)((keys[SDL_SCANCODE_UP] ? 1 : 0) | (keys[SDL_SCANCODE_DOWN] ? 2 : 0) |
                      (keys[SDL_SCANCODE_LEFT] ? 4 : 0) | (keys[SDL_SCANCODE_RIGHT] ? 8 : 0) |
                      ((keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_RETURN]) ? 16 : 0) |
-                     (keys[SDL_SCANCODE_ESCAPE] ? XTR_SDL_ESCAPE : 0) |
-                     ((keys[SDL_SCANCODE_HELP] || keys[SDL_SCANCODE_INSERT]) ? XTR_SDL_HELP : 0));
+                     (keys[SDL_SCANCODE_ESCAPE] ? XTR_INPUT_ESCAPE : 0) |
+                     ((keys[SDL_SCANCODE_HELP] || keys[SDL_SCANCODE_INSERT]) ? XTR_INPUT_HELP : 0));
 }
 
 void xtr_sdl_gamepad_change(XtrSdlView *view, uint32_t id, bool added)
