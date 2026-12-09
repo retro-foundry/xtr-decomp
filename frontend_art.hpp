@@ -67,12 +67,28 @@ public:
 
     Scene scene() const noexcept { return scene_; }
 
-    void preview_world(const std::string& asset) {
+    bool preview_world(const std::string& asset) {
         const std::filesystem::path path(asset);
-        if (path.parent_path() != "Worlds" || path.extension() != ".raw")
-            throw std::runtime_error("Invalid preview world: " + asset);
-        load_exact_file(directory_ / "worlds" / (path.filename().string() + ".idx"), preview_world_);
-        has_world_ = true;
+        if (path.parent_path() != "Worlds" || path.filename().empty()) return false;
+        const auto folder = directory_ / "worlds";
+        auto image = folder / (path.filename().string() + ".idx");
+        if (!std::filesystem::is_regular_file(image)) {
+            // Original asset names were case-insensitive.
+            const auto fold = [](std::string name) {
+                for (auto& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+                return name;
+            };
+            const auto wanted = fold(image.filename().string());
+            for (const auto& file : std::filesystem::directory_iterator(folder)) {
+                if (file.is_regular_file() && fold(file.path().filename().string()) == wanted) {
+                    image = file.path();
+                    break;
+                }
+            }
+            if (!std::filesystem::is_regular_file(image)) return false;
+        }
+        load_exact_file(image, preview_world_);
+        return has_world_ = true;
     }
 
     void clear_text() noexcept { text_ = {}; }

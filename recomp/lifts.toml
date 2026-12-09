@@ -40,6 +40,13 @@ entries = [0x86fe40, 0x870186, 0x8701ca, 0x8701de, 0x8701f0, 0x870202, 0x870212,
            0x870260, 0x8706d2]
 
 [[lift]]
+name = "Course preview, confirmation and lap record display"
+source = "src/menu_preview.c"
+spans = [{start = 0x870708, end = 0x870c70}, {start = 0x870d8c, end = 0x870e06},
+         {start = 0x871216, end = 0x8712e8}, {start = 0x8742e4, end = 0x87436c}]
+entries = [0x870708, 0x87070c, 0x870932, 0x870a2a, 0x870a6e, 0x870d8c, 0x871216]
+
+[[lift]]
 name = "Single Race track picker input"
 source = "src/track_picker.c"
 spans = [{start = 0x8710ae, end = 0x87118c}]

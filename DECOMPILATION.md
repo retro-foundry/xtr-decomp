@@ -70,6 +70,31 @@ The retained original Road and Kiwi comparisons passed, as did both
 Season routes and browsing all 104 Single Race tracks in both directions.
 The main fragment fell from 8,922 to 8,429 translated entries.
 
+## Course preview and best laps
+
+`src/menu_preview.c` owns the course title, world filename, best-lap
+lookup and formatting, preview prompts and input priority. The SDL
+preview reads the already-indexed world image without allocating or
+decoding a guest graphics buffer. The race still uses the real course
+descriptor, opened after the preview header, and Escape releases it
+before leaving. The original Help/Blue-button layout action is not
+connected to SDL controls yet.
+
+All 55 tests passed. The original-code oracle matched 32 filename and
+title cases, 84 lap-record cases and 126 input cases. Both Road and Kiwi
+previews matched the retained original captures, and 650 consecutive
+paired replay fields matched the prior build. Missing world art matched
+the prior no-preview display. Escape from a Cup preview followed by a
+fresh race worked, as did the two Season routes, the 104-track Single Race
+picker, and the CU Land 2 Turbo Nutter pause regression.
+
+The four-race Tortoise Cup had 945 byte-identical artifacts including all
+650 sampled frames and PCM. The remaining 218 witnesses differed only at
+verified course or audio pointers after removing the preview allocations.
+`scripts/verify_preview_relocation.py` checks those pointers and requires
+all other bytes to match. The main fragment fell from 8,429 to 8,055
+translated entries.
+
 ## Race startup and field timing
 
 | Subsystem | Source | Original behaviour retained |

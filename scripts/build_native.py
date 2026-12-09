@@ -49,9 +49,11 @@ def verify_lifts(generated):
 
 def build_race_rules_oracle(arecomp, build, contract):
     # Compile the original rules selected by the oracles from the checked banks.
-    ranges = ((0x86d926, 0x86d96a), (0x86e31e, 0x86e3b4), (0x86e486, 0x86e5e2),
+    ranges = ((0x86d926, 0x86d96a), (0x86dafc, 0x86db24), (0x86e31e, 0x86e3b4), (0x86e486, 0x86e5e2),
               (0x86f686, 0x86f7c2), (0x86fbd6, 0x86fe16), (0x86fe40, 0x8701bc),
-              (0x8701ca, 0x870708), (0x8736ee, 0x873728), (0x87b546, 0x87b5b6),
+              (0x8701ca, 0x870708), (0x87074c, 0x870798), (0x870976, 0x870994),
+              (0x870b0a, 0x870b9e), (0x871216, 0x8712e8), (0x8736ee, 0x873728), (0x8742e4, 0x87436c),
+              (0x87b546, 0x87b5b6), (0x87b7c8, 0x87b802),
               (0x8ddbe6, 0x8ddc18), (0x8ddd3c, 0x8ddd7e), (0x911a8a, 0x911e86), (0x911f52, 0x911fca),
               (0x912816, 0x912952), (0x9134a0, 0x913548), (0x913e20, 0x913e94), (0x913f36, 0x913fac),
               (0x9141ae, 0x9149aa), (0x914a1e, 0x91520c),
@@ -151,7 +153,8 @@ def build_native(args):
              'xtr_arena_oracle_test', 'xtr_track_contact_oracle_test', 'xtr_car_motion_oracle_test',
              'xtr_control_scan_oracle_test', 'xtr_start_signal_oracle_test', 'xtr_hud_oracle_test',
              'xtr_pause_oracle_test', 'xtr_display_scratch_oracle_test', 'xtr_menu_frontend_oracle_test',
-             'xtr_menu_text_oracle_test', 'xtr_menu_driver_oracle_test'] if args.test else []
+             'xtr_menu_text_oracle_test', 'xtr_menu_driver_oracle_test',
+             'xtr_menu_preview_oracle_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

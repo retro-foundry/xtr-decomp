@@ -62,6 +62,7 @@
 #include "menu_frontend_abi.hpp"
 #include "menu_text_abi.hpp"
 #include "menu_driver_abi.hpp"
+#include "menu_preview.h"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -167,11 +168,13 @@ public:
             advance_race(controls);
             return;
         }
-        const bool cancel_track_picker = (controls & escape_key) && art_.scene() == xtr::FrontendArt::Scene::TrackPicker;
+        const bool cancel_course_menu = (controls & escape_key) &&
+            (art_.scene() == xtr::FrontendArt::Scene::TrackPicker ||
+             art_.scene() == xtr::FrontendArt::Scene::TrackPreview);
         controls &= 31;
         if (!(controls & 16)) awaiting_menu_confirm_release_ = false;
         else if (awaiting_menu_confirm_release_) controls &= ~16u;
-        runtime_.write32(0x878b32, controls | (cancel_track_picker ? 1u << 10 : 0));
+        runtime_.write32(0x878b32, controls | (cancel_course_menu ? 1u << 10 : 0));
         runtime_.write32(0x878b36, controls); // The configured one-player controller also drives the modal selection.
         // Same 50 Hz counters as the original FrontEnd interrupt.
         xtr_menu_tick_timers(menu_memory());
@@ -642,6 +645,101 @@ private:
         };
         if (!xtr::print_menu_text(cpu_, menu_memory(), glyph, &art_))
             throw FatalError{"unsupported FrontEnd text layout", cpu_.a[0]};
+    }
+
+    void print_preview_line(XtrPreviewLine line) {
+        cpu_.a[0] = line.text;
+        if (line.centered) measure_menu_text();
+        else cpu_.d[0] = line.column;
+        cpu_.d[1] = line.row;
+        cpu_.d[2] = line.style;
+        print_menu_text();
+    }
+
+    void print_preview_record() {
+        const auto memory = menu_memory();
+        XtrPreviewRecord lap;
+        const auto paint = [](void* context, XtrPreviewLine line) {
+            static_cast<Frontend*>(context)->print_preview_line(line);
+        };
+        if (!xtr_preview_lap_record(memory, &lap, paint, this)) {
+            cpu_.a[0] = 0x8785f2;
+            sem::logic_flags16(cpu_, 0);
+            return;
+        }
+        cpu_.a[4] = lap.record;
+        cpu_.d[4] = lap.minutes;
+    }
+
+    void open_preview_course() {
+        const auto open = [&] {
+            cpu_.a[0] = runtime_.read32(XTR_PREVIEW_COURSE);
+            cpu_.d[0] = 10;
+            cpu_.d[1] = 0;
+            cpu_.a[6] = runtime_.read32(0x8785d0);
+            call(cpu_.a[6] - 0x1e);
+            runtime_.write32(XTR_PREVIEW_COURSE_DESCRIPTOR, cpu_.d[0]);
+            return cpu_.d[0] != 0;
+        };
+        if (!open()) {
+            call(0x86d3f8); // Preserve the original retry before publishing a load failure.
+            if (!open()) runtime_.write8(XTR_PREVIEW_CANCELLED, 0xff);
+            call(0x86d4f6);
+        }
+        call(0x86c674);
+    }
+
+    void open_course_preview() {
+        const auto memory = menu_memory();
+        xtr_preview_world_name(memory);
+        if (runtime_.read8(0x87863c)) {
+            // Original link services are outside the hosted single-machine routes.
+            call(0x86d6fe);
+            call(0x86d8c4);
+        }
+        art_.background(xtr::FrontendArt::Scene::TrackPreview);
+        awaiting_menu_confirm_release_ |= (runtime_.read32(0x878b32) & 16) != 0;
+        const bool world = art_.preview_world(services_->track_resource_name(XTR_PREVIEW_WORLD_NAME));
+        call(0x86c674);
+        XtrPreviewLine lines[2];
+        for (unsigned i = 0, count = xtr_preview_header(memory, lines); i < count; ++i)
+            print_preview_line(lines[i]);
+        print_preview_record();
+        xtr_preview_activate(memory, world);
+        for (unsigned i = 0, count = xtr_preview_missing_graphics(memory, lines); i < count; ++i)
+            print_preview_line(lines[i]);
+        open_preview_course();
+    }
+
+    void close_course_preview() {
+        xtr_preview_leave(menu_memory());
+        sem::logic_flags32(cpu_, 0);
+        call(0x86c674);
+    }
+
+    void tick_course_preview() {
+        if (runtime_.read8(XTR_PREVIEW_FINISHED)) {
+            close_course_preview();
+            return;
+        }
+        const auto descriptor = runtime_.read32(XTR_PREVIEW_COURSE_DESCRIPTOR);
+        XtrPreviewLine lines[3];
+        for (unsigned i = 0, count = xtr_preview_prompt(descriptor != 0, lines); i < count; ++i)
+            print_preview_line(lines[i]);
+        const auto poll = xtr_preview_poll(menu_memory());
+        if (poll == XTR_PREVIEW_CANCEL) {
+            if (descriptor) {
+                cpu_.a[0] = descriptor;
+                cpu_.a[6] = runtime_.read32(0x8785d0);
+                call(cpu_.a[6] - 0x24);
+            }
+            call(0x86c674);
+        } else if (poll == XTR_PREVIEW_LAYOUT) {
+            // The legacy Help input is not exposed in the SDL controls yet.
+            call(0x8712e8);
+        }
+        cpu_.d[0] = descriptor ? 0 : 1;
+        sem::logic_flags32(cpu_, cpu_.d[0]);
     }
 
     void center_menu_rows() {
@@ -2615,17 +2713,6 @@ private:
         }
     }
 
-    std::string world_filename() {
-        std::string name;
-        for (u32 address = 0x876834; address < 0x876864; ++address) {
-            const auto ch = runtime_.read8(address);
-            if (!ch && !name.empty()) return name;
-            if (ch < 32 || ch >= 127) break;
-            name.push_back(static_cast<char>(ch));
-        }
-        throw FatalError{"invalid original track preview filename", 0x876834};
-    }
-
     void call(u32 target) {
         const auto pc = cpu_.pc;
         runtime_.push32(cpu_, native_return);
@@ -4409,8 +4496,21 @@ private:
             if (!xtr::run_driver_menu(runtime_, cpu_, menu_memory()))
                 throw FatalError{"invalid original driver selection", XTR_DRIVER_SELECTED};
             return true;
-        case 0x870a06: cpu_.pc = 0x870a1a; return true;
-        case 0x870a38: cpu_.pc = 0x870a4c; return true;
+        case 0x870708:
+            open_course_preview();
+            cpu_.pc = 0x87070c;
+            return true;
+        case 0x87070c:
+            tick_course_preview();
+            if (runtime_.read8(XTR_PREVIEW_FINISHED)) {
+                close_course_preview();
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            }
+            return true;
+        case 0x870932: open_course_preview(); break;
+        case 0x870a2a: close_course_preview(); break;
+        case 0x870a6e: tick_course_preview(); break;
+        case 0x871216: print_preview_record(); break;
         case 0x8dce40:
         case 0x90fb24:
             start_race_lifecycle();
@@ -4978,10 +5078,6 @@ private:
             else if (cpu_.a[0] == runtime_.read32(0x8765da))
                 art_.background(state() == 5 ? Scene::TrackPicker : Scene::Menu);
             else if (cpu_.a[0] == runtime_.read32(0x8765f4)) art_.background(Scene::Driver);
-            else if (cpu_.a[0] == runtime_.read32(0x876612)) {
-                art_.background(Scene::TrackPreview);
-                awaiting_menu_confirm_release_ |= (runtime_.read32(0x878b32) & 16) != 0;
-            }
             else if (cpu_.a[0] && cpu_.a[0] == runtime_.read32(0x8765c6)) art_.cup_award();
             else throw FatalError{"unknown native FrontEnd background source", cpu_.a[0]};
             break;
@@ -5046,18 +5142,10 @@ private:
             break;
         case xtr::FrontendServices::exec_base - 0x27c: // No guest instruction cache.
         case 0x87b148: // Marker coordinates in the original sprite headers.
-        case 0x87088e: // Sprite pointer writes for the track preview text.
         case 0x870d8c: // Track preview title frame.
         case 0x9203c0: // Stop module DMA.
         case 0x87452e: // Original module DMA start and stop, silent standalone preview.
         case 0x874582:
-            break;
-        case 0x870bf6:
-            if (runtime_.read32(0x87682c)) art_.preview_world(world_filename());
-            else { // The original returns immediately when the optional preview did not load.
-                cpu_.d[0] = 0;
-                sem::logic_flags32(cpu_, 0);
-            }
             break;
         case 0x9fb2dc:
             begin_race();
