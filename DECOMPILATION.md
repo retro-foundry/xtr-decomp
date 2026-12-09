@@ -60,6 +60,26 @@ race passed. Over the Cup replay through the trophy and menu return,
 translated block executions fell from 22.17 million to 5.90 million.
 The main fragment fell from 10,081 to 9,736 entries.
 
+## Pause and race exit
+
+`src/race_pause.c` replaces the race key dispatcher at `$911dcc`, the
+pause joystick decoder, the pause/resume and race-exit transitions, and
+the supported SDL menu actions. It reads the original key and page
+tables, preserves the input-edge and repeat rules, and keeps the race
+paused while sound advances. The SDL overlay still draws directly from
+the active page. Resume restores the color words before the existing
+viewport rebuild. Old display-only controls remain unavailable in SDL.
+
+All 50 tests passed. The original-code oracle matched 1,024 joystick
+words, 2,688 key polls, 27 toggle cases, 32 page changes and three exit
+cases. It also checked the pause palette save/restore boundary. Across
+all eight CU Land 2 Turbo Nutter pause pages through resume, 2,686
+consecutive fields matched the prior build, including projection state
+and PCM. Single Race DNF, held or tapped Fire, track change and retry
+also passed. The original Road Circuit return fixture confirmed both
+Escape and Fire resume, engine audio during pause, and a second race
+after elimination. The main fragment fell from 9,736 to 9,571 entries.
+
 ## Race power-ups
 
 `race_ports.hpp` routes Fire to the same original joystick as the SDL

@@ -49,7 +49,8 @@ def verify_lifts(generated):
 
 def build_race_rules_oracle(arecomp, build, contract):
     # Compile the original rules selected by the oracles from the checked Race bank.
-    ranges = ((0x8ddbe6, 0x8ddc18), (0x911a8a, 0x911dcc), (0x9134a0, 0x913548), (0x913e20, 0x913e94), (0x913f36, 0x913fac),
+    ranges = ((0x8ddbe6, 0x8ddc18), (0x8ddd3c, 0x8ddd7e), (0x911a8a, 0x911e86), (0x911f52, 0x911fca),
+              (0x912816, 0x912952), (0x9134a0, 0x913548), (0x913e20, 0x913e94), (0x913f36, 0x913fac),
               (0x9141ae, 0x9149aa), (0x914a1e, 0x91520c),
               (0x915210, 0x9152a4),
               (0x915646, 0x9161e2), (0x916246, 0x9162d8), (0x9168ea, 0x916b24), (0x916c24, 0x916cd4),
@@ -59,10 +60,11 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x9184b6, 0x9186b8), (0x9187d0, 0x918918), (0x918ac8, 0x918ba0),
               (0x919e76, 0x919e9e), (0x91b634, 0x91b6a0), (0x91c762, 0x91c7b6),
               (0x91c8ae, 0x91c8f8), (0x91c926, 0x91ca64), (0x91cb38, 0x91cb78),
-              (0x91cd50, 0x91cd88), (0x91ddf2, 0x91e83e), (0x91fd88, 0x91fdb6))
+              (0x91cd50, 0x91cd88), (0x91d494, 0x91d522), (0x91d5a0, 0x91d5c4),
+              (0x91ddf2, 0x91e83e), (0x91fd88, 0x91fdb6))
     source = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
     code = tomllib.loads(source)['code']
-    entries = [pc for pc in code['entry_points'] if in_lifts(pc, ranges)]
+    entries = sorted({pc for pc in code['entry_points'] if in_lifts(pc, ranges)} | {0x912816})
     manifest = contract / 'race-rules-oracle.toml'
     manifest.write_text(select_code(source, entries, ranges), encoding='utf8', newline='\n')
     fragment = build / 'race-rules-oracle'
@@ -144,7 +146,8 @@ def build_native(args):
              'xtr_race_field_test', 'xtr_race_palette_test', 'xtr_race_object_motion_test',
              'xtr_race_effects_test', 'xtr_projectile_oracle_test', 'xtr_item_oracle_test',
              'xtr_arena_oracle_test', 'xtr_track_contact_oracle_test', 'xtr_car_motion_oracle_test',
-             'xtr_control_scan_oracle_test', 'xtr_start_signal_oracle_test', 'xtr_hud_oracle_test'] if args.test else []
+             'xtr_control_scan_oracle_test', 'xtr_start_signal_oracle_test', 'xtr_hud_oracle_test',
+             'xtr_pause_oracle_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

@@ -57,6 +57,7 @@
 #include "race_audio.hpp"
 #include "race_display.hpp"
 #include "race_pause.hpp"
+#include "race_pause_abi.hpp"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -1895,7 +1896,7 @@ private:
 
         runtime_.write16(0x8e14ae, 0);
         sem::logic_flags16(cpu_, 0);
-        race_phase(0x911dcc, 0x91cc42); // Apply any pending pause/menu action.
+        race_phase(xtr::race_key_entry, 0x91cc42);
         race_phase(0x91cfae, 0x91cc46); // Snapshot the updated camera and cars.
         race_phase(0x90fd08, 0x91cc4c); // Draw the indexed frame.
         cpu_.a[0] = runtime_.read32(0x8e1444);
@@ -2300,33 +2301,9 @@ private:
         acquire_race_frame();
     }
 
-    void return_from_pause_action() {
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
-    }
-
-    bool pause_action_available(u32 action) {
-        return xtr::pause::available(action) &&
-               !(action == xtr::pause::lap_time_action && (runtime_.read16(xtr::pause::race_type) & 0x8000u));
-    }
-
-    void move_pause_selection(int step) {
-        if (runtime_.read16(0x912c16)) {
-            const int current = runtime_.read16(xtr::pause::row);
-            const int next = current + (current + step == 2 ? 2 * step : step);
-            if (next >= 1 && next <= 6 &&
-                pause_action_available(runtime_.read32(runtime_.read32(xtr::pause::fire) + 4u * next)))
-                runtime_.write16(xtr::pause::row, static_cast<u16>(next));
-        }
-        return_from_pause_action();
-    }
-
-    void choose_pause_page(int step) {
-        if (!runtime_.read16(0x912c16)) return;
-        const unsigned next = (runtime_.read16(xtr::pause::page) + step + 8) % 8;
-        runtime_.write16(xtr::pause::page, static_cast<u16>(next));
-        runtime_.write32(xtr::pause::text, runtime_.read32(0x90d70e + next * 4));
-        for (unsigned button = 0; button < 3; ++button)
-            runtime_.write32(xtr::pause::left + button * 4, runtime_.read32(0x912bb4 + next * 12 + button * 4));
+    void poll_race_key() {
+        const auto target = xtr::read_race_key(cpu_, race_effect_memory(), race_input_.joystick, race_input_.fire);
+        cpu_.pc = target ? target : pop_ram32_68020(runtime_, cpu_);
     }
 
     std::array<u32, 3> invalidate_race_background(u16 last_row) {
@@ -2379,90 +2356,38 @@ private:
         sem::logic_flags16(cpu_, projection.last_row);
     }
 
-    void adjust_pause_projection(u32 action) {
-        const bool height = action <= 0x91214e;
-        const u32 setting = height ? 0x8e1436 : 0x8e1438;
-        const auto profile = runtime_.read32(0x8df6e4);
-        const bool tall = runtime_.read16(0x8e1432) != 0;
-        const u32 offset = height ? 2 : 0;
-        int value = runtime_.read16(setting);
-        if (action == 0x91214e || action == 0x912232) {
-            const unsigned players = runtime_.read16(0x8e141c);
-            const unsigned layout = runtime_.read16(0x8e1ecc) ? players : players - 1;
-            const auto defaults = runtime_.read16(0x8e143e) ? 0x8df364 : 0x8df524;
-            const auto preset = runtime_.read16(0x8dfa68 + layout * 2);
-            value = runtime_.read16(defaults + layout * 0x70 + preset * 0x0e + offset);
-            if (!height && tall) value *= 2;
-        } else {
-            if (runtime_.read16(0x912c14) != 5) return;
-            value += action == 0x9120e2 || action == 0x9121ac ? -1 : 1;
-            if (value < 10 || (height ? value > 90 : value >= runtime_.read16(0x8e142a) - 2)) return;
-        }
-        runtime_.write16(setting, static_cast<u16>(value));
-        runtime_.write16(profile + offset, static_cast<u16>(!height && tall ? value / 2 : value));
-        rebuild_road_projection();
-    }
-
     void dispatch_pause_option(u32 table) {
-        const auto index = runtime_.read16(xtr::pause::row);
-        const u32 handler = index >= 1 && index <= 6 ? runtime_.read32(runtime_.read32(table) + index * 4) : 0;
-        if (!pause_action_available(handler)) {
-            return_from_pause_action();
-            return;
-        }
-        if (handler == xtr::pause::resume || handler == xtr::pause::exit) {
-            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | index;
+        const auto memory = race_effect_memory();
+        u16 row;
+        const auto handler = xtr_pause_option(memory, table, &row);
+        if (handler == XTR_PAUSE_TOGGLE || handler == XTR_PAUSE_EXIT) {
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | row;
             cpu_.a[0] = handler;
             sem::logic_flags32(cpu_, handler);
-            cpu_.pc = handler; // Preserve the original resume and exit actions.
+            cpu_.pc = handler;
             return;
         }
-        if (handler == xtr::pause::previous_page || handler == xtr::pause::next_page) {
-            choose_pause_page(handler == xtr::pause::previous_page ? -1 : 1);
-        } else if (handler >= 0x9120e2 && handler <= 0x912232) {
-            adjust_pause_projection(handler);
-        } else if (runtime_.read16(0x912c16)) {
-            switch (handler) {
-            case 0x911e86: {
-                const auto mode = static_cast<u16>(0u - runtime_.read16(0x8e143a));
-                runtime_.write16(0x8e143a, mode);
-                runtime_.write16(runtime_.read32(0x8df6e4) + 6, mode);
-                const auto last_row = static_cast<u16>(runtime_.read16(0x8e142a) - 1);
-                invalidate_race_background(last_row);
-                break;
-            }
-            case 0x911ed4: case 0x911f02: case 0x911f2e: {
-                const int before = runtime_.read16(0x8e14b4);
-                const int mode = handler == 0x911f2e ? 1 :
-                    std::clamp(before + (handler == 0x911ed4 ? 1 : -1), 1, 5);
-                runtime_.write16(0x8e14b4, static_cast<u16>(mode));
-                runtime_.write16(runtime_.read32(0x8df6e4) + 12, static_cast<u16>(mode));
-                break;
-            }
-            case xtr::pause::lap_time_action: {
-                const auto mode = static_cast<std::int16_t>(runtime_.read16(xtr::pause::lap_times));
-                runtime_.write16(xtr::pause::lap_times, static_cast<u16>(mode <= -1 ? 1 : mode - 1));
-                break;
-            }
-            case 0x9124de: {
-                const auto before = static_cast<std::int16_t>(runtime_.read16(0x8dfa70));
-                const int mode = before > 0 ? -1 : before + 1;
-                runtime_.write16(0x8dfa70, static_cast<u16>(mode));
-                if (mode < 0) clear_race_dust();
-                // Mode zero assigns dust only to the original human slots.
-                const unsigned first = runtime_.read16(0x8e1416) ? runtime_.read16(0x8e1418) : 0;
-                const unsigned players = runtime_.read16(0x8e141c);
-                for (unsigned i = 0; i < 8; ++i) {
-                    const auto car = 0x8e16da + i * 0xe2;
-                    const bool dust = mode > 0 || (mode == 0 && i >= first && i < first + players);
-                    runtime_.write32(car + 0x16, dust ? 0x902372 + i * 0x1e8 : 0);
-                }
-                break;
-            }
-            default: break;
-            }
+        if (handler && xtr_change_pause_option(memory, handler) == XTR_PAUSE_REPROJECT)
+            rebuild_road_projection();
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void toggle_pause() {
+        const auto change = xtr_toggle_pause(race_effect_memory());
+        if (change.action == XTR_PAUSE_NO_CHANGE) {
+            sem::logic_flags16(cpu_, change.edge);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return;
         }
-        return_from_pause_action();
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | change.active;
+        if (change.action == XTR_PAUSE_OPEN) {
+            cpu_.pc = xtr::pause_open_entry;
+        } else {
+            // The SDL field is already settled. There is no raster interrupt
+            // to poll or copper pointer to install before returning to play.
+            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | runtime_.read16(0x91b30a);
+            cpu_.pc = xtr::pause_colors_entry;
+        }
     }
 
     std::string world_filename() {
@@ -4606,29 +4531,37 @@ private:
                 throw FatalError{"invalid XTR start signal or launch grid", cpu_.pc};
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
-        case 0x8ddd46: // Original pause menu reads the same joystick through a separate decoder.
-            cpu_.d[1] = race_input_.joystick;
-            sem::logic_flags16(cpu_, race_input_.joystick);
-            cpu_.pc = 0x8ddd4a;
-            return true;
-        case 0x911df8: // BTST of the active-low fire line.
-            cpu_.z = race_input_.fire;
-            cpu_.pc = 0x911e00;
-            return true;
-        case 0x912732: move_pause_selection(-1); return true;
-        case 0x9127a0: move_pause_selection(1); return true;
-        case 0x912952: dispatch_pause_option(xtr::pause::left); return true;
-        case 0x912968: dispatch_pause_option(xtr::pause::right); return true;
-        case 0x91297e: dispatch_pause_option(xtr::pause::fire); return true;
-        case 0x91d4c4: // Pause box's native overlay replaces the sprite initialization.
-            for (u32 i = 0; i < 3; ++i)
-                runtime_.write16(0x90cef0 + i * 2, runtime_.read16(0x91f574 + i * 4));
-            runtime_.write16(0x912c18, 24);
-            runtime_.write16(0x90cee6, 1);
+        case xtr::race_pause_stick_entry:
+            xtr::decode_pause_stick(cpu_, race_input_.joystick);
             cpu_.pc = runtime_.pop32(cpu_);
             return true;
-        case 0x911f8e: cpu_.pc = 0x911f94; return true; // Resume without enabling hardware interrupts.
-        case 0x911f9e: cpu_.pc = 0x91d5a0; return true; // Resume's original palette/HUD state path.
+        case xtr::race_key_entry: poll_race_key(); return true;
+        case 0x912732: case 0x9127a0:
+            xtr_select_pause_row(race_effect_memory(), cpu_.pc == 0x912732 ? -1 : 1);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x912952: dispatch_pause_option(XTR_PAUSE_LEFT); return true;
+        case 0x912968: dispatch_pause_option(XTR_PAUSE_RIGHT); return true;
+        case 0x91297e: dispatch_pause_option(XTR_PAUSE_FIRE); return true;
+        case XTR_PAUSE_PREVIOUS: case XTR_PAUSE_NEXT:
+            xtr_change_pause_option(race_effect_memory(), cpu_.pc);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case XTR_PAUSE_TOGGLE: toggle_pause(); return true;
+        case XTR_PAUSE_EXIT:
+            sem::logic_flags16(cpu_, xtr_request_race_exit(race_effect_memory()) ? 1 : 0);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case xtr::pause_open_entry:
+            sem::logic_flags32(cpu_, xtr_open_pause_menu(race_effect_memory()));
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case xtr::pause_colors_entry:
+            xtr_restore_pause_colors(race_effect_memory());
+            cpu_.a[0] = 0x91f56a;
+            sem::logic_flags16(cpu_, runtime_.read16(0x91f57c));
+            cpu_.pc = xtr::pause_rebuild_entry;
+            return true;
         case 0x91aef6: cpu_.pc = 0x91aefe; return true;
         case 0x91af08: cpu_.pc = 0x91af0e; return true;
         case xtr::race_field_wait:
@@ -4803,8 +4736,6 @@ private:
         case 0x87088e: // Sprite pointer writes for the track preview text.
         case 0x870d8c: // Track preview title frame.
         case 0x86f790: // Results fire poll returns early during the FrontEnd input cooldown.
-        case 0x911f5a: // Debounced pause toggle returns without a change.
-        case 0x911fbe: // Debounced race exit.
         case 0x9203c0: // Stop module DMA.
         case 0x87452e: // Original module DMA start and stop, silent standalone preview.
         case 0x874582:
