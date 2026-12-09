@@ -37,6 +37,7 @@
 #include "race_driver_notice_abi.hpp"
 #include "race_extra_view_abi.hpp"
 #include "race_control_scan_abi.hpp"
+#include "race_start_signal_abi.hpp"
 #include "race_arena_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
@@ -2664,41 +2665,6 @@ private:
         }
     }
 
-    void launch_input() {
-        // The translated caller still owns the car loop, A4 and D6. This
-        // adapter keeps its flag contract while the per-car rule runs in C.
-        const auto car = cpu_.a[4];
-        const auto countdown = runtime_.read16(0x90ecc4);
-        const auto ticks = runtime_.read16(0x90ecc6);
-        XtrLaunchInput input{runtime_.read16(car + 4), runtime_.read16(car + 6), runtime_.read16(car + 8)};
-        switch (xtr_launch_input(&input, cpu_.d[6] & 1u,
-                                 static_cast<std::int16_t>(countdown), static_cast<std::int16_t>(ticks))) {
-        case XTR_LAUNCH_RELEASED:
-            runtime_.write16(car + 4, input.mode);
-            runtime_.write16(car + 6, input.latch);
-            sem::logic_flags16(cpu_, 0);
-            break;
-        case XTR_LAUNCH_HELD:
-            sem::logic_flags16(cpu_, input.latch);
-            break;
-        case XTR_LAUNCH_OUTSIDE_COUNTDOWN:
-            runtime_.write16(car + 6, input.latch);
-            sem::cmp16(cpu_, countdown, 1);
-            break;
-        case XTR_LAUNCH_TOO_EARLY:
-            runtime_.write16(car + 6, input.latch);
-            sem::cmp16(cpu_, ticks, 6);
-            break;
-        case XTR_LAUNCH_BOOST:
-            runtime_.write16(car + 6, input.latch);
-            runtime_.write16(car + 4, input.mode);
-            runtime_.write16(car + 8, input.timer);
-            sem::logic_flags16(cpu_, input.timer);
-            break;
-        }
-        cpu_.pc = 0x91c97e;
-    }
-
     void tick_launch_boost() {
         const auto car = cpu_.a[4];
         const auto old_ticks = runtime_.read16(car + 8);
@@ -2746,8 +2712,8 @@ private:
         const auto update = xtr_countdown_tick(&countdown);
 
         // Maintain the caller's 68k state while this part of the IRQ still
-        // runs translated. Original subtitle and palette routines keep
-        // their live pointers. The C rule owns phases, durations and cues.
+        // still has translated callers. C owns the signal phases, durations
+        // and cue requests. The green signal retains its existing music call.
         cpu_.a[0] = runtime_.read32(0x91c738 + 4 * phase);
         if (phase == 4 || phase < 0) {
             if (phase == -1) sem::sub<32>(cpu_, old_y, 0x01010101);
@@ -2769,23 +2735,23 @@ private:
         }
         switch (update.action) {
         case XTR_COUNTDOWN_INSTALL_LIGHTS:
-            cpu_.pc = 0x91c762; // Remaining palette save / native presentation bridge.
+            cpu_.pc = xtr::install_start_palette;
             return;
         case XTR_COUNTDOWN_SHOW_SIGNAL:
             runtime_.write16(0x90ecc6, countdown.ticks);
             cpu_.d[0] = update.signal;
             sem::logic_flags<32>(cpu_, update.signal);
-            call(0x91c9aa);
+            call(xtr::show_start_signal);
             if (countdown.phase == 0) {
                 sem::logic_flags16(cpu_, runtime_.read16(0x8e1410));
                 if (!cpu_.z) call(0x91fcfa);
             }
             cpu_.d[0] = (cpu_.d[0] & 0xffffff00u) | update.cue;
             sem::logic_flags<8>(cpu_, update.cue);
-            cpu_.pc = 0x91c98a; // Tail call to the original cue queue.
+            cpu_.pc = xtr::broadcast_start_cue;
             return;
         case XTR_COUNTDOWN_RESTORE_LIGHTS:
-            cpu_.pc = 0x91c8ae; // Ready flag and palette restoration.
+            cpu_.pc = xtr::restore_start_palette;
             return;
         default:
             cpu_.pc = runtime_.pop32(cpu_);
@@ -4624,8 +4590,15 @@ private:
             clear_race_frontend_keys();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
-        case 0x91c942:
-            launch_input();
+        case xtr::sample_start_grid:
+        case xtr::broadcast_start_cue:
+        case xtr::install_start_palette:
+        case xtr::restore_start_palette:
+        case xtr::show_start_signal:
+        case xtr::clear_start_signal:
+            if (!xtr::run_start_signal_action(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR start signal or launch grid", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x8ddd46: // Original pause menu reads the same joystick through a separate decoder.
             cpu_.d[1] = race_input_.joystick;

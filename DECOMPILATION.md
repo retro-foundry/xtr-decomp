@@ -14,8 +14,8 @@ declared entries. Indirect entries remain covered by playback.
 | Subsystem | Source | Original behaviour retained |
 | --- | --- | --- |
 | Race field clock | `src/race_clock.c` | At `$91ddb6`, advances the field counter, moves the publication count into the previous-second bucket every 50 fields, and expires the raw-key cooldown at minus one. |
-| Starting lights | `src/race_clock.c` | The original phase dispatcher at `$91c726` runs the initial delay, head-up display movement, 3/2/1 and green durations, then two fades. The four cue IDs are 24 through 27. The original palette update, cue sink, and display pointer helpers still run translated. |
-| Boost | `src/launch_input.c` | At `$91c942`, an accelerator edge with at most six ticks remaining on red 1 engages mode 10 for 220 ticks. At `$9166e8`, boost is still active at tick zero and expires at minus one. The car loop and ordinary physics still run translated. |
+| Starting lights | `src/race_clock.c`, `src/race_start_signal.c` | The original phase dispatcher at `$91c726` runs the initial delay, head-up display movement, 3/2/1 and green durations, then two fades. C saves and restores the countdown colors, paints or clears the two strips per viewport and queues cue IDs 24 through 27. Green still calls the existing track music path. |
+| Boost | `src/launch_input.c`, `src/race_start_signal.c` | The grid sampler at `$91c926` visits human cars in roster order, consumes the controls in descending slot order and stops at the first computer. A fresh accelerator edge with at most six ticks remaining on red 1 engages mode 10 for 220 ticks. The boost remains active at tick zero and expires at minus one. |
 
 Validation compared 700 consecutive Road Circuit fields with build
 `1ca4c4b` using the same tape and assets. All 2,051 artifacts matched,
@@ -23,6 +23,15 @@ including composed frames, indexed race output, telemetry and the sampled
 PCM window. The existing integration checks exercise 25 accelerator
 scenarios across Single Race and Cup. The original comparison and
 countdown witnesses are retained in the framework's XTR analysis.
+
+The full starting-light and grid lift matched the original code for 8,448
+grid fields, all 256 cue bytes, 60 signal paints, 12 clears and 12 palette
+round trips. The oracle compares registers, flags, car and cue state,
+palette words and strip buffers. All 48 tests and 25 accelerator scenarios
+passed, along with the CU Land 2 pause sweep and known crash replays.
+Paired Turbo Nutter Cup and Single Race runs matched 650 fields each,
+including PCM. Season matched another 451 fields with PCM. The main
+translated fragment fell from 10,202 to 10,081 entries.
 
 Use `scripts/verify_lift_replay.py --help` to rerun the field comparison
 with a pre-lift executable and the same project tape. Keep verification

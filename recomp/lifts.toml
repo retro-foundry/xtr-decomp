@@ -175,9 +175,14 @@ spans = [
 entries = [0x91c726]
 
 [[lift]]
-name = "per-car accelerator edge"
-source = "src/launch_input.c"
-spans = [{start = 0x91c942, end = 0x91c97e}]
+name = "launch grid accelerator, countdown graphics, palette and cue broadcast"
+source = "src/race_start_signal.c"
+spans = [
+    {start = 0x91c762, end = 0x91c7b6},
+    {start = 0x91c8ae, end = 0x91c8f8},
+    {start = 0x91c926, end = 0x91ca64},
+]
+entries = [0x91c762, 0x91c8ae, 0x91c926, 0x91c98a, 0x91c9aa, 0x91ca12]
 
 [[lift]]
 name = "keyboard, joystick and optional pad control sampling"
