@@ -2,7 +2,8 @@
 #include "menu_flow.h"
 #include "native_frame_oracle.hpp"
 #include "program_image.hpp"
-#include "setup_options_abi.hpp"
+#include "frontend_startup.h"
+#include "setup_options.h"
 
 #include <array>
 #include <cstdio>
@@ -405,6 +406,12 @@ void verify_navigation(Fixture& original, Fixture& native) {
 
 void verify_setup(Fixture& original, Fixture& native) {
     constexpr u32 prefs = XTR_BOOT_PREFERENCES;
+    constexpr std::array<u32, XTR_SETUP_OPTIONS> actions{
+        0x86eaca, 0x86eaf6, 0x86eb04, 0x86eb3a, 0x86eb7c, 0x86eb8a, 0x86eb98, 0x86eba6, 0x86ebb4,
+    };
+    constexpr std::array<u32, XTR_SETUP_OPTIONS> captions{
+        0x86ebf6, 0x86ec14, 0x86ec36, 0x86ec86, 0x86ece0, 0x86ed00, 0x86ed22, 0x86ed44, 0x86ed66,
+    };
     unsigned sample = 0;
     for (unsigned option = 0; option < XTR_SETUP_OPTIONS; ++option)
         for (const u16 start : {0xffff, 0, 1, 2, 5, 8, 9, 0x7fff})
@@ -419,10 +426,10 @@ void verify_setup(Fixture& original, Fixture& native) {
                     for (const auto byte : {8, 9, 0x10, 0x6a, 0x6b, 0x6c})
                         f->ram.write8(prefs + byte, static_cast<u8>(start));
                 }
-                auto expected = original.initialize(xtr::setup_actions[option], sample);
-                auto actual = native.initialize(xtr::setup_actions[option], sample);
+                auto expected = original.initialize(actions[option], sample);
+                auto actual = native.initialize(actions[option], sample);
                 original.run(expected, [](u32 pc) { return pc == stop; });
-                xtr::adjust_setup(actual, native.memory, static_cast<XtrSetupOption>(option));
+                check(run_native_frame(actual, [&](auto* f) { return xtr_setup_frame(f, native.memory); }), "Missing C Setup action");
                 actual.pc = native.runtime.pop32(actual);
                 compare_cpu(expected, actual, sample++);
                 compare_ram(original, native, prefs, 0x6d);
@@ -441,12 +448,12 @@ void verify_setup(Fixture& original, Fixture& native) {
                     for (unsigned i = 0; i < 12; ++i)
                         f->ram.write8(name + i, i == choice && choice % 2 ? 0 : static_cast<u8>('A' + i));
             }
-            auto expected = original.initialize(xtr::setup_captions[option], sample);
-            auto actual = native.initialize(xtr::setup_captions[option], sample);
+            auto expected = original.initialize(captions[option], sample);
+            auto actual = native.initialize(captions[option], sample);
             if (choice == 1) actual.d[0] = expected.d[0] = 0;
             if (choice == 2) actual.d[0] = expected.d[0] = 0xf52111a5;
             original.run(expected, [](u32 pc) { return pc == stop; });
-            xtr::read_setup_caption(actual, native.memory, static_cast<XtrSetupOption>(option));
+            check(run_native_frame(actual, [&](auto* f) { return xtr_setup_frame(f, native.memory); }), "Missing C Setup caption");
             actual.pc = native.runtime.pop32(actual);
             compare_cpu(expected, actual, sample++);
             for (const u32 text : {0x876f63u, 0x876f81u, 0x876f98u})

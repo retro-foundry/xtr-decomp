@@ -59,4 +59,12 @@ static inline uint32_t xtr_callback_sum(XtrCallbackState *state, unsigned width,
     return r.value;
 }
 
+static inline uint32_t xtr_callback_shift_right(XtrCallbackState *state, unsigned width, uint32_t value, unsigned count)
+{
+    const XtrWordResult r = xtr_word_shift_right(value, count, width);
+    if (count) xtr_callback_arithmetic(state, r.flags);
+    else xtr_callback_keep_x(state, r.flags);
+    return r.value;
+}
+
 #endif

@@ -121,6 +121,50 @@ uint32_t xtr_setup_caption(XtrMenuMemory m, XtrSetupOption option)
     }
 }
 
+static void adjust_frame(XtrCallbackState *f, XtrMenuMemory m, XtrSetupOption option)
+{
+    const uint16_t step = word(m, 0x876a76);
+    const XtrSetupChange change = xtr_setup_adjust(m, option, step);
+    f->a[0] = PREFS;
+    if (change.kind == XTR_SETUP_BIT) {
+        f->z = !change.before;
+        return;
+    }
+    xtr_callback_sum(f, 16, change.before, step, false);
+    if (change.kind == XTR_SETUP_HIGH_LIMIT) xtr_callback_sum(f, 16, change.after + 1u, 1, true);
+    xtr_callback_word(&f->d[0], step);
+    xtr_callback_word(&f->d[1], change.after);
+    xtr_callback_test(f, 16, change.after);
+    /* Disabling the module ends in BCLR after its preceding bit set. */
+    if (option == XTR_SETUP_MODULE && !change.after) f->z = 0;
+}
+
+static void caption_frame(XtrCallbackState *f, XtrMenuMemory m, XtrSetupOption option)
+{
+    f->a[0] = xtr_setup_caption(m, option);
+    if (option == XTR_SETUP_LAPS) f->x = *at(m, f->a[0] + 1, 1) < '0';
+    /* Formatted captions leave the NUL-write flags after restoring D0. */
+    if (option == XTR_SETUP_BANK || option == XTR_SETUP_MODULE) xtr_callback_test(f, 8, 0);
+    else xtr_callback_test(f, 32, f->d[0]);
+}
+
+bool xtr_setup_frame(XtrCallbackState *f, XtrMenuMemory m)
+{
+    static const struct { uint32_t change, caption; } rows[XTR_SETUP_OPTIONS] = {
+        [XTR_SETUP_LAPS] = {0x86eaca, 0x86ebf6}, [XTR_SETUP_EFFECTS] = {0x86eaf6, 0x86ec14},
+        [XTR_SETUP_BANK] = {0x86eb04, 0x86ec36}, [XTR_SETUP_MODULE] = {0x86eb3a, 0x86ec86},
+        [XTR_SETUP_WEAPONS] = {0x86eb7c, 0x86ece0}, [XTR_SETUP_EQUAL] = {0x86eb8a, 0x86ed00},
+        [XTR_SETUP_ADAPTOR] = {0x86eb98, 0x86ed22}, [XTR_SETUP_AUTOSAVE_TIMES] = {0x86eba6, 0x86ed44},
+        [XTR_SETUP_AUTOSAVE_SETUP] = {0x86ebb4, 0x86ed66},
+    };
+    if (f->pc < rows[0].change || f->pc > rows[XTR_SETUP_OPTIONS - 1].caption) return false;
+    for (unsigned i = 0; i < XTR_SETUP_OPTIONS; ++i) {
+        if (f->pc == rows[i].change) { adjust_frame(f, m, (XtrSetupOption)i); return true; }
+        if (f->pc == rows[i].caption) { caption_frame(f, m, (XtrSetupOption)i); return true; }
+    }
+    return false;
+}
+
 static bool save_display(XtrMenuMemory m, XtrSetupWrite write, void *context)
 {
     return !*at(m, PREFS + 0x42, 1) ||

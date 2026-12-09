@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "amiga_recomp/fragment_68020.hpp"
-#include "menu_text_abi.hpp"
+#include "menu_text.h"
+#include "native_frame_oracle.hpp"
 #include "program_image.hpp"
 
 #include <array>
@@ -80,10 +81,12 @@ struct Fixture {
     }
 
     bool print(M68kState& cpu) {
-        return xtr::print_menu_text(cpu, memory, [](void* context, u8 c, u16 column, u16 row, u32 style) {
-            static_cast<Fixture*>(context)->glyphs.push_back({c, column, row, style});
-            return true;
-        }, this);
+        return run_native_frame(cpu, [&](auto* f) { return xtr_menu_print_frame(f, memory, draw, this); });
+    }
+
+    static bool draw(void* context, u8 c, u16 column, u16 row, u32 style) {
+        static_cast<Fixture*>(context)->glyphs.push_back({c, column, row, style});
+        return true;
     }
 };
 
@@ -117,16 +120,16 @@ void verify_lines(Fixture& original, Fixture& native) {
             for (unsigned i = 0; i < length; ++i) f->ram.write8(text + i, static_cast<u8>(32 + (i * 17u + length) % 80));
             f->ram.write8(text + length, 0);
         }
-        auto a = original.initialize(xtr::menu_measure_text, sample);
-        auto b = native.initialize(xtr::menu_measure_text, sample);
+        auto a = original.initialize(XTR_MENU_MEASURE_ENTRY, sample);
+        auto b = native.initialize(XTR_MENU_MEASURE_ENTRY, sample);
         original.run(a);
-        check(xtr::measure_menu_text(b, native.memory), "C text length rejected valid text");
+        check(run_native_frame(b, [&](auto* f) { return xtr_menu_measure_frame(f, native.memory); }), "C text length rejected valid text");
         b.pc = native.runtime.pop32(b);
         compare_cpu(a, b, sample);
         for (unsigned style = 0; style < 5; ++style)
             for (const u16 column : {0, 7, 31, 0xffff}) {
-                a = original.initialize(xtr::menu_print_text, sample);
-                b = native.initialize(xtr::menu_print_text, sample);
+                a = original.initialize(XTR_MENU_PRINT_ENTRY, sample);
+                b = native.initialize(XTR_MENU_PRINT_ENTRY, sample);
                 a.d[0] = b.d[0] = 0x67890000u | column;
                 a.d[1] = b.d[1] = 0xacbd0010u + sample % 16;
                 a.d[2] = b.d[2] = 0x18fa0000u | style;
@@ -171,26 +174,14 @@ void verify_credits(Fixture& original, Fixture& native) {
     for (unsigned page = 0; page < 3; ++page) {
         original.ram.write16(XTR_MENU_CREDIT_DELAY, 0);
         native.ram.write16(XTR_MENU_CREDIT_DELAY, 0);
-        auto a = original.initialize(xtr::menu_credits_entry, page);
-        auto b = native.initialize(xtr::menu_credits_entry, page);
+        auto a = original.initialize(XTR_MENU_CREDITS_ENTRY, page);
+        auto b = native.initialize(XTR_MENU_CREDITS_ENTRY, page);
         original.run(a);
-        unsigned drawn = 0;
-        for (;;) {
-            const auto credit = xtr_menu_credit_next(native.memory);
-            if (credit.stage != XTR_CREDIT_TEXT) {
-                check(credit.stage == (page < 2 ? XTR_CREDIT_DELAY : XTR_CREDIT_RESTART), "Credit terminal state differs");
-                check(credit.next_script == a.a[0], "Credit script tail differs");
-                break;
-            }
-            check(++drawn <= 2, "Extra line in title credit fixture");
-            b.a[0] = credit.line.text;
-            b.d[2] = credit.line.style;
-            check(xtr::measure_menu_text(b, native.memory), "Invalid title credit text");
-            const auto row = native.ram.peek16(XTR_MENU_CREDIT_ROW);
-            b.d[1] = row;
-            check(native.print(b), "Invalid title credit font");
-            native.ram.write16(XTR_MENU_CREDIT_ROW, static_cast<u16>(row + 1u));
-        }
+        const auto fault = run_native_frame(b, [&](auto* f) {
+            return xtr_menu_credits_frame(f, native.memory, Fixture::draw, &native);
+        });
+        check(!fault.reason, "Native credit page did not finish");
+        check(b.a[0] == a.a[0], "Credit script tail differs");
         for (unsigned i = 0; i < 14; ++i)
             check(original.ram.peek8(title_script + i) == native.ram.peek8(title_script + i), "Credit cursor or timing differs");
         compare(original, native, page);

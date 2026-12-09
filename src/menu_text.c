@@ -92,6 +92,66 @@ XtrMenuLayout xtr_menu_layout(XtrMenuMemory m, uint32_t menu)
     };
 }
 
+bool xtr_menu_measure_frame(XtrCallbackState *f, XtrMenuMemory m)
+{
+    uint32_t length;
+    if (!xtr_menu_text_length(m, f->a[0], &length)) return false;
+    f->d[1] = 32u - length;
+    f->d[0] = xtr_callback_shift_right(f, 32, f->d[1], 1);
+    return true;
+}
+
+void xtr_menu_center_frame(XtrCallbackState *f, XtrMenuMemory m)
+{
+    f->d[0] = xtr_callback_shift_right(f, 32, 32u - f->d[0], 1);
+    write_word(m, XTR_MENU_TEXT_ROW, (uint16_t)f->d[0]);
+    xtr_callback_test(f, 16, f->d[0]);
+}
+
+bool xtr_menu_print_frame(XtrCallbackState *f, XtrMenuMemory m, XtrMenuGlyph glyph, void *context)
+{
+    const uint16_t row = (uint16_t)f->d[1];
+    XtrMenuText result;
+    if (!xtr_menu_write_text(m, f->a[0], (uint16_t)f->d[0], row, (uint16_t)f->d[2], glyph, context, &result))
+        return false;
+    f->d[0] &= 0xffffff00u;
+    if (result.drew) {
+        xtr_callback_word(&f->d[1], result.last_column);
+        xtr_callback_word(&f->d[2], row);
+        f->x = result.last_column == 0xffffu;
+    }
+    xtr_callback_test(f, 8, 0);
+    return true;
+}
+
+XtrMenuTextFault xtr_menu_credits_frame(XtrCallbackState *f, XtrMenuMemory m, XtrMenuGlyph glyph, void *context)
+{
+    const uint16_t countdown = read_word(m, XTR_MENU_CREDIT_DELAY);
+    xtr_callback_test(f, 16, countdown);
+    if (countdown) return (XtrMenuTextFault){0};
+    write_long(m, 0x876418, 0xb298);
+    xtr_callback_test(f, 32, 0xb298);
+    for (unsigned i = 0; i <= UINT16_MAX; ++i) {
+        const XtrMenuCredit credit = xtr_menu_credit_next(m);
+        if (credit.stage != XTR_CREDIT_TEXT) {
+            f->a[0] = credit.next_script;
+            f->d[0] = 0;
+            if (credit.stage == XTR_CREDIT_DELAY) xtr_callback_test(f, 32, credit.next_script);
+            else xtr_callback_test(f, 16, 0);
+            return (XtrMenuTextFault){0};
+        }
+        f->a[0] = credit.line.text;
+        f->d[2] = credit.line.style;
+        if (!xtr_menu_measure_frame(f, m)) return (XtrMenuTextFault){"unterminated FrontEnd text", f->a[0]};
+        const uint16_t row = read_word(m, XTR_MENU_CREDIT_ROW);
+        xtr_callback_word(&f->d[1], row);
+        if (!xtr_menu_print_frame(f, m, glyph, context))
+            return (XtrMenuTextFault){"unsupported FrontEnd text layout", f->a[0]};
+        write_word(m, XTR_MENU_CREDIT_ROW, (uint16_t)xtr_callback_sum(f, 16, row, 1, false));
+    }
+    return (XtrMenuTextFault){"unterminated FrontEnd credit page", f->a[0]};
+}
+
 XtrStyledText xtr_menu_styled_text(XtrMenuMemory m, uint32_t label)
 {
     return (XtrStyledText){.text = label + 1, .style = *at(m, label, 1)};

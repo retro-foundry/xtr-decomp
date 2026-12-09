@@ -42,12 +42,12 @@
 #include "race_audio.hpp"
 #include "race_music.h"
 #include "tracker.h"
-#include "setup_options_abi.hpp"
+#include "setup_options.h"
 #include "control_editor.h"
 #include "race_display.hpp"
 #include "race_display_config.h"
 #include "menu_flow.h"
-#include "menu_text_abi.hpp"
+#include "frontend_menu_draw.h"
 #include "course_menu.h"
 #include "menu_panels.h"
 #include "season_flow.h"
@@ -731,30 +731,32 @@ private:
         }
     }
 
-    void measure_menu_text() {
-        if (!xtr::measure_menu_text(cpu_, menu_memory()))
-            throw FatalError{"unterminated FrontEnd text", cpu_.a[0]};
-    }
-
-    void print_menu_text() {
-        const auto glyph = [](void* context, u8 ch, u16 column, u16 row, u32 style) {
-            return xtr_frontend_art_glyph(static_cast<XtrFrontendArt*>(context), ch, column, row, style);
+    XtrFrontMenuDraw menu_draw() {
+        return {menu_memory(), &cpu_, art_.get(), &control_editor_,
+            [](void* ctx, u32 entry) { static_cast<Frontend*>(ctx)->call(entry); },
         };
-        if (!xtr::print_menu_text(cpu_, menu_memory(), glyph, art_.get()))
-            throw FatalError{"unsupported FrontEnd text layout", cpu_.a[0]};
     }
 
-    void print_preview_line(XtrPreviewLine line) {
-        cpu_.a[0] = line.text;
-        if (line.centered) measure_menu_text();
-        else cpu_.d[0] = line.column;
-        cpu_.d[1] = line.row;
-        cpu_.d[2] = line.style;
-        print_menu_text();
+    static void require_menu_text(XtrMenuTextFault fault) {
+        if (fault.reason) throw FatalError{fault.reason, fault.address};
+    }
+
+    void tick_title_credits() {
+        const auto host = menu_draw();
+        require_menu_text(xtr_front_menu_credits(&host));
+    }
+
+    void draw_menu_rows() {
+        const auto host = menu_draw();
+        const auto fault = xtr_front_menu_rows(&host);
+        require_menu_text(fault.text);
+        xtr::require_art(fault.art, art_path_);
     }
 
     static void paint_preview_line(void* context, XtrPreviewLine line) {
-        static_cast<Frontend*>(context)->print_preview_line(line);
+        auto& front = *static_cast<Frontend*>(context);
+        const auto host = front.menu_draw();
+        require_menu_text(xtr_front_menu_line(&host, line));
     }
 
     XtrCourseMenuHost course_menu_host() {
@@ -776,207 +778,6 @@ private:
                 return xtr_frontend_art_glyph(static_cast<Frontend*>(context)->art_.get(), ch, col, row, style);
             },
         };
-    }
-
-    void center_menu_rows() {
-        cpu_.d[0] = sem::lsr<32>(cpu_, 32u - cpu_.d[0], 1);
-        runtime_.write16(XTR_MENU_TEXT_ROW, static_cast<u16>(cpu_.d[0]));
-        sem::logic_flags16(cpu_, cpu_.d[0]);
-    }
-
-    void draw_menu_rows() {
-        if (menu() == control_menu) xtr_frontend_art_clear_text(art_.get());
-        const auto memory = menu_memory();
-        const auto low_word = [&](unsigned d, u16 value) {
-            cpu_.d[d] = (cpu_.d[d] & 0xffff0000u) | value;
-            sem::logic_flags16(cpu_, value);
-        };
-        const auto label_input = [&](XtrStyledText label) {
-            cpu_.a[0] = label.text;
-            cpu_.d[2] = label.style;
-            sem::logic_flags8(cpu_, label.style);
-        };
-        cpu_.a[1] = menu();
-        auto layout = xtr_menu_layout(memory, cpu_.a[1]);
-        cpu_.d[0] = layout.heading;
-        sem::logic_flags32(cpu_, layout.heading);
-        if (layout.heading) {
-            label_input(xtr_menu_styled_text(memory, layout.heading));
-            measure_menu_text();
-            cpu_.d[1] = 9;
-            print_menu_text();
-        }
-        if (!layout.count) throw FatalError{"FrontEnd menu has no rows", cpu_.a[1]};
-        cpu_.a[2] = layout.labels;
-        cpu_.a[3] = layout.values;
-        low_word(7, static_cast<u16>(sem::sub<16>(cpu_, layout.count, 1)));
-        low_word(0, layout.row);
-        runtime_.write16(XTR_MENU_TEXT_ROW, layout.row);
-        low_word(1, layout.flags);
-        if (layout.flags & 4) {
-            cpu_.d[0] = layout.count;
-            center_menu_rows();
-        }
-
-        for (unsigned i = 0; i <= UINT16_MAX; ++i) {
-            layout = xtr_menu_layout(memory, cpu_.a[1]);
-            label_input(xtr_menu_styled_text(memory, runtime_.read32(cpu_.a[2])));
-            cpu_.a[2] += 4;
-            runtime_.write8(XTR_MENU_LABEL_STYLE, static_cast<u8>(cpu_.d[2]));
-            low_word(1, layout.flags);
-            if (layout.flags & 1) measure_menu_text();
-            else low_word(0, layout.column);
-            low_word(1, runtime_.read16(XTR_MENU_TEXT_ROW));
-            print_menu_text();
-            cpu_.d[0] = cpu_.a[3];
-            sem::logic_flags32(cpu_, cpu_.d[0]);
-            if (cpu_.a[3]) {
-                const auto value = runtime_.read32(cpu_.a[3]);
-                cpu_.a[3] += 4;
-                cpu_.d[0] = value;
-                sem::logic_flags32(cpu_, value);
-                if (value && !(value & 0x80000000u)) {
-                    cpu_.a[0] = value;
-                    low_word(0, layout.value_column);
-                    low_word(1, runtime_.read16(XTR_MENU_TEXT_ROW));
-                    call(value);
-                    cpu_.a[0] = xtr_menu_styled_text(memory, cpu_.a[0]).text;
-                    cpu_.d[2] = runtime_.read8(XTR_MENU_LABEL_STYLE);
-                    print_menu_text();
-                }
-            }
-            const auto row = sem::add<16>(cpu_, runtime_.read16(XTR_MENU_TEXT_ROW), 1);
-            runtime_.write16(XTR_MENU_TEXT_ROW, row);
-            const auto next = static_cast<u16>(cpu_.d[7] - 1u);
-            cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | next;
-            if (next == 0xffffu) break;
-            if (i == UINT16_MAX) throw FatalError{"invalid FrontEnd menu row loop", cpu_.a[1]};
-        }
-
-        constexpr u32 main_menu = 0x876a80;
-        sem::cmp<32>(cpu_, menu(), main_menu);
-        if (cpu_.z) {
-            if (!xtr_frontend_art_buttons(art_.get(), runtime_.read16(main_menu + 0x16), 1))
-                throw FatalError{"unsupported FrontEnd button", main_menu};
-            sem::logic_flags32(cpu_, 1);
-        }
-        if (menu() == control_menu) draw_control_bindings();
-    }
-
-    static constexpr u32 control_menu = 0x877e30;
-
-    u8* controller_map() {
-        return track_memory(XTR_BOOT_INPUT_MAP, XTR_CONTROL_BYTES * XTR_CONTROL_SLOTS);
-    }
-
-    void update_control_selection() {
-        const u32 address = XTR_BOOT_INPUT_MAP + XTR_CONTROL_BYTES * control_editor_.player;
-        runtime_.write16(0x877ee4, control_editor_.player);
-        runtime_.write32(0x877ee6, address);
-        runtime_.write8(0x877f72, runtime_.read8(address) >= XTR_CONTROL_KEYBOARD ? 1 : 0);
-    }
-
-    void draw_control_bindings() {
-        static constexpr u32 labels[] = {0x878041, 0x87804d, 0x878054, 0x878060, 0x87806d};
-        const auto* record = controller_map() + XTR_CONTROL_BYTES * control_editor_.player;
-        xtr::require_art(xtr_frontend_art_control_icon(art_.get(), xtr_editor_icon(record)), art_path_);
-        for (unsigned i = 0; i < XTR_CONTROL_ACTIONS; ++i)
-            print_preview_line({labels[i], 0, static_cast<u16>(9 + i), 3});
-
-        if (record[0] == XTR_CONTROL_KEYBOARD) {
-            for (unsigned i = 0; i < XTR_CONTROL_ACTIONS; ++i) {
-                const auto key = record[4 + i];
-                const auto row = static_cast<u16>(9 + i);
-                if (!key) {
-                    if (!control_editor_.binding) print_preview_line({0x878176, 13, row, 4});
-                    continue;
-                }
-                if (key >= XTR_CONTROL_KEYS) continue;
-                const auto name = runtime_.read8(0x878184 + key);
-                if (name < 0x80) xtr_frontend_art_glyph(art_.get(), name, 13, row, 4);
-                else if (name != 0xff) print_preview_line({runtime_.read32(0x8781f4 + 4u * (254u - name)), 13, row, 4});
-            }
-        } else {
-            const u32 names = record[1] == 2 ? 0x877ebc : 0x877ea4;
-            for (unsigned b = 0; b < XTR_CONTROL_ASSIGNMENTS; ++b) {
-                const auto action = record[4 + b];
-                if (!action) continue;
-                const auto row = action == 1 ? 9u : action == 2 ? 10u : action == 4 ? 11u : action == 8 ? 12u : 13u;
-                print_preview_line({runtime_.read32(names + 4u * b), 13, static_cast<u16>(row), 4});
-            }
-        }
-    }
-
-    void change_control_option(u32 entry) {
-        const auto step = static_cast<std::int16_t>(runtime_.read16(0x876a76));
-        auto* map = controller_map();
-        switch (entry) {
-        case 0x86ea84:
-            if (step) break;
-            control_editor_ = {};
-            update_control_selection();
-            cpu_.a[0] = control_menu;
-            call(XTR_MENU_OPEN_ENTRY);
-            break;
-        case 0x871b90: xtr_editor_player(&control_editor_, step); update_control_selection(); break;
-        case 0x871bee:
-            xtr_editor_device(&control_editor_, map, step, runtime_.read8(menu_preferences + 0x6a) != 0);
-            update_control_selection();
-            break;
-        case 0x871d42: xtr_editor_type(&control_editor_, map, step); break;
-        case 0x871db0: case 0x871dd0:
-            xtr_editor_flag(&control_editor_, map, entry == 0x871db0 ? 2 : 3, step);
-            break;
-        case 0x871df0:
-            if (!step) xtr_editor_begin(&control_editor_, map);
-            break;
-        case 0x871e02:
-            if (!step) {
-                xtr_frontend_art_clear_icon(art_.get());
-                cpu_.a[0] = 0x876b84;
-                call(XTR_MENU_OPEN_ENTRY);
-            }
-            break;
-        }
-    }
-
-    void control_caption(u32 entry) {
-        const auto* record = controller_map() + XTR_CONTROL_BYTES * control_editor_.player;
-        switch (entry) {
-        case 0x871e1e: cpu_.a[0] = 0x877fb5 + 3u * control_editor_.player; break;
-        case 0x871e42: cpu_.a[0] = 0x877fc1 + 12u * record[0]; break;
-        case 0x871e64: cpu_.a[0] = 0x877ffd + 14u * record[1]; break;
-        case 0x871e88: cpu_.a[0] = 0x878027 + (record[2] ? 5u : 0u); break;
-        case 0x871eac: cpu_.a[0] = 0x878031 + (record[3] ? 8u : 0u); break;
-        }
-    }
-
-    void tick_title_credits() {
-        const auto countdown = runtime_.read16(XTR_MENU_CREDIT_DELAY);
-        sem::logic_flags16(cpu_, countdown);
-        if (countdown) return;
-        xtr_frontend_art_clear_text(art_.get());
-        runtime_.write32(0x876418, 0xb298);
-        sem::logic_flags32(cpu_, 0xb298);
-        const auto memory = menu_memory();
-        for (unsigned i = 0; i <= UINT16_MAX; ++i) {
-            const auto credit = xtr_menu_credit_next(memory);
-            if (credit.stage != XTR_CREDIT_TEXT) {
-                cpu_.a[0] = credit.next_script;
-                cpu_.d[0] = 0;
-                if (credit.stage == XTR_CREDIT_DELAY) sem::logic_flags32(cpu_, credit.next_script);
-                else sem::logic_flags16(cpu_, 0);
-                return;
-            }
-            cpu_.a[0] = credit.line.text;
-            cpu_.d[2] = credit.line.style;
-            measure_menu_text();
-            const auto row = runtime_.read16(XTR_MENU_CREDIT_ROW);
-            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | row;
-            print_menu_text();
-            runtime_.write16(XTR_MENU_CREDIT_ROW, sem::add<16>(cpu_, row, 1));
-        }
-        throw FatalError{"unterminated FrontEnd credit page", cpu_.a[0]};
     }
 
     XtrRaceProgram race_program() {
@@ -1427,31 +1228,28 @@ private:
             sem::cmp16(cpu_, runtime_.read16(0x876a76), 0);
             if (cpu_.z) runtime_.write8(0x8768c6, 0xff);
             break;
-        case 0x86ea84: case 0x871b90: case 0x871bee: case 0x871d42:
-        case 0x871db0: case 0x871dd0: case 0x871df0: case 0x871e02:
-            change_control_option(cpu_.pc);
+        case XTR_CONTROLS_OPEN: case XTR_CONTROLS_PLAYER: case XTR_CONTROLS_DEVICE: case XTR_CONTROLS_TYPE:
+        case XTR_CONTROLS_THROTTLE: case XTR_CONTROLS_STEER: case XTR_CONTROLS_BIND: case XTR_CONTROLS_EXIT:
+        case XTR_CONTROLS_CAPTION_PLAYER: case XTR_CONTROLS_CAPTION_DEVICE: case XTR_CONTROLS_CAPTION_TYPE:
+        case XTR_CONTROLS_CAPTION_THROTTLE: case XTR_CONTROLS_CAPTION_STEER: {
+            const auto host = menu_draw();
+            xtr_front_menu_controls(&host, cpu_.pc);
             break;
-        case 0x871e1e: case 0x871e42: case 0x871e64: case 0x871e88: case 0x871eac:
-            control_caption(cpu_.pc);
-            break;
-        case 0x86eaca: case 0x86eaf6: case 0x86eb04: case 0x86eb3a:
-        case 0x86eb7c: case 0x86eb8a: case 0x86eb98: case 0x86eba6: case 0x86ebb4:
-            xtr::adjust_setup(cpu_, menu_memory(), static_cast<XtrSetupOption>(
-                std::find(xtr::setup_actions.begin(), xtr::setup_actions.end(), cpu_.pc) - xtr::setup_actions.begin()));
-            break;
-        case 0x86ebf6: case 0x86ec14: case 0x86ec36: case 0x86ec86:
-        case 0x86ece0: case 0x86ed00: case 0x86ed22: case 0x86ed44: case 0x86ed66:
-            xtr::read_setup_caption(cpu_, menu_memory(), static_cast<XtrSetupOption>(
-                std::find(xtr::setup_captions.begin(), xtr::setup_captions.end(), cpu_.pc) - xtr::setup_captions.begin()));
-            break;
+        }
         case XTR_MENU_DRAW_ENTRY: draw_menu_rows(); break;
-        case xtr::menu_measure_text: measure_menu_text(); break;
-        case xtr::menu_center_rows: center_menu_rows(); break;
-        case xtr::menu_print_text: print_menu_text(); break;
-        case xtr::menu_font_entry:
+        case XTR_MENU_MEASURE_ENTRY:
+            if (!xtr_menu_measure_frame(&cpu_, menu_memory())) throw FatalError{"unterminated FrontEnd text", cpu_.a[0]};
+            break;
+        case XTR_MENU_CENTER_ENTRY: xtr_menu_center_frame(&cpu_, menu_memory()); break;
+        case XTR_MENU_PRINT_ENTRY: {
+            const auto host = menu_draw();
+            require_menu_text(xtr_front_menu_text(&host));
+            break;
+        }
+        case XTR_MENU_FONT_ENTRY:
             sem::logic_flags32(cpu_, xtr_menu_select_font(menu_memory(), static_cast<u16>(cpu_.d[2])));
             break;
-        case xtr::menu_credits_entry: tick_title_credits(); break;
+        case XTR_MENU_CREDITS_ENTRY: tick_title_credits(); break;
         case 0x86f5a2: {
             constexpr u32 title_timer = 0x8773ee;
             const auto counter = runtime_.read16(title_timer);
@@ -2044,7 +1842,8 @@ private:
             return true;
         }
         default:
-            return false;
+            if (!xtr_setup_frame(&cpu_, menu_memory())) return false;
+            break;
         }
         cpu_.pc = runtime_.pop32(cpu_);
         return true;
