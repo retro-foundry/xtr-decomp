@@ -27,6 +27,7 @@
 #include "race_field.h"
 #include "race_palette.h"
 #include "race_object_motion.h"
+#include "race_effects.h"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -553,6 +554,19 @@ public:
                          XTR_COURSE_SHAPE_HEADER_BYTES);
         }
         if (!prototypes || !shapes) throw std::runtime_error("Could not write XTR course object witnesses for " + name);
+    }
+
+    void save_race_effect_witness(const fs::path& path) {
+        std::ofstream out(path, std::ios::binary);
+        const auto save = [&](u32 base, u32 bytes) {
+            out.write(reinterpret_cast<const char*>(track_memory(base, bytes)), bytes);
+        };
+        save(0x904482, 2 + XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES);
+        save(0x9047e6, 2);
+        save(0x903b1e, 150 * 16); // Rendered temporary objects.
+        save(0x903558, 0x903b1e - 0x903558); // Projectile controls before the object pool.
+        save(0x902372, 8 * 0x1e8); // Per-car dust.
+        if (!out) throw std::runtime_error("Could not write XTR race effects witness " + path.string());
     }
 
 private:
@@ -2028,6 +2042,29 @@ private:
         cpu_.d[7] |= 0xffffu;
     }
 
+    void animate_race_transients() {
+        constexpr u32 slots = 0x904484, vectors = 0x8e2d7c;
+        const auto active = runtime_.read16(0x904482);
+        if (active & 0x8000u) return;
+        const XtrEffectMemory memory{
+            this,
+            [](void* context, u32 address, u32 bytes) {
+                return static_cast<Frontend*>(context)->track_memory(address, bytes);
+            },
+            vectors, runtime_.read32(0x8e154a),
+        };
+        XtrTransientState state{active, runtime_.read16(0x9047e6), 0, 0, 0};
+        if (!xtr_tick_transient_effects(memory, &state, track_memory(slots, XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES)))
+            throw FatalError{"invalid XTR transient sprite list", slots};
+        runtime_.write16(0x904482, state.active_last);
+        runtime_.write16(0x9047e6, state.object_last);
+        cpu_.a[0] = vectors;
+        cpu_.a[1] = slots + XTR_TRANSIENT_BYTES * state.visited;
+        cpu_.a[5] = state.last_object;
+        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | state.last_kind;
+        cpu_.d[6] |= 0xffffu;
+    }
+
     void update_race_simulation() {
         const auto paused = runtime_.read16(0x8e151c);
         const bool playing = paused != 1;
@@ -2060,7 +2097,8 @@ private:
                 runtime_.write32(0x8e14c6, sem::add<32>(cpu_, runtime_.read32(0x8e14c6), 1));
             draw_race_effect_slot();
             animate_course_objects();
-            race_phase(0x918204, 0x91d210); // Active effects follow the course models.
+            animate_race_transients();
+            race_phase(0x91841c, 0x91d210); // Projectile and dust effects.
             poll_live_race_controls();
             cpu_.d[6] = runtime_.read32(0x912c26);
             sem::logic_flags32(cpu_, cpu_.d[6]);
@@ -4755,6 +4793,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                     frontend.save_race_field_witness(output / ("field-" + std::to_string(field) + ".bin"));
                     frontend.save_race_palette_witness(output / ("palette-" + std::to_string(field) + ".rgb"));
                     frontend.save_race_object_witnesses(output, field);
+                    frontend.save_race_effect_witness(output / ("effects-" + std::to_string(field) + ".bin"));
                 }
                 frontend.save_race_frame(output / ("road-" + std::to_string(field) + ".idx"));
                 frontend.save_race_telemetry(output / ("race-" + std::to_string(field) + ".json"));

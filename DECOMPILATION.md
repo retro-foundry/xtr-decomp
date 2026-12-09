@@ -522,8 +522,9 @@ but the live palette updates do not use them.
 
 Trackside prototypes now update their horizontal oscillation and
 vertical cycles in C. The original sprite frame delays and indices
-advance in the same order. Temporary race effects still enter the
-remaining translated effects dispatcher.
+advance in the same order. C now advances the transient sprite
+controllers for debris and animated scenery. The projectile and
+dust queues still enter the remaining translated effects dispatcher.
 
 ## Still translated
 

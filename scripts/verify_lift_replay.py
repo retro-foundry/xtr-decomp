@@ -58,12 +58,13 @@ def main():
     parser.add_argument('--require-race-fields', action='store_true', help='Compare live Race state for every sampled field')
     parser.add_argument('--require-palette-motion', action='store_true', help='Require visible palette animation in the window')
     parser.add_argument('--require-object-motion', action='store_true', help='Require trackside object animation in the window')
+    parser.add_argument('--require-transient-effects', action='store_true', help='Require an active transient sprite in the window')
     parser.add_argument('--race-starts', type=int, help='Require this many matched Race starts')
     parser.add_argument('--race-exits', type=int, help='Require this many exits with an empty Race heap')
     parser.add_argument('--viewports', type=int, help='Require this many viewport witnesses at start or resume')
     parser.add_argument('--engine-class', type=int, choices=(0, 1, 2), help='Require this engine in all race samples')
     args = parser.parse_args()
-    if args.require_palette_motion or args.require_object_motion:
+    if args.require_palette_motion or args.require_object_motion or args.require_transient_effects:
         args.require_race_fields = True
     counts = (args.race_starts, args.race_exits, args.viewports)
     if any(count is not None for count in counts):
@@ -120,6 +121,19 @@ def main():
                 report[f'{prefix}_versions'] = versions
             if args.require_object_motion and max(object_versions) < 2:
                 raise RuntimeError('No course object animation in the sampled race window')
+            effects = {p.stem.rsplit('-', 1)[-1]: p for p in folders[0].glob('effects-*.bin')}
+            if fields != effects.keys():
+                raise RuntimeError('Reference replay did not witness effects for every sampled field')
+            kinds = set()
+            for path in effects.values():
+                data = path.read_bytes()
+                if not data[0] & 0x80:
+                    for pos in range(2, 2 + 48 * 18, 18):
+                        if any(data[pos + 2:pos + 6]):
+                            kinds.add(int.from_bytes(data[pos:pos + 2], 'big', signed=True))
+            if args.require_transient_effects and not kinds:
+                raise RuntimeError('No active transient sprite in the sampled race window')
+            report['transient_effect_kinds'] = sorted(kinds)
         if args.require_course_index and not any(name.startswith('track-') for name in hashes[0]):
             raise RuntimeError('Reference replay did not observe a course preview')
         if args.require_course_tiles and 'race-tiles.bin' not in hashes[0]:

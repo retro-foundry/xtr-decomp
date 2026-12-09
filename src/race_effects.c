@@ -1,0 +1,213 @@
+#include "race_effects.h"
+
+enum {
+    SLOT_KIND = 0, SLOT_OBJECT = 2, SLOT_FRAME = 6, SLOT_DELAY = 8, SLOT_RISE = 10,
+    SLOT_SPEED = 14, SLOT_HEADING = 16,
+    OBJECT_X = 2, OBJECT_Z = 4, OBJECT_HEIGHT = 6, OBJECT_ART = 8, OBJECT_SUBFRAME = 14,
+};
+
+static uint16_t word(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+}
+
+static uint32_t longword(const uint8_t *p)
+{
+    return (uint32_t)word(p) << 16 | word(p + 2);
+}
+
+static void set_word(uint8_t *p, uint16_t value)
+{
+    p[0] = (uint8_t)(value >> 8);
+    p[1] = (uint8_t)value;
+}
+
+static void set_long(uint8_t *p, uint32_t value)
+{
+    set_word(p, (uint16_t)(value >> 16));
+    set_word(p + 2, (uint16_t)value);
+}
+
+static int32_t signed_word(uint16_t value)
+{
+    return value & 0x8000u ? (int32_t)value - 65536 : value;
+}
+
+static uint16_t decrement(uint8_t *p, unsigned amount)
+{
+    const uint16_t next = (uint16_t)(word(p) - amount);
+    set_word(p, next);
+    return next;
+}
+
+static void retire(uint8_t *slot, uint8_t *object, XtrTransientState *state,
+                   bool clear_height, bool clear_object)
+{
+    set_long(slot + SLOT_OBJECT, 0);
+    --state->active_last;
+    if (clear_height)
+        set_word(object + OBJECT_HEIGHT, 0);
+    if (clear_object) {
+        set_word(object + OBJECT_X, 0);
+        --state->object_last;
+    }
+}
+
+static int32_t motion_delta(int32_t vector, int32_t speed)
+{
+    const int32_t product = vector * speed;
+    /* ASR.L #17 rounds a negative product toward minus infinity. */
+    return product < 0 ? -((-product + 131071) / 131072) : product / 131072;
+}
+
+static bool move_effect(XtrEffectMemory memory, uint8_t *object, uint16_t heading, int32_t speed)
+{
+    const uint32_t vector = memory.vectors + (uint32_t)(2 * signed_word(heading));
+    const int32_t sine = signed_word(word(memory.memory(memory.context, vector, 2)));
+    const int32_t cosine = signed_word(word(memory.memory(memory.context, vector + 0x168, 2)));
+    const uint16_t x = (uint16_t)(word(object + OBJECT_X) + motion_delta(sine, speed));
+    set_word(object + OBJECT_X, x);
+    if (x & 0x8000u)
+        return false;
+    const uint16_t z = (uint16_t)(word(object + OBJECT_Z) - motion_delta(cosine, speed));
+    set_word(object + OBJECT_Z, z);
+    return !(z & 0x8000u);
+}
+
+static void tick_decay(XtrEffectMemory memory, uint8_t *slot, uint8_t *object, XtrTransientState *state)
+{
+    /* $9183ba: decay effects sink and advance through the shared
+     * sprite bank. Kind zero leaves the spent object in place. */
+    if (decrement(object + OBJECT_HEIGHT, 2) & 0x8000u)
+        set_word(object + OBJECT_HEIGHT, 0);
+    if (!(decrement(slot + SLOT_DELAY, 1) & 0x8000u))
+        return;
+    const uint16_t frame = decrement(slot + SLOT_FRAME, 1);
+    if (!frame) {
+        const bool remove = word(slot + SLOT_KIND) != 0;
+        retire(slot, object, state, true, remove);
+        if (remove)
+            return;
+    }
+    const uint16_t sprite = (uint16_t)(11u - frame);
+    set_long(object + OBJECT_ART, memory.decay_sprite_bank + (uint32_t)(8 * signed_word(sprite)));
+    set_word(slot + SLOT_DELAY, 5);
+}
+
+static void tick_rising(XtrEffectMemory memory, uint8_t *slot, uint8_t *object, XtrTransientState *state)
+{
+    /* $918294: lift grows by twelve each field. The shifted word is
+     * applied before motion and the height limit is inclusive. */
+    const uint16_t rise = (uint16_t)(word(slot + SLOT_RISE) + 12u);
+    set_word(slot + SLOT_RISE, rise);
+    const uint16_t height = (uint16_t)(word(object + OBJECT_HEIGHT) + (rise >> 5));
+    if (signed_word(height) >= 200) {
+        retire(slot, object, state, true, true);
+        return;
+    }
+    set_word(object + OBJECT_HEIGHT, height);
+    if (!move_effect(memory, object, word(slot + SLOT_HEADING), signed_word(word(slot + SLOT_SPEED))))
+        retire(slot, object, state, true, true);
+}
+
+static void tick_broken_prop(XtrEffectMemory memory, uint8_t *slot, uint8_t *object, XtrTransientState *state)
+{
+    const int32_t speed = signed_word(word(slot + SLOT_SPEED));
+    if (speed <= 9 && (decrement(slot + SLOT_DELAY, 1) & 0x8000u)) {
+        const uint32_t art = longword(object + OBJECT_ART);
+        const uint8_t *header = memory.memory(memory.context, art, 6);
+        const uint16_t frame = (uint16_t)(word(slot + SLOT_FRAME) + 1u);
+        if (signed_word(frame) >= signed_word(word(header))) {
+            retire(slot, object, state, true, false);
+            return;
+        }
+        set_word(slot + SLOT_FRAME, frame);
+        set_word(object + OBJECT_SUBFRAME, (uint16_t)(0u - 1u - frame));
+        set_word(slot + SLOT_DELAY, word(header + 4));
+    }
+    if (decrement(object + OBJECT_HEIGHT, 3) & 0x8000u)
+        set_word(object + OBJECT_HEIGHT, 0);
+    if (!longword(slot + SLOT_SPEED))
+        return;
+
+    /* $918350/$918362: keep the old signed speed for this step. The
+     * negative arm clears the whole pair on zero; the positive arm
+     * leaves the heading in place until speed crosses below zero. */
+    const uint16_t heading = word(slot + SLOT_HEADING);
+    const uint16_t decayed = (uint16_t)(speed + (speed < 0 ? 3 : -3));
+    if ((decayed & 0x8000u) == (speed < 0 ? 0x8000u : 0))
+        set_word(slot + SLOT_SPEED, decayed);
+    else
+        set_long(slot + SLOT_SPEED, 0);
+    if (!move_effect(memory, object, heading, speed))
+        retire(slot, object, state, true, true);
+}
+
+static void tick_short_animation(uint8_t *slot, uint8_t *object, XtrTransientState *state)
+{
+    /* $91838e: mutate the visible frame even on the expiry field. */
+    if (!(decrement(slot + SLOT_DELAY, 1) & 0x8000u))
+        return;
+    const uint16_t frame = decrement(slot + SLOT_FRAME, 1);
+    if (!frame)
+        retire(slot, object, state, false, false);
+    set_word(object + OBJECT_SUBFRAME, (uint16_t)(frame - 5u));
+    set_word(slot + SLOT_DELAY, 5);
+}
+
+static void tick_looping_animation(uint8_t *slot, uint8_t *object, XtrTransientState *state)
+{
+    /* $91824c: the rolling frame and number of passes are independent. */
+    if (!(decrement(slot + SLOT_DELAY, 1) & 0x8000u))
+        return;
+    uint16_t frame = decrement(slot + SLOT_FRAME, 1);
+    if (frame & 0x8000u) {
+        frame = 10;
+        set_word(slot + SLOT_FRAME, frame);
+        if (decrement(slot + SLOT_RISE, 1) & 0x8000u) {
+            retire(slot, object, state, false, true);
+            return;
+        }
+    }
+    set_word(object + OBJECT_SUBFRAME, (uint16_t)(frame - 11u));
+    set_word(slot + SLOT_DELAY, 3);
+}
+
+bool xtr_tick_transient_effects(XtrEffectMemory memory, XtrTransientState *state,
+                              uint8_t slots[XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES])
+{
+    if (state->active_last & 0x8000u)
+        return true;
+    unsigned left = state->active_last + 1u;
+    if (left > XTR_TRANSIENT_SLOTS)
+        return false;
+    /* $918204: count live slots, not physical positions. The increment
+     * at $91821a cancels DBRA for empty entries. Retire against the live
+     * count but keep the iteration count taken on entry. */
+    for (unsigned i = 0; i < XTR_TRANSIENT_SLOTS; ++i) {
+        uint8_t *slot = slots + i * XTR_TRANSIENT_BYTES;
+        const uint32_t address = longword(slot + SLOT_OBJECT);
+        if (!address)
+            continue;
+        uint8_t *object = memory.memory(memory.context, address, XTR_EFFECT_OBJECT_BYTES);
+        const uint16_t kind = word(slot + SLOT_KIND);
+        switch (signed_word(kind)) {
+        case 1: tick_rising(memory, slot, object, state); break;
+        case 2: tick_broken_prop(memory, slot, object, state); break;
+        case 3: tick_short_animation(slot, object, state); break;
+        case 4: tick_looping_animation(slot, object, state); break;
+        default:
+            if (signed_word(kind) > 0)
+                return false;
+            tick_decay(memory, slot, object, state);
+            break;
+        }
+        if (!--left) {
+            state->visited = i + 1;
+            state->last_object = address;
+            state->last_kind = kind;
+            return true;
+        }
+    }
+    return false;
+}

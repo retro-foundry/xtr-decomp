@@ -332,6 +332,12 @@ spans = [{start = 0x918122, end = 0x918204}]
 entries = []
 
 [[lift]]
+name = "transient race sprites, collision debris and animated props"
+source = "src/race_effects.c"
+spans = [{start = 0x918204, end = 0x91841c}]
+entries = []
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},
