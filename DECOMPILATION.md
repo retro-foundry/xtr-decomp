@@ -524,7 +524,9 @@ Trackside prototypes now update their horizontal oscillation and
 vertical cycles in C. The original sprite frame delays and indices
 advance in the same order. C now advances the transient sprite
 controllers for debris and animated scenery. The projectile and
-dust queues still enter the remaining translated effects dispatcher.
+homing rules still enter the translated effects dispatcher. Wheel
+and surface particles and the two shared pickup sprite clocks now
+advance in C.
 
 ## Still translated
 

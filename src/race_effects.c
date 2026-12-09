@@ -211,3 +211,68 @@ bool xtr_tick_transient_effects(XtrEffectMemory memory, XtrTransientState *state
     }
     return false;
 }
+
+enum { DUST_RECORDS = 30, DUST_KIND = 0, DUST_X = 2, DUST_Y = 6, DUST_Y_STEP = 8,
+       DUST_SPRITE = 10, DUST_BIRTH = 12 };
+
+static bool tick_particle(uint8_t *particle, uint32_t field, uint16_t effect_clock)
+{
+    const uint16_t age = (uint16_t)(field - longword(particle + DUST_BIRTH));
+    uint16_t frame;
+    switch (word(particle + DUST_KIND)) {
+    case 0xffffu:
+        frame = age >> 1;
+        if (frame >= 5) return false;
+        break;
+    case 0xfff6u:
+        frame = (effect_clock >> 1) & 3u;
+        if (signed_word(age) >= 20) return false;
+        break;
+    default: {
+        static const uint8_t frames[] = {0, 1, 1, 2, 2}; // Original table at $918a12.
+        const uint16_t height = word(particle + DUST_Y);
+        if (height) {
+            const uint16_t y = (uint16_t)(height + word(particle + DUST_Y_STEP));
+            set_word(particle + DUST_Y, y & 0x8000u ? 0 : y);
+            const uint16_t velocity = decrement(particle + DUST_Y_STEP, 37);
+            if (signed_word(velocity) < -148) return false;
+        }
+        const unsigned index = age >> 2;
+        if (index >= sizeof frames) return false;
+        frame = frames[index];
+        break;
+    }
+    }
+    set_word(particle + DUST_SPRITE, frame);
+    return true;
+}
+
+bool xtr_tick_race_dust(uint8_t dust[XTR_DUST_CARS * XTR_DUST_BANK_BYTES], uint32_t field, uint16_t effect_clock)
+{
+    /* $918994: each of eight banks has its own live count-minus-one.
+     * Zero X is a hole. Negative X consumes a slot without being drawn.
+     * The final marker is placed past the last visited slot even if
+     * that particle expired on this field. */
+    for (unsigned car = 0; car < XTR_DUST_CARS; ++car) {
+        uint8_t *bank = dust + XTR_DUST_BANK_BYTES * car;
+        const uint16_t count = word(bank);
+        if (count & 0x8000u) continue;
+        unsigned left = count + 1u;
+        if (left > DUST_RECORDS) return false;
+        for (unsigned i = 0; i < DUST_RECORDS; ++i) {
+            uint8_t *particle = bank + 2 + i * XTR_EFFECT_OBJECT_BYTES;
+            const uint16_t x = word(particle + DUST_X);
+            if (!x) continue;
+            if (!(x & 0x8000u) && !tick_particle(particle, field, effect_clock)) {
+                set_word(particle + DUST_X, 0);
+                decrement(bank, 1);
+            }
+            if (!--left) {
+                set_word(particle + XTR_EFFECT_OBJECT_BYTES + DUST_X, UINT16_MAX);
+                break;
+            }
+        }
+        if (left) return false;
+    }
+    return true;
+}

@@ -565,7 +565,11 @@ public:
         save(0x9047e6, 2);
         save(0x903b1e, 150 * 16); // Rendered temporary objects.
         save(0x903558, 0x903b1e - 0x903558); // Projectile controls before the object pool.
-        save(0x902372, 8 * 0x1e8); // Per-car dust.
+        for (const u32 alias : {0x905370u, 0x905394u}) {
+            const auto shape = runtime_.read32(alias);
+            if (shape) save(shape, XTR_COURSE_SHAPE_HEADER_BYTES); // Two shared pickup sprite clocks.
+        }
+        save(0x902372, XTR_DUST_CARS * XTR_DUST_BANK_BYTES);
         if (!out) throw std::runtime_error("Could not write XTR race effects witness " + path.string());
     }
 
@@ -2063,6 +2067,20 @@ private:
         cpu_.a[5] = state.last_object;
         cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | state.last_kind;
         cpu_.d[6] |= 0xffffu;
+    }
+
+    void animate_race_dust() {
+        constexpr u32 address = 0x902372;
+        if (!xtr_tick_race_dust(track_memory(address, XTR_DUST_CARS * XTR_DUST_BANK_BYTES),
+                               runtime_.read32(0x8e14b6), runtime_.read16(0x8e14c4)))
+            throw FatalError{"invalid XTR wheel and surface particle list", address};
+        if (!runtime_.read16(0x8e1540)) {
+            for (const u32 alias : {0x905370u, 0x905394u}) {
+                const auto shape = runtime_.read32(alias);
+                xtr_tick_course_shape(track_memory(shape, XTR_COURSE_SHAPE_HEADER_BYTES));
+            }
+        }
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
     void update_race_simulation() {
@@ -4163,6 +4181,9 @@ private:
         case 0x91dbf6:
             animate_course_palette();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x918994:
+            animate_race_dust();
             return true;
         case 0x9166e8:
             tick_launch_boost();

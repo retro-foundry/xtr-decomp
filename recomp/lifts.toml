@@ -338,6 +338,11 @@ spans = [{start = 0x918204, end = 0x91841c}]
 entries = []
 
 [[lift]]
+name = "wheel and surface particles and shared pickup sprite clocks"
+source = "src/race_effects.c"
+spans = [{start = 0x918994, end = 0x918ac8}]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

@@ -34,8 +34,52 @@ static uint8_t *memory(void *context, uint32_t address, uint32_t bytes)
     return (uint8_t *)context + address;
 }
 
+static bool check_dust(void)
+{
+    uint8_t dust[XTR_DUST_CARS * XTR_DUST_BANK_BYTES] = {0};
+    for (unsigned car = 0; car < XTR_DUST_CARS; ++car)
+        set_word(dust + car * XTR_DUST_BANK_BYTES, 0xffff);
+    set_word(dust, 2);
+    uint8_t *const short_lived = dust + 2 + 16, *const cyclic = short_lived + 16, *const airborne = cyclic + 16;
+    set_word(short_lived, 0xffff);
+    set_word(short_lived + 2, 600);
+    set_long(short_lived + 12, 100);
+    set_word(cyclic, 0xfff6);
+    set_word(cyclic + 2, 650);
+    set_long(cyclic + 12, 87);
+    set_word(airborne + 2, 700);
+    set_word(airborne + 6, 60);
+    set_word(airborne + 8, (uint16_t)-100);
+    set_long(airborne + 12, 93);
+    if (!xtr_tick_race_dust(dust, 105, 6) || word(short_lived + 10) != 2 ||
+        word(cyclic + 10) != 3 || word(airborne + 6) || word(airborne + 8) != (uint16_t)-137 ||
+        word(airborne + 10) != 2 || word(airborne + 18) != 0xffff || word(dust) != 2)
+        return false;
+    if (!xtr_tick_race_dust(dust, 108, 6) || word(cyclic + 2) ||
+        word(short_lived + 10) != 4 || word(dust) != 1)
+        return false;
+    if (!xtr_tick_race_dust(dust, 110, 6) || word(short_lived + 2) ||
+        !word(airborne + 2) || word(dust))
+        return false;
+    if (!xtr_tick_race_dust(dust, 113, 6) || word(airborne + 2) || word(dust) != 0xffff)
+        return false;
+
+    uint8_t *const next_car = dust + XTR_DUST_BANK_BYTES, *const falling = next_car + 2;
+    set_word(next_car, 0);
+    set_word(falling + 2, 800);
+    set_word(falling + 6, 250);
+    set_word(falling + 8, (uint16_t)-111);
+    set_long(falling + 12, 113);
+    if (!xtr_tick_race_dust(dust, 114, 0) || word(falling + 6) != 139 ||
+        word(falling + 8) != (uint16_t)-148 || word(next_car))
+        return false;
+    return xtr_tick_race_dust(dust, 115, 0) && word(next_car) == 0xffff &&
+           !word(falling + 2) && word(falling + 8) == (uint16_t)-185;
+}
+
 int main(void)
 {
+    if (!check_dust()) return EXIT_FAILURE;
     uint8_t ram[0x800] = {0};
     uint8_t slots[XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES] = {0};
     uint8_t *const a = slots + XTR_TRANSIENT_BYTES, *const b = slots + 3 * XTR_TRANSIENT_BYTES;
