@@ -1,6 +1,8 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
-#include "race_hud_abi.hpp"
+#include "native_frame_oracle.hpp"
+#include "race_ui_step.h"
+#include "race_hud.h"
 #include "race_setup_abi.hpp"
 #include "amiga_recomp/fragment_68020.hpp"
 
@@ -58,7 +60,7 @@ struct Fixture {
             cpu.a[i] = 0x692320 + 33137u * i;
         }
         cpu.a[7] = stack;
-        cpu.pc = xtr::race_hud_entry;
+        cpu.pc = XTR_UI_HUD;
         cpu.set_ccr(static_cast<u8>(seed & 31));
         runtime.push32(cpu, stop);
         return cpu;
@@ -137,8 +139,9 @@ void compare(Fixture& original, Fixture& native, const Example& e, unsigned seed
     auto actual = native.initialize_cpu(seed);
     for (unsigned i = 0; i < 16000 && expected.pc != stop; ++i) original.runtime.step_block(expected);
     check(expected.pc == stop, "Original HUD did not return");
-    check(xtr::update_race_hud(actual, native.memory), "C HUD rejected a valid fixture");
-    actual.pc = native.runtime.pop32(actual);
+    const XtrDisplayConfig display{.memory = native.memory};
+    const auto fault = run_native_frame(actual, [&](auto* frame) { return xtr_race_ui_step(frame, &display, 0, false); });
+    check(!fault.reason, "C HUD rejected a valid fixture");
     check(actual.pc == expected.pc && actual.ccr() == expected.ccr() && actual.a[4] == expected.a[4] &&
           actual.a[6] == expected.a[6] && actual.a[7] == expected.a[7] &&
           actual.d[6] == expected.d[6] && actual.d[7] == expected.d[7], "HUD caller handoff differs");
@@ -178,11 +181,12 @@ void verify_best_lap(Fixture& original, Fixture& native) {
             }
             auto a = original.initialize_cpu(count);
             auto b = native.initialize_cpu(count);
-            a.pc = b.pc = xtr::race_best_lap_strip_entry;
+            a.pc = b.pc = XTR_UI_BEST_LAP;
             for (unsigned i = 0; i < 2400 && a.pc != stop; ++i) original.runtime.step_block(a);
             check(a.pc == stop, "Original best lap did not return");
-            check(xtr::update_best_lap_strip(b, native.memory), "Best lap rejected a valid strip");
-            b.pc = native.runtime.pop32(b);
+            const XtrDisplayConfig display{.memory = native.memory};
+            const auto fault = run_native_frame(b, [&](auto* frame) { return xtr_race_ui_step(frame, &display, 0, false); });
+            check(!fault.reason, "Best lap rejected a valid strip");
             compare_cpu(a, b, "Best lap");
             compare_bytes(original, native, sample, summary, bytes);
             compare_bytes(original, native, sample, 0x8e146e, 5);

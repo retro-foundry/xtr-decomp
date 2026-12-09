@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
-#include "race_pause_abi.hpp"
+#include "native_frame_oracle.hpp"
+#include "race_ui_step.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <array>
@@ -105,15 +106,20 @@ void registers_match(const M68kState& original, const M68kState& native) {
         check(original.d[i] == native.d[i] && original.a[i] == native.a[i], "Pause scratch register mismatch");
 }
 
+void run_ui(Fixture& fixture, M68kState& cpu, u16 joystick = 0, bool fire = false) {
+    const XtrDisplayConfig display{.memory = fixture.memory};
+    const auto fault = run_native_frame(cpu, [&](auto* frame) { return xtr_race_ui_step(frame, &display, joystick, fire); });
+    check(!fault.reason, "Native race UI rejected an authored state");
+}
+
 void verify_input(Fixture& original, Fixture& native) {
     for (unsigned i = 0; i < 1024; ++i) {
         const u16 bits = static_cast<u16>(i);
         original.ports.joystick = bits;
-        auto expected = original.caller(xtr::race_pause_stick_entry, i);
-        auto actual = native.caller(xtr::race_pause_stick_entry, i);
+        auto expected = original.caller(XTR_UI_PAUSE_STICK, i);
+        auto actual = native.caller(XTR_UI_PAUSE_STICK, i);
         original.run(expected, [](u32 pc) { return pc == stop; });
-        xtr::decode_pause_stick(actual, bits);
-        actual.pc = native.runtime.pop32(actual);
+        run_ui(native, actual, bits);
         registers_match(expected, actual);
     }
 
@@ -133,14 +139,13 @@ void verify_input(Fixture& original, Fixture& native) {
                         native.prime(paused, wait, pending, key, held);
                         original.ports.joystick = joystick;
                         original.ports.fire = fire;
-                        auto expected = original.caller(xtr::race_key_entry, sample);
-                        auto actual = native.caller(xtr::race_key_entry, sample);
+                        auto expected = original.caller(XTR_UI_READ_KEY, sample);
+                        auto actual = native.caller(XTR_UI_READ_KEY, sample);
                         original.run(expected, [](u32 pc) {
                             return pc == stop || (pc >= 0x911e86 && pc < 0x918000) || (pc < 0x911dcc && pc != 0x8ddd3c &&
                                 !(pc > 0x8ddd3c && pc < 0x8ddd7e));
                         });
-                        const auto target = xtr::read_race_key(actual, native.memory, joystick, fire);
-                        actual.pc = target ? target : native.runtime.pop32(actual);
+                        run_ui(native, actual, joystick, fire);
                         if (expected.ccr() != actual.ccr() || expected.pc != actual.pc)
                             std::fprintf(stderr, "Sample %u pause %u joy %04x fire %u pending %04x key %02x last %02x: "
                                                 "target=%06x flags=%02x expected=%06x flags=%02x\n",
@@ -149,7 +154,7 @@ void verify_input(Fixture& original, Fixture& native) {
                         registers_match(expected, actual);
                         bytes_match(original, native, cooldown, 10);
                         ++sample;
-                        routed += target != 0;
+                        routed += actual.pc != stop;
                         edges += native.ram.peek16(edge) != 0;
                     }
     check(routed && edges, "No original pause routes or key edges exercised");
@@ -171,16 +176,16 @@ void verify_transitions(Fixture& original, Fixture& native) {
                     f->ram.write32(0x8e146a, 0xad614);
                 }
                 auto expected = original.caller(XTR_PAUSE_TOGGLE, toggles);
-                original.run(expected, [](u32 pc) { return pc == stop || pc == xtr::pause_open_entry || pc == 0x911f8e; });
+                original.run(expected, [](u32 pc) { return pc == stop || pc == XTR_UI_PAUSE_OPEN || pc == 0x911f8e; });
                 // Continue only the RAM save on standalone resume. Original hardware writes are outside this boundary.
                 if (expected.pc == 0x911f8e) {
                     expected.pc = 0x911f94;
                     original.run(expected, [](u32 pc) { return pc == 0x911f9e; });
                 }
-                const auto action = xtr_toggle_pause(native.memory);
-                check(action.edge == press && (expected.pc == stop ? action.action == XTR_PAUSE_NO_CHANGE :
-                      (action.active == saved && (expected.pc == xtr::pause_open_entry ? action.action == XTR_PAUSE_OPEN :
-                                                                                    action.action == XTR_PAUSE_RESUME))),
+                auto actual = native.caller(XTR_PAUSE_TOGGLE, toggles);
+                run_ui(native, actual);
+                const u32 boundary = expected.pc == 0x911f9e ? u32{XTR_UI_PAUSE_COLORS} : expected.pc;
+                check(actual.pc == boundary && (actual.pc == stop || static_cast<u16>(actual.d[0]) == saved),
                       "Pause toggle selected a different transition");
                 bytes_match(original, native, state, 4);
                 bytes_match(original, native, 0x91bf50, 2);
@@ -199,7 +204,9 @@ void verify_transitions(Fixture& original, Fixture& native) {
                 }
                 auto expected = original.caller(direction, pages);
                 original.run(expected, [](u32 pc) { return pc == stop || pc == 0x912868 || pc == 0x912908; });
-                xtr_change_pause_option(native.memory, direction);
+                auto actual = native.caller(direction, pages);
+                run_ui(native, actual);
+                check(actual.pc == stop, "Pause page switch did not resume the field");
                 bytes_match(original, native, XTR_PAUSE_PAGE, 6);
                 bytes_match(original, native, XTR_PAUSE_LEFT, 12);
                 ++pages;
@@ -211,7 +218,9 @@ void verify_transitions(Fixture& original, Fixture& native) {
         }
         auto expected = original.caller(XTR_PAUSE_EXIT, exits);
         original.run(expected, [](u32 pc) { return pc == stop; });
-        check(xtr_request_race_exit(native.memory) == (press != 0), "Incorrect debounced exit request");
+        auto actual = native.caller(XTR_PAUSE_EXIT, exits);
+        run_ui(native, actual);
+        check(actual.pc == stop && actual.z == !press, "Incorrect debounced exit request");
         bytes_match(original, native, 0x8e1506, 2);
         ++exits;
     }
@@ -221,17 +230,21 @@ void verify_transitions(Fixture& original, Fixture& native) {
         f->ram.write16(0x91f578, 0x54cd);
         f->ram.write16(0x91f57c, 0x79ef);
     }
-    auto opening = original.caller(xtr::pause_open_entry, 0);
+    auto opening = original.caller(XTR_UI_PAUSE_OPEN, 0);
     original.run(opening, [](u32 pc) { return pc == 0x91d522; });
-    xtr_open_pause_menu(native.memory);
+    auto active = native.caller(XTR_UI_PAUSE_OPEN, 0);
+    run_ui(native, active);
+    check(active.pc == stop, "Pause open did not resume the field");
     bytes_match(original, native, XTR_PAUSE_PAGE, 6);
     bytes_match(original, native, XTR_PAUSE_LEFT, 12);
     bytes_match(original, native, XTR_PAUSE_ROW, 2);
     bytes_match(original, native, 0x90cef0, 6);
     bytes_match(original, native, delay, 2);
-    auto restoring = original.caller(xtr::pause_colors_entry, 0);
-    original.run(restoring, [](u32 pc) { return pc == xtr::pause_rebuild_entry; });
-    xtr_restore_pause_colors(native.memory);
+    auto restoring = original.caller(XTR_UI_PAUSE_COLORS, 0);
+    original.run(restoring, [](u32 pc) { return pc == XTR_UI_PAUSE_REFRESH; });
+    auto colors = native.caller(XTR_UI_PAUSE_COLORS, 0);
+    run_ui(native, colors);
+    registers_match(restoring, colors);
     bytes_match(original, native, 0x91f574, 10);
     std::printf("%u pause transitions, %u page switches, %u exit checks and the palette round trip matched\n",
                 toggles, pages, exits);

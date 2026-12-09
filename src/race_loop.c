@@ -3,6 +3,7 @@
 #include "race_effect_tick.h"
 #include "race_match_control.h"
 #include "race_render_live.h"
+#include "race_ui_step.h"
 #include "race_field.h"
 
 enum {
@@ -14,7 +15,7 @@ enum {
     START_PHASE = 0x90ecc4, GREEN = 0xfffd, NOTICE_TIMER = 0x90fa0a, NOTICE_PLAYER = 0x90fa08,
     INPUT_POLL = 0x8e153c, INPUT_PERIOD = 0x8e153e, DRIVER_INPUTS = 0x912c26,
     EFFECT_COUNTER = 0x8e14c2, EFFECT_CLOCK = 0x8e14c6,
-    KEY_ENTRY = 0x911dcc, HUD_ENTRY = 0x91ddf2, LEGACY_DISPLAY_TOKEN = 0xdff000,
+    LEGACY_DISPLAY_TOKEN = 0xdff000,
 };
 
 static uint16_t read16(const XtrRaceLoop *l, uint32_t at) { return l->read16(l->context, at); }
@@ -43,7 +44,7 @@ void xtr_race_begin_render(const XtrRaceLoop *l)
 
     write16(l, READY, 0);
     logic(f, 16, 0);
-    phase(l, KEY_ENTRY, 0x91cc42);
+    phase(l, XTR_UI_READ_KEY, 0x91cc42);
     phase(l, XTR_RENDER_SNAPSHOT, 0x91cc46);
     phase(l, XTR_RENDER_VIEWPORTS, 0x91cc4c);
     f->a[0] = read32(l, PUBLISH_CALLBACK);
@@ -177,7 +178,7 @@ static void play_field(const XtrRaceLoop *l)
     compare_word(f, start, GREEN);
     if (start != GREEN) phase(l, XTR_MATCH_COUNTDOWN, 0x91d16c);
     stage(l, XTR_RACE_FIELD_PALETTE);
-    phase(l, HUD_ENTRY, 0x91d174);
+    phase(l, XTR_UI_HUD, 0x91d174);
     tick_notice(l);
 
     lo_word(&f->d[0], 3);

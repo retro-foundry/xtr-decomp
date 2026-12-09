@@ -25,7 +25,8 @@
 #include "race_hit_step.h"
 #include "race_car_tick.h"
 #include "race_recovery_update.h"
-#include "race_hud_abi.hpp"
+#include "race_ui_step.h"
+#include "race_hud.h"
 #include "race_sfx.h"
 #include "race_render_live.h"
 #include "race_progress.h"
@@ -42,8 +43,6 @@
 #include "setup_options_abi.hpp"
 #include "control_editor.h"
 #include "race_display.hpp"
-#include "race_pause.hpp"
-#include "race_pause_abi.hpp"
 #include "race_display_config.h"
 #include "menu_frontend_abi.hpp"
 #include "menu_text_abi.hpp"
@@ -407,13 +406,13 @@ public:
             << ",\"option\":" << ram_.peek16(0x90cee6)
             << ",\"countdown\":" << static_cast<std::int16_t>(ram_.peek16(0x90ecc4));
         if (std::getenv("XTR_TEST_PAUSE_TRACE")) {
-            out << ",\"page\":" << ram_.peek16(xtr::pause::page)
+            out << ",\"page\":" << ram_.peek16(XTR_PAUSE_PAGE)
                 << ",\"camera_height\":" << ram_.peek16(0x8e1436)
                 << ",\"horizon\":" << ram_.peek16(0x8e1438)
                 << ",\"frame_cap\":" << ram_.peek16(0x8e14b4)
                 << ",\"panorama\":" << static_cast<std::int16_t>(ram_.peek16(0x8e143a))
                 << ",\"dust\":" << static_cast<std::int16_t>(ram_.peek16(0x8dfa70))
-                << ",\"lap_times\":" << static_cast<std::int16_t>(ram_.peek16(xtr::pause::lap_times));
+                << ",\"lap_times\":" << static_cast<std::int16_t>(ram_.peek16(XTR_PAUSE_LAP_TIMES));
         }
         out << "}\n";
         if (!out) throw std::runtime_error("Could not write native Race telemetry " + path.string());
@@ -1406,7 +1405,7 @@ private:
         const auto display = display_config();
         require_effect_tick(xtr_display_prepare(&cpu_, &display));
         call(0x917fde);
-        call(xtr::race_hud_entry);
+        call(XTR_UI_HUD);
 
         cpu_.a[6] = 0xdff000;
         if (runtime_.read16(0x8e1414)) {
@@ -2067,45 +2066,6 @@ private:
         case XTR_RACE_LOOP_FRAME: acquire_race_frame(); return;
         case XTR_RACE_LOOP_BROKEN_RING: throw FatalError{"invalid XTR race buffer ring", cpu_.pc};
         case XTR_RACE_LOOP_NO_BOUNDARY: throw FatalError{"XTR Race did not reach a frame boundary", cpu_.pc};
-        }
-    }
-
-    void poll_race_key() {
-        const auto target = xtr::read_race_key(cpu_, race_effect_memory(), race_input_.joystick, race_input_.fire);
-        cpu_.pc = target ? target : pop_data32(runtime_, cpu_);
-    }
-
-    void dispatch_pause_option(u32 table) {
-        const auto memory = race_effect_memory();
-        u16 row;
-        const auto handler = xtr_pause_option(memory, table, &row);
-        if (handler == XTR_PAUSE_TOGGLE || handler == XTR_PAUSE_EXIT) {
-            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | row;
-            cpu_.a[0] = handler;
-            sem::logic_flags32(cpu_, handler);
-            cpu_.pc = handler;
-            return;
-        }
-        if (handler && xtr_change_pause_option(memory, handler) == XTR_PAUSE_REPROJECT)
-            require_effect_tick(xtr_display_build_projection(&cpu_, memory));
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
-    void toggle_pause() {
-        const auto change = xtr_toggle_pause(race_effect_memory());
-        if (change.action == XTR_PAUSE_NO_CHANGE) {
-            sem::logic_flags16(cpu_, change.edge);
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return;
-        }
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | change.active;
-        if (change.action == XTR_PAUSE_OPEN) {
-            cpu_.pc = xtr::pause_open_entry;
-        } else {
-            // The SDL field is already settled. There is no raster interrupt
-            // to poll or copper pointer to install before returning to play.
-            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | runtime_.read16(0x91b30a);
-            cpu_.pc = xtr::pause_colors_entry;
         }
     }
 
@@ -3414,11 +3374,6 @@ private:
                     [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); }))
                 throw FatalError{"invalid XTR countdown phase", cpu_.pc};
             return true;
-        case xtr::race_hud_entry:
-            if (!xtr::update_race_hud(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR race HUD roster", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
         case 0x91dbf6:
             require_effect_tick(xtr_effect_tick_palette(&cpu_, race_effect_memory(), race_palette_.data()));
             cpu_.pc = pop_data32(runtime_, cpu_);
@@ -3443,11 +3398,6 @@ private:
         case 0x914f88:
             if (!xtr_drive_emit_trail(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR car trail list", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case xtr::race_best_lap_strip_entry:
-            if (!xtr::update_best_lap_strip(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR best-lap summary strip", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x915646: case 0x916246:
@@ -3786,40 +3736,13 @@ private:
                 throw FatalError{"invalid XTR start signal or launch grid", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case xtr::race_pause_stick_entry:
-            xtr::decode_pause_stick(cpu_, race_input_.joystick);
-            cpu_.pc = runtime_.pop32(cpu_);
-            return true;
-        case xtr::race_key_entry: poll_race_key(); return true;
-        case 0x912732: case 0x9127a0:
-            xtr_select_pause_row(race_effect_memory(), cpu_.pc == 0x912732 ? -1 : 1);
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x912952: dispatch_pause_option(XTR_PAUSE_LEFT); return true;
-        case 0x912968: dispatch_pause_option(XTR_PAUSE_RIGHT); return true;
-        case 0x91297e: dispatch_pause_option(XTR_PAUSE_FIRE); return true;
-        case XTR_PAUSE_PREVIOUS: case XTR_PAUSE_NEXT:
-            xtr_change_pause_option(race_effect_memory(), cpu_.pc);
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case XTR_PAUSE_TOGGLE: toggle_pause(); return true;
-        case XTR_PAUSE_EXIT:
-            sem::logic_flags16(cpu_, xtr_request_race_exit(race_effect_memory()) ? 1 : 0);
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case xtr::pause_open_entry:
-            sem::logic_flags32(cpu_, xtr_open_pause_menu(race_effect_memory()));
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case xtr::pause_colors_entry:
-            xtr_restore_pause_colors(race_effect_memory());
-            cpu_.a[0] = 0x91f56a;
-            sem::logic_flags16(cpu_, runtime_.read16(0x91f57c));
-            cpu_.pc = xtr::pause_rebuild_entry;
-            return true;
-        case xtr::pause_rebuild_entry: {
+        case XTR_UI_PAUSE_STICK: case XTR_UI_READ_KEY: case XTR_UI_ROW_UP: case XTR_UI_ROW_DOWN:
+        case XTR_UI_OPTION_LEFT: case XTR_UI_OPTION_RIGHT: case XTR_UI_OPTION_FIRE:
+        case XTR_PAUSE_PREVIOUS: case XTR_PAUSE_NEXT: case XTR_PAUSE_TOGGLE: case XTR_PAUSE_EXIT:
+        case XTR_UI_PAUSE_OPEN: case XTR_UI_PAUSE_COLORS: case XTR_UI_PAUSE_REFRESH:
+        case XTR_UI_HUD: case XTR_UI_BEST_LAP: {
             const auto display = display_config();
-            require_effect_tick(xtr_display_refresh(&cpu_, &display));
+            require_effect_tick(xtr_race_ui_step(&cpu_, &display, race_input_.joystick, race_input_.fire));
             return true;
         }
         case XTR_RACE_RENDER_WAIT: {
