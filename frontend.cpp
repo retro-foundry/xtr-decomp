@@ -56,6 +56,7 @@
 #include "track_chunks.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
+#include "tracker.h"
 #include "race_display.hpp"
 #include "race_pause.hpp"
 #include "race_pause_abi.hpp"
@@ -247,7 +248,14 @@ public:
             std::printf("%u result exports, %u unfinished human drivers moved to the rear\n",
                         race_exports_, deferred_drivers_);
     }
-    xtr::RaceAudio::Field mix_audio() { return race_audio_.mix(ram_, race_started_); }
+    xtr::RaceAudio::Field mix_race_audio() { return race_audio_.mix(ram_, race_started_); }
+
+    xtr::RaceAudio::Field mix_music() {
+        static_assert(xtr::RaceAudio::sample_rate == XTR_MUSIC_RATE);
+        xtr::RaceAudio::Field pcm;
+        xtr_music_mix(&music_, pcm.data(), pcm.size() / 2);
+        return pcm;
+    }
 
     std::string course_name() const {
         std::string course;
@@ -5482,12 +5490,23 @@ private:
         case 0x87346c:
             art_.lap_record();
             break;
+        case 0x87452e: {
+            if (runtime_.read8(0x876598)) break; // Original low-memory music suppression.
+            const auto address = cpu_.d[0];
+            const auto bytes = runtime_.read32(0x8767ca);
+            if (!address || !bytes) break;
+            const auto* module = track_memory(address, bytes);
+            if (!xtr_music_start(&music_, module, bytes, 0, 0))
+                throw FatalError{"invalid XTR FrontEnd music module", address};
+            break;
+        }
+        case 0x874582:
+            xtr_music_stop(&music_);
+            break;
         case xtr::FrontendServices::exec_base - 0x27c: // No guest instruction cache.
         case 0x87b148: // Marker coordinates in the original sprite headers.
         case 0x870d8c: // Track preview title frame.
         case 0x9203c0: // Stop module DMA.
-        case 0x87452e: // FrontEnd module transport is still silent in the standalone player.
-        case 0x874582:
             break;
         case 0x9fb2dc:
             begin_race();
@@ -5513,6 +5532,7 @@ private:
     bool trace_items_ = false;
     xtr::RaceInput race_input_;
     xtr::RaceAudio race_audio_;
+    XtrMusic music_{};
     xtr::Palette race_palette_{};
     std::optional<xtr::LiveRaceDisplay> race_display_;
     std::vector<u8> race_frame_;
@@ -5654,7 +5674,10 @@ public:
             return;
         }
         playing_ = playing;
-        const auto field = frontend.mix_audio();
+        auto field = frontend.mix_race_audio();
+        const auto music = frontend.mix_music();
+        for (std::size_t i = 0; i < field.size(); ++i)
+            field[i] = static_cast<std::int16_t>(std::clamp(int(field[i]) + music[i], -32768, 32767));
         const int queued = SDL_GetAudioStreamQueued(stream_.get());
         // Bound latency even when the render loop catches up after a delay.
         if (queued < 0 || (queued <= static_cast<int>(2 * sizeof(field)) &&
@@ -5713,20 +5736,32 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     unsigned i = 0, race_presents = 0;
     std::optional<SdlView> view;
     if (present) view.emplace();
-    std::ofstream audio;
+    std::ofstream audio, music_audio;
     bool capture_tiles = std::getenv("XTR_TEST_TRACK_TILES") != nullptr;
     bool capture_sound_bank = std::getenv("XTR_TEST_COURSE_SOUND") != nullptr;
     const bool capture_projection = std::getenv("XTR_TEST_RACE_PROJECTION") != nullptr;
     const bool capture_setup = std::getenv("XTR_TEST_RACE_SETUP") != nullptr;
     const bool capture_fields = std::getenv("XTR_TEST_RACE_FIELDS") != nullptr;
-    unsigned audio_from{};
-    if (const auto* value = std::getenv("XTR_TEST_AUDIO_FROM")) {
-        audio_from = number(value);
-        if (audio_from <= start || audio_from > frames.back() || frames.back() - audio_from >= 650)
+    auto open_pcm = [&](const char* env, const char* file, std::ofstream& stream) {
+        const auto* value = std::getenv(env);
+        if (!value) return 0u;
+        const unsigned from = number(value);
+        if (from <= start || from > frames.back() || frames.back() - from >= 650)
             throw std::runtime_error("XTR PCM capture needs a replay window of at most 650 fields");
-        audio.open(output / "race-s16le.pcm", std::ios::binary);
-        if (!audio) throw std::runtime_error("Could not create XTR PCM capture");
-    }
+        stream.open(output / file, std::ios::binary);
+        if (!stream) throw std::runtime_error("Could not create XTR PCM capture");
+        return from;
+    };
+    const auto audio_from = open_pcm("XTR_TEST_AUDIO_FROM", "race-s16le.pcm", audio);
+    const auto music_from = open_pcm("XTR_TEST_MUSIC_FROM", "music-s16le.pcm", music_audio);
+    auto write_pcm = [](std::ofstream& stream, const xtr::RaceAudio::Field& pcm) {
+        std::array<u16, xtr::RaceAudio::Field{}.size()> bytes;
+        std::transform(pcm.begin(), pcm.end(), bytes.begin(), [](auto sample) {
+            return SDL_Swap16LE(static_cast<u16>(sample));
+        });
+        stream.write(reinterpret_cast<const char*>(bytes.data()), sizeof(bytes));
+        if (!stream) throw std::runtime_error("Could not write XTR PCM capture");
+    };
     for (unsigned field = start + 1; i < frames.size(); ++field) {
         const auto [first, past] = events.equal_range(field);
         for (auto event = first; event != past; ++event)
@@ -5755,15 +5790,12 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             frontend.save_race_lifecycle_witness(output / ("race-close-" + std::to_string(field) + ".bin"));
         }
         if (audio_from) {
-            const auto pcm = frontend.mix_audio();
-            if (field >= audio_from) {
-                std::array<u16, pcm.size()> bytes;
-                std::transform(pcm.begin(), pcm.end(), bytes.begin(), [](auto sample) {
-                    return SDL_Swap16LE(static_cast<u16>(sample));
-                });
-                audio.write(reinterpret_cast<const char*>(bytes.data()), sizeof(bytes));
-                if (!audio) throw std::runtime_error("Could not write XTR PCM capture");
-            }
+            const auto pcm = frontend.mix_race_audio();
+            if (field >= audio_from) write_pcm(audio, pcm);
+        }
+        if (music_from) {
+            const auto pcm = frontend.mix_music();
+            if (field >= music_from) write_pcm(music_audio, pcm);
         }
         const bool show = view && (!frontend.race_started() || frontend.race_paused() ||
                                    frontend.race_frames() != previous_frame);

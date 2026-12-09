@@ -36,11 +36,15 @@ target_compile_features(xtr_race_rules PUBLIC c_std_11)
 target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c
     src/menu_race.c src/menu_frontend.c src/menu_text.c src/menu_driver.c src/menu_preview.c
-    src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_startup.c src/track_chunks.c)
+    src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_startup.c src/track_chunks.c
+    src/tracker.c)
 target_compile_features(xtr_menu_rules PUBLIC c_std_11)
 target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(XTR_BUILD_TESTS)
   enable_testing()
+  add_executable(xtr_tracker_test tests/tracker.c)
+  target_link_libraries(xtr_tracker_test PRIVATE xtr_menu_rules)
+  add_test(NAME xtr_tracker COMMAND xtr_tracker_test "${CMAKE_CURRENT_SOURCE_DIR}/data/assets")
   add_executable(xtr_launch_input_test tests/launch_input.c)
   target_link_libraries(xtr_launch_input_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_launch_input COMMAND xtr_launch_input_test)

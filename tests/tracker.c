@@ -1,0 +1,96 @@
+#include "tracker.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(test) do { if (!(test)) { \
+    fprintf(stderr, "%s failed at line %d\n", #test, __LINE__); exit(1); \
+} } while (0)
+
+static uint8_t *load(const char *path, size_t *size)
+{
+    FILE *f = fopen(path, "rb");
+    CHECK(f && fseek(f, 0, SEEK_END) == 0);
+    long length = ftell(f);
+    CHECK(length > 0 && fseek(f, 0, SEEK_SET) == 0);
+    uint8_t *data = malloc((size_t)length);
+    CHECK(data && fread(data, 1, (size_t)length, f) == (size_t)length);
+    CHECK(fclose(f) == 0);
+    *size = (size_t)length;
+    return data;
+}
+
+static void inspect_theme(const char *path, unsigned ticks)
+{
+    size_t size;
+    uint8_t *data = load(path, &size);
+    XtrMusic music;
+    CHECK(xtr_music_start(&music, data, size, 0, 0));
+    for (unsigned t = 0; t < ticks; ++t) {
+        unsigned order = music.order, row = music.row;
+        xtr_music_tick(&music);
+        printf("%u %u %u %u %u", t + 1, music.tick, order, row, music.tempo);
+        for (unsigned c = 0; c < 4; ++c)
+            printf(" %u %u", music.voice[c].output_period, music.voice[c].volume);
+        puts("");
+    }
+    free(data);
+}
+
+static void catalogue(const char *assets)
+{
+    static const struct { const char *name; unsigned order; } modules[] = {
+        {"Mod.Theme", 0}, {"Mod.BrainForSale", 1}, {"mod.Dance", 25},
+        {"mod.Death-Lock", 0}, {"mod.Harlem", 0}, {"mod.Harsh", 1}, {"Mod.Jungle", 1},
+        {"mod.Psycho-Drain", 30}, {"mod.Rock", 1}, {"mod.Techno", 25}
+    };
+    for (unsigned i = 0; i < sizeof(modules) / sizeof(*modules); ++i) {
+        char path[1024];
+        int count = snprintf(path, sizeof(path), "%s/Modules/%s", assets, modules[i].name);
+        CHECK(count >= 0 && (size_t)count < sizeof(path));
+        size_t size;
+        uint8_t *data = load(path, &size);
+        XtrMusic a, b;
+        CHECK(!xtr_music_start(&a, data, 1083, 0, 0));
+        CHECK(!xtr_music_start(&a, data, size - 1, 0, 0));
+        CHECK(!xtr_music_start(&a, data, size, 128, 0));
+        unsigned muted = i == 0 ? 0 : 12;
+        CHECK(xtr_music_start(&a, data, size, modules[i].order, muted));
+        b = a;
+        unsigned audible = 0;
+        for (unsigned f = 0; f < 500; ++f) {
+            int16_t pcm[1920], split[1920];
+            xtr_music_mix(&a, pcm, 960);
+            xtr_music_mix(&b, split, 177);
+            xtr_music_mix(&b, split + 354, 783);
+            CHECK(memcmp(pcm, split, sizeof(pcm)) == 0);
+            for (unsigned j = 0; j < 1920; ++j) audible += pcm[j] != 0;
+            CHECK(a.playing && a.order < a.orders && a.row < 64);
+            CHECK(a.order == b.order && a.row == b.row && a.tick == b.tick);
+        }
+        CHECK(audible > 100000);
+        if (i == 0) {
+            CHECK(xtr_music_start(&a, data, size, 0, 0));
+            for (unsigned t = 0; t < 5; ++t) xtr_music_tick(&a);
+            CHECK(a.tick == 5 && a.row == 0);
+            xtr_music_tick(&a);
+            CHECK(a.tick == 0 && a.row == 1);
+            CHECK(a.voice[0].output_period == 508 && a.voice[0].volume == 53);
+        }
+        xtr_music_stop(&a);
+        int16_t pcm[12];
+        memset(pcm, 0xff, sizeof(pcm));
+        xtr_music_mix(&a, pcm, 6);
+        for (unsigned j = 0; j < 12; ++j) CHECK(pcm[j] == 0);
+        free(data);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    CHECK(argc == 2 || argc == 3);
+    if (argc == 3) inspect_theme(argv[1], (unsigned)strtoul(argv[2], NULL, 10));
+    else catalogue(argv[1]);
+    return 0;
+}

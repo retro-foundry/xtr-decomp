@@ -9,6 +9,25 @@ from the canonical Road Circuit layout.
 The builder also checks direct branches into lifted ranges against their
 declared entries. Indirect entries remain covered by playback.
 
+## FrontEnd tracker music
+
+`src/tracker.c` replaces the FrontEnd MOD transport and player at
+`$87452e..$87544e`. It reads the bundled four-voice module, runs the
+original order, row and tick sequence, and mixes the original samples
+into 48 kHz stereo. The finetune table, tick divisor and left/right
+pairing come from the original player. The remaining FrontEnd still
+loads and owns the module in its existing buffer. There is no CIA or
+Paula requirement for playback.
+
+The original main-menu restart matched 45 rows, 270 ticks and 1,056
+pitch/volume values. A headless SDL replay captured both sides of the
+title/menu restart. Road Circuit had no residual theme in 641 fields,
+and the full Cup comparison matched all 1,161 requested gameplay,
+frame and effects-PCM artifacts. All 60 tests passed. The comparison
+does not claim identical analog filter or sub-field playback. The
+in-race soundtrack transport is still missing. The main fragment fell
+from 3,576 to 3,092 translated blocks.
+
 ## Cold FrontEnd and title
 
 `src/frontend_startup.c` owns the startup defaults and preference
@@ -35,8 +54,8 @@ The standalone fragment fell from 4,565 to 3,576 translated blocks.
 the bundled Cup and Season schedules, all 80 vehicle presets, and the module
 names and start patterns. It retains the big-endian table layout expected
 by the remaining callers. File reads use the host filesystem without the
-original stream handles, scanner or temporary guest RAM. This loads the
-music catalogue but does not implement music playback.
+original stream handles, scanner or temporary guest RAM. The race module
+catalogue remains separate from its playback transport.
 
 Both the bundled files and edited catalogue inputs matched all 31,156
 bytes of live table memory against the original code. The bundled result
@@ -1063,7 +1082,7 @@ race recovery regressions also passed. The main fragment fell from
 ## Still translated
 
 Most of the FrontEnd and some Race services, legacy display paths,
-Championship progression, and music logic still use original recompiled
+Championship progression, and the in-race music transport still use original recompiled
 blocks. Each can move independently as its data and call boundaries
 are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run

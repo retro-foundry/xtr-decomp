@@ -1,0 +1,47 @@
+#ifndef XTR_TRACKER_H
+#define XTR_TRACKER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { XTR_MUSIC_RATE = 48000, XTR_MUSIC_VOICES = 4 };
+
+typedef struct {
+    size_t offset;
+    unsigned length, loop_start, loop_length, finetune, volume;
+} XtrMusicSample;
+
+typedef struct {
+    unsigned instrument, sample_start, sample_length, offset_memory;
+    unsigned period, output_period, volume, target, slide_speed;
+    unsigned command, parameter, note, loop_row, loop_count;
+    unsigned vibrato, vibrato_phase;
+    unsigned playing_start, playing_length, reload_start, reload_length;
+    uint64_t phase, step;
+} XtrMusicVoice;
+
+typedef struct {
+    const uint8_t *module;
+    XtrMusicSample sample[32];
+    XtrMusicVoice voice[XTR_MUSIC_VOICES];
+    unsigned orders, order, row, tick, speed, tempo;
+    unsigned muted;
+    int64_t tick_clock;
+    bool playing;
+} XtrMusic;
+
+/* The caller owns the immutable module for the duration of playback. */
+bool xtr_music_start(XtrMusic *, const uint8_t *, size_t, unsigned order, unsigned muted);
+void xtr_music_stop(XtrMusic *);
+void xtr_music_tick(XtrMusic *);
+void xtr_music_mix(XtrMusic *, int16_t *interleaved, size_t frames);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
