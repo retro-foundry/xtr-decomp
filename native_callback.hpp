@@ -1,7 +1,7 @@
 #pragma once
 
 #include "native_storage.h"
-#include "native_words.h"
+#include "callback_state.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -32,21 +32,10 @@ using FatalError = arecomp::FatalError;
 #else
 // Arguments and continuations of the lifted callbacks. No CPU execution,
 // exception vectors, cycle counters or chipset registers are modelled here.
-struct CallbackFrame {
-    u32 d[8]{}, a[8]{}, pc{};
-    u8 x{}, n{}, z{}, v{}, c{};
-
-    [[nodiscard]] u8 ccr() const noexcept {
-        return (x ? XTR_FLAG_EXTEND : 0) | (n ? XTR_FLAG_NEGATIVE : 0) | (z ? XTR_FLAG_ZERO : 0) |
-               (v ? XTR_FLAG_OVERFLOW : 0) | (c ? XTR_FLAG_CARRY : 0);
-    }
-    void set_ccr(u8 flags) noexcept {
-        x = (flags & XTR_FLAG_EXTEND) != 0;
-        n = (flags & XTR_FLAG_NEGATIVE) != 0;
-        z = (flags & XTR_FLAG_ZERO) != 0;
-        v = (flags & XTR_FLAG_OVERFLOW) != 0;
-        c = (flags & XTR_FLAG_CARRY) != 0;
-    }
+struct CallbackFrame : XtrCallbackState {
+    CallbackFrame() noexcept : XtrCallbackState{} {}
+    [[nodiscard]] u8 ccr() const noexcept { return xtr_callback_flags(this); }
+    void set_ccr(u8 flags) noexcept { xtr_callback_set_flags(this, flags); }
 };
 
 struct MemoryFault { u32 address; bool read; };

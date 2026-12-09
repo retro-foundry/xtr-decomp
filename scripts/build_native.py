@@ -145,7 +145,7 @@ def build_native(args):
              'xtr_race_sprite_art_test', 'xtr_race_standings_test',
              'xtr_race_checkpoints_test', 'xtr_race_results_test', 'xtr_race_export_test',
              'xtr_race_setup_test', 'xtr_race_heap_test', 'xtr_race_lifecycle_test',
-             'xtr_race_field_test', 'xtr_race_palette_test', 'xtr_race_object_motion_test',
+             'xtr_race_field_test', 'xtr_race_loop_test', 'xtr_race_palette_test', 'xtr_race_object_motion_test',
              'xtr_race_effects_test', 'xtr_native_callback_oracle_test', 'xtr_projectile_oracle_test', 'xtr_item_oracle_test',
              'xtr_arena_oracle_test', 'xtr_track_contact_oracle_test', 'xtr_car_motion_oracle_test',
              'xtr_control_scan_oracle_test', 'xtr_start_signal_oracle_test', 'xtr_hud_oracle_test',

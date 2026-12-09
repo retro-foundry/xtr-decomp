@@ -25,7 +25,7 @@
 #include "race_setup_abi.hpp"
 #include "race_heap.h"
 #include "race_lifecycle.h"
-#include "race_field.h"
+#include "race_loop.h"
 #include "race_palette.h"
 #include "race_object_motion.h"
 #include "race_effects.h"
@@ -2573,127 +2573,6 @@ private:
         until(continuation, 1500000);
     }
 
-    void start_race_render_field() {
-        const auto ready = runtime_.read16(0x8e14ae);
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | ready;
-        sem::logic_flags16(cpu_, ready);
-        if (!ready) return;
-
-        runtime_.write16(0x8e14ae, 0);
-        sem::logic_flags16(cpu_, 0);
-        race_phase(xtr::race_key_entry, 0x91cc42);
-        race_phase(0x91cfae, 0x91cc46); // Snapshot the updated camera and cars.
-        race_phase(0x90fd08, 0x91cc4c); // Draw the indexed frame.
-        cpu_.a[0] = runtime_.read32(0x8e1444);
-        push_data32(runtime_, cpu_, 0x91cc54);
-        cpu_.pc = cpu_.a[0]; // Yield the completed chunky field to SDL.
-    }
-
-    void resume_after_race_publication() {
-        const auto done = runtime_.read16(0x8e1506);
-        switch (xtr_race_after_publication(done != 0)) {
-        case XTR_FIELD_WAIT:
-            sem::logic_flags16(cpu_, done);
-            cpu_.pc = xtr::race_field_wait;
-            return;
-        case XTR_FIELD_RETURN:
-            cpu_.d[1] &= 0xffff0000u;
-            cpu_.a[0] = runtime_.read32(0x8e1f60);
-            const auto status = runtime_.read16(cpu_.a[0] + 0x60);
-            sem::cmp16(cpu_, status, 2);
-            if (status == 2) {
-                runtime_.write16(cpu_.a[0] + 0x60, 0);
-                sem::logic_flags16(cpu_, 0);
-            }
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return;
-        }
-    }
-
-    void finish_race_publication() {
-        // Preserve the logical ring and the frame-ready handshake without a
-        // plane destination or a second, chipset-driven display thread.
-        const u16 queued = runtime_.read16(0x902340), drawing = runtime_.read16(0x902342);
-        XtrRaceRing ring;
-        if (!xtr_race_publish_buffers(queued, drawing, &ring))
-            throw FatalError{"invalid XTR race buffer ring", cpu_.pc};
-        runtime_.write16(0x8e145c, ring.shown);
-        runtime_.write16(0x8e14a6, 0);
-        runtime_.write16(0x902342, ring.drawing);
-        runtime_.write32(0x902344, runtime_.read32(0x902230 + 4 * ring.drawing));
-        runtime_.write16(0x902340, ring.queued);
-        cpu_.a[6] = 0xdff000;
-        cpu_.pc = runtime_.pop32(cpu_);
-    }
-
-    void tick_race_cadence(bool playing) {
-        XtrRaceCadence cadence{
-            runtime_.read16(0x8e14b0), runtime_.read16(0x8e14ae), runtime_.read16(0x8e14a6),
-            runtime_.read16(0x8e14aa), runtime_.read16(0x8e145c), runtime_.read16(0x8e145e),
-        };
-        const auto cap = runtime_.read16(0x8e14b4);
-        const auto before = cadence;
-        const auto action = xtr_race_cadence_tick(&cadence, cap, playing);
-        runtime_.write16(0x8e14b0, cadence.elapsed);
-        if (action == XTR_CADENCE_WAIT_CAP) {
-            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | cadence.elapsed;
-            cpu_.x = before.elapsed == 0xffff;
-            sem::cmp16(cpu_, cadence.elapsed, cap);
-            return;
-        }
-        runtime_.write16(0x8e14ae, cadence.ready);
-        if (action == XTR_CADENCE_WAIT_DISPLAY) {
-            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | cadence.busy;
-            cpu_.x = before.ready == 0xffff;
-            sem::logic_flags16(cpu_, cadence.busy);
-            return;
-        }
-        runtime_.write16(0x8e145e, cadence.latched);
-        runtime_.write16(0x8e14a6, cadence.busy);
-        if (playing) runtime_.write16(0x8e14aa, cadence.frames);
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | cadence.shown;
-        cpu_.d[1] = runtime_.read32(0x902224 + 4u * sign_extend_16(cadence.shown));
-        cpu_.x = (playing ? before.frames : before.ready) == 0xffff;
-        sem::logic_flags16(cpu_, 0);
-    }
-
-    void tick_race_notice_timer() {
-        auto timer = runtime_.read16(0x90fa0a);
-        sem::logic_flags16(cpu_, timer);
-        if (!timer) return;
-        const auto action = xtr_race_notice_tick(&timer);
-        runtime_.write16(0x90fa0a, timer);
-        cpu_.x = false;
-        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | 6;
-        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | 9;
-        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | 1;
-        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | runtime_.read16(0x90fa08);
-        const auto phase = timer & 15u;
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | phase;
-        if (phase) sem::cmp16(cpu_, phase, 8);
-        else sem::logic_flags16(cpu_, 0);
-        if (action == XTR_NOTICE_SHOW) race_phase(0x91ca64, 0x91d1aa);
-        if (action == XTR_NOTICE_HIDE) race_phase(0x91cad0, 0x91d1b0);
-    }
-
-    void poll_live_race_controls() {
-        auto remaining = runtime_.read16(0x8e153c);
-        sem::sub<16>(cpu_, remaining, 1);
-        const bool sample = xtr_race_control_poll(&remaining, runtime_.read16(0x8e153e));
-        runtime_.write16(0x8e153c, remaining);
-        if (sample) {
-            sem::logic_flags16(cpu_, remaining);
-            cpu_.a[6] = 0xdff000;
-            race_phase(0x911a8a, 0x91d22e);
-            const auto linked = runtime_.read16(0x8e1414);
-            sem::logic_flags16(cpu_, linked);
-            if (linked) {
-                cpu_.a[6] = 0xdff000;
-                race_phase(0x91bd68, 0x91d240);
-            }
-        }
-    }
-
     void animate_course_palette() {
         const auto course = runtime_.read32(0x8e1fa2);
         const auto count = runtime_.read16(course + 0xa4);
@@ -2891,92 +2770,55 @@ private:
         cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
-    void update_race_simulation() {
-        const auto paused = runtime_.read16(0x8e151c);
-        const bool playing = paused != 1;
-        // Reserve the same scratch save area while calling the remaining
-        // translated rules. SDL supplies fields, not an Amiga interrupt.
-        for (int i = 5; i >= 0; --i) push_data32(runtime_, cpu_, cpu_.a[i]);
-        for (int i = 7; i >= 1; --i) push_data32(runtime_, cpu_, cpu_.d[i]);
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | paused;
-        sem::cmp16(cpu_, paused, 1);
-
-        if (playing) {
-            cpu_.d[1] = 1;
-            tick_race_cadence(true);
-            const auto phase = runtime_.read16(0x90ecc4);
-            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | phase;
-            sem::cmp16(cpu_, phase, 0xfffd);
-            if (phase != 0xfffd)
-                race_phase(0x91c726, 0x91d16c);
-            animate_course_palette();
-            race_phase(xtr::race_hud_entry, 0x91d174);
-            tick_race_notice_timer();
-
-            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | 3;
-            sem::logic_flags16(cpu_, 3);
-            race_phase(0x91cd50, 0x91d1b8);
-            const auto draw = static_cast<u16>(cpu_.d[0]);
-            if (!draw)
-                runtime_.write32(0x8e14c2, sem::add<32>(cpu_, runtime_.read32(0x8e14c2), 1));
-            if (static_cast<std::int16_t>(draw) < 3)
-                runtime_.write32(0x8e14c6, sem::add<32>(cpu_, runtime_.read32(0x8e14c6), 1));
-            draw_race_effect_slot();
-            animate_course_objects();
-            animate_race_transients();
-            race_phase(0x91841c, 0x91d210); // Projectile and dust effects.
-            poll_live_race_controls();
-            cpu_.d[6] = runtime_.read32(0x912c26);
-            sem::logic_flags32(cpu_, cpu_.d[6]);
-            race_phase(0x913548, 0x91d24c);
-
-            const auto start = runtime_.read16(0x90ecc4);
-            sem::logic_flags16(cpu_, start);
-            if (static_cast<std::int16_t>(start) > 0)
-                race_phase(0x91c926, 0x91d258);
-            else
-                race_phase(0x915224, 0x91d260); // Car and AI simulation.
-            tick_race_results();
-            cpu_.a[6] = 0xdff000;
-            race_phase(0x91fdb6, 0x91d434);
-            race_phase(0x91ddb6, 0x91d438);
-        } else {
-            const auto debounce = runtime_.read16(0x912c18);
-            sem::logic_flags16(cpu_, debounce);
-            if (debounce) runtime_.write16(0x912c18, sem::sub<16>(cpu_, debounce, 1));
-            cpu_.d[1] = 0;
-            tick_race_cadence(false);
-            const auto linked = runtime_.read16(0x8e1414);
-            sem::logic_flags16(cpu_, linked);
-            if (linked) {
-                cpu_.a[6] = 0xdff000;
-                race_phase(0x91be8e, 0x91d476);
-            }
-            race_phase(0x91fdb6, 0x91d47c); // Keep sound advancing while the race is paused.
-        }
-        for (unsigned i = 1; i < 8; ++i) cpu_.d[i] = pop_data32(runtime_, cpu_);
-        for (unsigned i = 0; i < 6; ++i) cpu_.a[i] = pop_data32(runtime_, cpu_);
+    XtrRaceLoop race_loop() {
+        return {
+            this, &cpu_,
+            [](void* ctx, u32 at) { return static_cast<Frontend*>(ctx)->runtime_.read16(at); },
+            [](void* ctx, u32 at) { return static_cast<Frontend*>(ctx)->runtime_.read32(at); },
+            [](void* ctx, u32 at, u16 v) { static_cast<Frontend*>(ctx)->runtime_.write16(at, v); },
+            [](void* ctx, u32 at, u32 v) { static_cast<Frontend*>(ctx)->runtime_.write32(at, v); },
+            [](void* ctx, u32 address) {
+                auto& front = *static_cast<Frontend*>(ctx);
+                push_data32(front.runtime_, front.cpu_, address);
+            },
+            [](void* ctx, bool packed) {
+                auto& front = *static_cast<Frontend*>(ctx);
+                return packed ? pop_data32(front.runtime_, front.cpu_) : front.runtime_.pop32(front.cpu_);
+            },
+            [](void* ctx, u32 entry, u32 resume) { static_cast<Frontend*>(ctx)->race_phase(entry, resume); },
+            [](void* ctx, XtrRaceFieldStage stage) {
+                auto& front = *static_cast<Frontend*>(ctx);
+                switch (stage) {
+                case XTR_RACE_FIELD_PALETTE: front.animate_course_palette(); break;
+                case XTR_RACE_FIELD_EFFECT_SLOT: front.draw_race_effect_slot(); break;
+                case XTR_RACE_FIELD_COURSE_OBJECTS: front.animate_course_objects(); break;
+                case XTR_RACE_FIELD_TRANSIENTS: front.animate_race_transients(); break;
+                case XTR_RACE_FIELD_RESULTS: front.tick_race_results(); break;
+                }
+            },
+            [](void* ctx, u8 controls, bool fire) {
+                auto& front = *static_cast<Frontend*>(ctx);
+                front.race_input_.set(controls & 4, controls & 8, controls & 1, controls & 2, fire);
+                xtr_publish_race_keyboard(front.race_effect_memory(), front.input_.key, XTR_CONTROL_KEYS,
+                                          (controls & escape_key) != 0);
+            },
+            [](void* ctx) {
+                auto& front = *static_cast<Frontend*>(ctx);
+                return !front.race_started_ && front.tick_boundary();
+            },
+            [](void* ctx) { static_cast<Frontend*>(ctx)->step(); },
+        };
     }
 
     void advance_race(u8 controls) {
-        if (cpu_.pc == xtr::race_publish) finish_race_publication();
-        const bool fire = controls & 16;
-        if (!fire) awaiting_race_release_ = false;
-        race_input_.set(controls & 4, controls & 8, controls & 1, controls & 2,
-                        fire && !awaiting_race_release_);
-        xtr_publish_race_keyboard(race_effect_memory(), input_.key, XTR_CONTROL_KEYS, (controls & escape_key) != 0);
-        const auto foreground = cpu_;
-        cpu_.pc = 0x91d144;
-        cpu_.a[6] = 0xdff000;
-        update_race_simulation();
-        cpu_ = foreground;
-        for (unsigned limit = 1000000; cpu_.pc != xtr::race_publish; --limit) {
-            if (!race_started_ && tick_boundary()) return;
-            if (cpu_.pc == xtr::race_field_wait && !runtime_.read16(0x8e14ae)) return;
-            if (!limit) throw FatalError{"XTR Race did not reach a frame boundary", cpu_.pc};
-            step();
+        const auto loop = race_loop();
+        switch (xtr_race_advance(&loop, controls, &awaiting_race_release_)) {
+        case XTR_RACE_LOOP_WAIT:
+        case XTR_RACE_LOOP_MENU: return;
+        case XTR_RACE_LOOP_FRAME: acquire_race_frame(); return;
+        case XTR_RACE_LOOP_BROKEN_RING: throw FatalError{"invalid XTR race buffer ring", cpu_.pc};
+        case XTR_RACE_LOOP_NO_BOUNDARY: throw FatalError{"XTR Race did not reach a frame boundary", cpu_.pc};
         }
-        acquire_race_frame();
     }
 
     void poll_race_key() {
@@ -5862,15 +5704,22 @@ private:
             fill_gradient_scratch();
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case xtr::race_field_wait:
-            start_race_render_field();
+        case XTR_RACE_RENDER_WAIT: {
+            const auto loop = race_loop();
+            xtr_race_begin_render(&loop);
             return true;
-        case 0x91cc54:
-            resume_after_race_publication();
+        }
+        case XTR_RACE_RENDER_RESUME: {
+            const auto loop = race_loop();
+            xtr_race_resume_render(&loop);
             return true;
-        case xtr::race_publish:
-            finish_race_publication();
+        }
+        case XTR_RACE_FRAME_PUBLISHED: {
+            const auto loop = race_loop();
+            if (!xtr_race_finish_publication(&loop))
+                throw FatalError{"invalid XTR race buffer ring", cpu_.pc};
             return true;
+        }
         case 0x91cb78:
             enter_race_scene();
             return true;

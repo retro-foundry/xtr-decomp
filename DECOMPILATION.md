@@ -1459,3 +1459,18 @@ garage and Cup-award replays matched 2,297 fields. The retained
 original title and menu navigation and driver checks passed their
 qualified regions. The Cup and picker layouts matched all 25,600
 panel pixels per checked field.
+
+## Native C race field loop
+
+`src/race_loop.c` now owns the live simulation and foreground field
+schedule. Input edges, the frame cap, buffer publication, countdown,
+playing and paused stages, and the race-to-menu return are decided in
+C. The remaining C++ callbacks supply checked data access and individual
+game stages. They share the existing call and continuation layout, now
+declared as a C-compatible frame.
+
+All 72 tests passed. Five paired replays matched 3,037 fields, including
+pre-green pause/resume, Turbo Nutter pause, four-player split-screen,
+Season and Death Match. The original Road Circuit and Kiwi Space Port
+opening indices still match. A full Tortoise Cup produced 13,222 race
+frames and the same trophy and title images.

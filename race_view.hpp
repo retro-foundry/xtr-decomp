@@ -2,13 +2,14 @@
 
 #include "native_callback.hpp"
 #include "chunky.hpp"
+#include "race_loop.h"
 #include "race_view_pose.h"
 #include <algorithm>
 
 namespace xtr {
 // Addresses in the canonical Race placement used by both standalone targets.
-inline constexpr abi::u32 race_publish = 0x91cd90;
-inline constexpr abi::u32 race_field_wait = 0x91cc2c;
+inline constexpr abi::u32 race_publish = XTR_RACE_FRAME_PUBLISHED;
+inline constexpr abi::u32 race_field_wait = XTR_RACE_RENDER_WAIT;
 
 #ifdef XTR_REFERENCE_CALLBACKS
 inline std::span<const std::uint8_t> live_road_bytes(const abi::HostStorage& ram) {
