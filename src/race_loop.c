@@ -1,5 +1,6 @@
 #include "race_loop.h"
 #include "race_car_tick.h"
+#include "race_effect_tick.h"
 #include "race_match_control.h"
 #include "race_field.h"
 
@@ -187,7 +188,7 @@ static void play_field(const XtrRaceLoop *l)
     stage(l, XTR_RACE_FIELD_EFFECT_SLOT);
     stage(l, XTR_RACE_FIELD_COURSE_OBJECTS);
     stage(l, XTR_RACE_FIELD_TRANSIENTS);
-    phase(l, 0x91841c, 0x91d210);
+    phase(l, XTR_EFFECT_PROJECTILE_FIELD, 0x91d210);
     poll_controls(l);
     f->d[6] = read32(l, DRIVER_INPUTS);
     logic(f, 32, f->d[6]);

@@ -372,9 +372,9 @@ bool xtr_weapon_step(XtrCallbackState *f, XtrEffectMemory m, uint32_t entry)
         return fire_single_item(f, m, (uint16_t)f->d[3]);
     case XTR_WEAPON_HOMING: return fire_homing(f, m);
     case XTR_WEAPON_PLANTED: return planted_item(f, m);
-    case XTR_WEAPON_MASS: return timed_item(f, m, 5);
+    case XTR_WEAPON_SHIELD: return timed_item(f, m, 5);
     case XTR_WEAPON_BOOST: return timed_item(f, m, 6);
-    case XTR_WEAPON_SHIELD: return timed_item(f, m, 8);
+    case XTR_WEAPON_CAMOUFLAGE: return timed_item(f, m, 8);
     case XTR_WEAPON_JUMP:
         xtr_start_item_jump(m, f->a[4]);
         f->d[0] = 0;

@@ -19,8 +19,9 @@
 #include "race_heap.h"
 #include "race_lifecycle.h"
 #include "race_loop.h"
-#include "race_palette.h"
+#include "race_effect_tick.h"
 #include "race_object_motion.h"
+#include "race_palette.h"
 #include "race_effects.h"
 #include "race_weapon_step.h"
 #include "race_hit_step.h"
@@ -2179,7 +2180,7 @@ private:
         bind_race_raster();
         rebuild_road_projection();
         fill_gradient_scratch();
-        animate_course_palette();
+        require_effect_tick(xtr_effect_tick_palette(&cpu_, race_effect_memory(), race_palette_.data()));
 
         runtime_.write16(0x8e1538, 0);
         sem::logic_flags16(cpu_, 0);
@@ -2559,52 +2560,8 @@ private:
         until(continuation, 1500000);
     }
 
-    void animate_course_palette() {
-        const auto course = runtime_.read32(0x8e1fa2);
-        const auto count = runtime_.read16(course + 0xa4);
-        if (count > 8)
-            throw FatalError{"invalid XTR course palette range count", course + 0xa4};
-        if (count) {
-            const auto source = runtime_.read32(course + 0x78) + 4u * XTR_COURSE_PALETTE_FIRST;
-            const auto* authored = track_memory(source, XTR_COURSE_PALETTE_SIZE * 4);
-            for (unsigned i = 0; i < count; ++i) {
-                const auto range = runtime_.read32(course + 0x84 + 4u * i);
-                const auto bytes = runtime_.read32(course + 0x17a + 4u * i);
-                if (xtr_course_palette_tick(track_memory(range, bytes), bytes, authored,
-                                           race_palette_.data() + XTR_COURSE_PALETTE_FIRST) == XTR_PALETTE_INVALID)
-                    throw FatalError{"invalid XTR course palette animation range", range};
-            }
-        }
-        // The next legacy stage still receives the display base in A6.
-        cpu_.a[6] = 0xdff000;
-    }
-
-    void animate_course_objects() {
-        const auto last = runtime_.read16(0x902348);
-        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | last;
-        if (last & 0x8000u) return; // No prototypes means no course shapes to tick.
-        if (last >= 6) throw FatalError{"invalid XTR course prototype count", 0x902348};
-        const auto prototypes = runtime_.read32(0x90234a);
-        for (unsigned i = 0; i <= last; ++i) {
-            const auto object = prototypes + XTR_COURSE_PROTOTYPE_BYTES * i;
-            const auto tick = xtr_tick_course_prototype(track_memory(object, XTR_COURSE_PROTOTYPE_BYTES), cpu_.x);
-            cpu_.d[0] = (tick.height_register_reset ? 0u : cpu_.d[0] & 0xffff0000u) | tick.height;
-            if (tick.secondary_written) cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | tick.secondary_word;
-            cpu_.x = tick.carry;
-        }
-
-        cpu_.a[0] = runtime_.read32(0x90234e);
-        for (unsigned i = 0; i < 6; ++i) {
-            cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | (5u - i);
-            const auto shape = cpu_.a[1] = runtime_.read32(cpu_.a[0]);
-            cpu_.a[0] += 4;
-            if (!shape) return;
-            const auto tick = xtr_tick_course_shape(track_memory(shape, XTR_COURSE_SHAPE_HEADER_BYTES));
-            if (tick.action != XTR_SHAPE_WAIT)
-                cpu_.d[0] = (tick.action == XTR_SHAPE_WRAP ? 0u : cpu_.d[0] & 0xffff0000u) | tick.frame;
-            cpu_.x = tick.carry;
-        }
-        cpu_.d[7] |= 0xffffu;
+    static void require_effect_tick(XtrEffectFault fault) {
+        if (fault.reason) throw FatalError{fault.reason, fault.address};
     }
 
     XtrEffectMemory race_effect_memory() {
@@ -2630,145 +2587,6 @@ private:
         };
     }
 
-    void animate_race_transients() {
-        constexpr u32 slots = 0x904484;
-        const auto active = runtime_.read16(0x904482);
-        if (active & 0x8000u) return;
-        const auto memory = race_effect_memory();
-        XtrTransientState state{active, runtime_.read16(0x9047e6), 0, 0, 0};
-        if (!xtr_tick_transient_effects(memory, &state, track_memory(slots, XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES)))
-            throw FatalError{"invalid XTR transient sprite list", slots};
-        runtime_.write16(0x904482, state.active_last);
-        runtime_.write16(0x9047e6, state.object_last);
-        cpu_.a[0] = memory.vectors;
-        cpu_.a[1] = slots + XTR_TRANSIENT_BYTES * state.visited;
-        cpu_.a[5] = state.last_object;
-        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | state.last_kind;
-        cpu_.d[6] |= 0xffffu;
-    }
-
-    static constexpr u32 projectile_count = 0x903558, projectile_slots = 0x90355a, projectile_step_end = 0x91891a;
-
-    void expire_race_projectile() {
-        const auto previous = runtime_.read16(projectile_count);
-        cpu_.a[1] = xtr_retire_projectile(track_memory(cpu_.a[2], XTR_PROJECTILE_BYTES),
-                                         track_memory(projectile_count, 2));
-        sem::sub<16>(cpu_, previous, 1);
-        if (!xtr_projectile_spawn(&cpu_, race_effect_memory(), XTR_PROJECTILE_BURST))
-            throw FatalError{"invalid XTR projectile burst list", cpu_.a[2]};
-        cpu_.pc = projectile_step_end;
-    }
-
-    void finish_projectile_motion(const XtrEffectMemory& memory, const XtrProjectileMove& move) {
-        cpu_.a[0] = memory.vectors;
-        if (!move.on_course) {
-            expire_race_projectile();
-            return;
-        }
-        cpu_.a[1] = read_data32(runtime_, cpu_.a[2] + 2);
-        cpu_.d[0] = (move.x << 16) | (move.x >> 17);
-        cpu_.d[1] = (move.z << 16) | (move.z >> 17);
-        cpu_.x = (move.z & 0x10000u) != 0;
-        sem::logic_flags16(cpu_, static_cast<u16>(cpu_.d[1]));
-    }
-
-    void step_race_projectile(const XtrEffectMemory& memory, u8* slot, u16 kind) {
-        const auto clock = xtr_tick_projectile_clock(slot);
-        sem::sub<16>(cpu_, clock.previous_life, 1);
-        if (clock.expired) {
-            expire_race_projectile();
-            return;
-        }
-        // The original table aliases several item types to the same motion.
-        const auto entry = runtime_.read32(0x918928 + 4u * sign_extend_16(kind));
-        switch (entry) {
-        case 0x918468:
-        case 0x9186b8: {
-            const auto move = xtr_move_straight_projectile(memory, slot, entry == 0x918468 ? 122 : 125);
-            cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | move.heading;
-            finish_projectile_motion(memory, move);
-            break;
-        }
-        case 0x9184b6: {
-            cpu_.a[4] = read_data32(runtime_, cpu_.a[2] + 0x0c);
-            const auto move = xtr_tick_homing_projectile(memory, slot, runtime_.read16(0x8e1540));
-            cpu_.d[3] = (cpu_.d[3] & 0xffff0000u) | move.heading;
-            finish_projectile_motion(memory, move);
-            break;
-        }
-        case 0x9185f6:
-            xtr_roll_waypoint_cue(track_memory(0x91cd88, 4), track_memory(0x9202b0, 1));
-            [[fallthrough]];
-        case 0x91860a:
-            xtr_tick_waypoint_projectile(memory, slot, runtime_.read32(0x8e1fbe), runtime_.read16(0x8e1f9e));
-            break;
-        case 0x918706:
-            xtr_flash_projectile(memory, slot, runtime_.read16(0x8e14c4), 0x9076b4, 0x9077d6);
-            break;
-        case 0x918734:
-        case 0x91876e:
-        case 0x9187a8:
-            cpu_.a[4] = read_data32(runtime_, cpu_.a[2] + 0x1e);
-            xtr_tick_car_effect(memory, slot, track_memory(projectile_count, 2), 0x8e1592, entry != 0x9187a8);
-            break;
-        case 0x9187d0:
-        case 0x918844: {
-            const bool moving = entry == 0x918844;
-            const auto arc = xtr_tick_ballistic_projectile(memory, slot, track_memory(projectile_count, 2), moving);
-            cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | arc.move.heading;
-            finish_projectile_motion(memory, arc.move);
-            if (moving && arc.landed) {
-                cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | arc.height;
-                if (!xtr_projectile_land(&cpu_, memory))
-                    throw FatalError{"invalid XTR projectile landing list", cpu_.a[2]};
-            }
-            break;
-        }
-        case projectile_step_end:
-            break;
-        default:
-            throw FatalError{"invalid XTR projectile kind", cpu_.a[2]};
-        }
-    }
-
-    void animate_race_projectiles() {
-        const auto active = runtime_.read16(projectile_count);
-        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | active;
-        sem::logic_flags16(cpu_, active);
-        if (!(active & 0x8000u)) {
-            const auto memory = race_effect_memory();
-            auto* const slots = track_memory(projectile_slots, XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES);
-            XtrProjectileScan scan{0, active + 1u};
-            for (;;) {
-                const int index = xtr_next_projectile(&scan, slots);
-                if (index == XTR_PROJECTILES_DONE) break;
-                if (index == XTR_PROJECTILES_INVALID) throw FatalError{"invalid XTR projectile list", projectile_slots};
-                const auto offset = static_cast<unsigned>(index) * XTR_PROJECTILE_BYTES;
-                cpu_.a[2] = projectile_slots + offset;
-                const auto kind = runtime_.read16(cpu_.a[2]);
-                cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | kind;
-                cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | scan.remaining;
-                step_race_projectile(memory, slots + offset, kind);
-            }
-            cpu_.d[6] |= 0xffffu;
-        }
-        animate_race_dust();
-    }
-
-    void animate_race_dust() {
-        constexpr u32 address = 0x902372;
-        if (!xtr_tick_race_dust(track_memory(address, XTR_DUST_CARS * XTR_DUST_BANK_BYTES),
-                               runtime_.read32(0x8e14b6), runtime_.read16(0x8e14c4)))
-            throw FatalError{"invalid XTR wheel and surface particle list", address};
-        if (!runtime_.read16(0x8e1540)) {
-            for (const u32 alias : {0x905370u, 0x905394u}) {
-                const auto shape = runtime_.read32(alias);
-                xtr_tick_course_shape(track_memory(shape, XTR_COURSE_SHAPE_HEADER_BYTES));
-            }
-        }
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
     XtrRaceLoop race_loop() {
         return {
             this, &cpu_,
@@ -2788,10 +2606,16 @@ private:
             [](void* ctx, XtrRaceFieldStage stage) {
                 auto& front = *static_cast<Frontend*>(ctx);
                 switch (stage) {
-                case XTR_RACE_FIELD_PALETTE: front.animate_course_palette(); break;
+                case XTR_RACE_FIELD_PALETTE:
+                    require_effect_tick(xtr_effect_tick_palette(&front.cpu_, front.race_effect_memory(), front.race_palette_.data()));
+                    break;
                 case XTR_RACE_FIELD_EFFECT_SLOT: front.draw_race_effect_slot(); break;
-                case XTR_RACE_FIELD_COURSE_OBJECTS: front.animate_course_objects(); break;
-                case XTR_RACE_FIELD_TRANSIENTS: front.animate_race_transients(); break;
+                case XTR_RACE_FIELD_COURSE_OBJECTS:
+                    require_effect_tick(xtr_effect_tick_course_objects(&front.cpu_, front.race_effect_memory()));
+                    break;
+                case XTR_RACE_FIELD_TRANSIENTS:
+                    require_effect_tick(xtr_effect_tick_transients(&front.cpu_, front.race_effect_memory()));
+                    break;
                 case XTR_RACE_FIELD_RESULTS: front.tick_race_results(); break;
                 }
             },
@@ -4240,17 +4064,17 @@ private:
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91dbf6:
-            animate_course_palette();
+            require_effect_tick(xtr_effect_tick_palette(&cpu_, race_effect_memory(), race_palette_.data()));
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x918994:
-            animate_race_dust();
+        case XTR_EFFECT_DUST_FIELD:
+            require_effect_tick(xtr_effect_tick_dust(&cpu_, race_effect_memory()));
             return true;
-        case 0x91841c:
-            animate_race_projectiles();
+        case XTR_EFFECT_PROJECTILE_FIELD:
+            require_effect_tick(xtr_effect_tick_projectiles(&cpu_, race_effect_memory()));
             return true;
-        case 0x91844a:
-            expire_race_projectile();
+        case XTR_EFFECT_PROJECTILE_EXPIRE:
+            require_effect_tick(xtr_effect_expire_projectile(&cpu_, race_effect_memory()));
             return true;
         case XTR_PROJECTILE_BURST: case XTR_PROJECTILE_SHORT_BURST: case XTR_PROJECTILE_TRACK_BURST:
         case XTR_PROJECTILE_REAR: case XTR_PROJECTILE_FORWARD: case XTR_PROJECTILE_ALLOCATE:
@@ -4280,7 +4104,7 @@ private:
             return true;
         case XTR_WEAPON_VOLLEY: case XTR_WEAPON_SPREAD: case XTR_WEAPON_BALLISTIC: case XTR_WEAPON_REPEAT:
         case XTR_WEAPON_HOMING: case XTR_WEAPON_PLANTED:
-        case XTR_WEAPON_MASS: case XTR_WEAPON_BOOST: case XTR_WEAPON_SHIELD:
+        case XTR_WEAPON_SHIELD: case XTR_WEAPON_BOOST: case XTR_WEAPON_CAMOUFLAGE:
         case XTR_WEAPON_JUMP: case XTR_WEAPON_JUMP_TICK: case XTR_WEAPON_STEERING_MARKER:
         case 0x91597a: case 0x915ae6: case 0x9156e6: case 0x915b86:
         case 0x915bc0: case 0x91576a: case 0x9158f6: case 0x915df8:
