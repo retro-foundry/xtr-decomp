@@ -36,7 +36,7 @@ add_library(xtr_race_rules STATIC
     src/chunky_frame.c src/race_present.c
     src/race_projection.c src/race_raster.c src/race_scene.c src/race_sprite.c
     src/race_sprite_view.c src/race_sprite_art.c src/race_standings.c src/race_checkpoints.c
-    src/race_results.c src/race_export.c src/race_setup.c src/race_heap.c src/race_lifecycle.c src/race_field.c src/race_loop.c
+    src/race_results.c src/race_progress.c src/race_export.c src/race_setup.c src/race_heap.c src/race_lifecycle.c src/race_field.c src/race_loop.c
     src/race_palette.c src/race_object_motion.c src/race_effects.c src/race_projectile_pool.c
     src/race_items.c src/race_item_contact.c src/race_arena.c src/race_track_contact.c)
 target_compile_features(xtr_race_rules PUBLIC c_std_11)
@@ -161,6 +161,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_race_results_test tests/race_results.c)
   target_link_libraries(xtr_race_results_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_results COMMAND xtr_race_results_test)
+  add_executable(xtr_race_progress_test tests/race_progress.c)
+  target_link_libraries(xtr_race_progress_test PRIVATE xtr_storage xtr_race_rules)
+  add_test(NAME xtr_race_progress COMMAND xtr_race_progress_test)
   add_executable(xtr_race_export_test tests/race_export.c)
   target_link_libraries(xtr_race_export_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_export COMMAND xtr_race_export_test)

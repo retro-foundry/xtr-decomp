@@ -46,8 +46,7 @@
 #include "race_sprite.h"
 #include "race_sprite_art.h"
 #include "race_sprite_view.h"
-#include "race_checkpoints.h"
-#include "race_results.h"
+#include "race_progress.h"
 #include "race_export.h"
 #include "cup_grid.h"
 #include "cup_flow.h"
@@ -268,13 +267,13 @@ public:
         if (trace_renderer_)
             std::printf("%u chunky sprites drawn (%u mirrored)\n", sprites_drawn_, sprites_mirrored_);
         if (trace_standings_)
-            std::printf("%u race standings updates\n", standings_updates_);
+            std::printf("%u race standings updates\n", progress_stats_.standings);
         if (trace_standings_)
             std::printf("%u forward gates, %u backward gates, %u laps, %u human finishes\n",
-                        forward_gates_, backward_gates_, completed_laps_, human_finishes_);
+                        progress_stats_.forward_gates, progress_stats_.backward_gates, progress_stats_.laps, progress_stats_.human_finishes);
         if (trace_standings_)
             std::printf("%u post-finish rollouts, %u primary and %u alternate result pages\n",
-                        result_rollouts_, primary_results_, alternate_results_);
+                        progress_stats_.rollouts, progress_stats_.primary_results, progress_stats_.alternate_results);
         if (trace_standings_)
             std::printf("%u Cup opponent presets, %u Cup grid reversals, %u Cup podium orders\n",
                         cup_presets_, cup_grid_reversals_, cup_podium_orders_);
@@ -3275,265 +3274,36 @@ private:
         redraw_track_picker();
     }
 
-    void assign_race_standings() {
-        xtr_assign_race_places(race_effect_memory());
+    XtrRaceProgress race_progress() {
+        return {race_effect_memory(), &cpu_,
+                [](void* ctx, u32 target) { static_cast<Frontend*>(ctx)->call(target); },
+                trace_standings_ ? &progress_stats_ : nullptr};
     }
 
-    void return_from_standings(bool single_check) {
-        if (trace_standings_) ++standings_updates_;
-        if (single_check && runtime_.read16(0x8e1422) == 1) {
-            runtime_.write16(0x8e1784, 0);
-            runtime_.write16(0x8e177c, 12);
-        } else {
-            assign_race_standings();
-        }
+    void publish_race_standings() {
+        const auto progress = race_progress();
+        xtr_race_progress_standings(&progress, false);
         cpu_.a[6] = 0xdff000;
         cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
-    template<class Function>
-    void with_race_notice_registers(Function notice) {
-        const auto saved = cpu_;
-        notice();
-        cpu_ = saved;
-    }
-
-    u16 race_notice_player(u32 car) {
-        const auto rank = runtime_.read16(car + 0x32);
-        return runtime_.read16(0x8e1416) ? static_cast<u16>(rank - runtime_.read16(0x8e1418)) : rank;
-    }
-
-    void race_sound_for_all_cars(u8 effect) {
-        for (u32 car = 0x8e16da; car < 0x8e1dea; car += 0xe2)
-            runtime_.write8(car + 0xb4, effect);
-    }
-
-    void show_race_finish(u32 car) {
-        const auto cue = xtr_finish_cue(runtime_.read16(car + 0xaa), runtime_.read16(0x8e1540) == 1);
-        const auto player = race_notice_player(car);
-        with_race_notice_registers([&] {
-            cpu_.d[4] = cue.icon;
-            cpu_.d[5] = cue.text;
-            cpu_.d[6] = cue.style;
-            cpu_.d[7] = player;
-            call(0x91cb38);
-            runtime_.write8(0x91b722 + sign_extend_16(player), 0x80);
-            call(0x91ca64);
-            call(0x91b634);
-        });
-    }
-
-    void show_race_lap_record(u32 car) {
-        if (runtime_.read8(0x9202b0) != 0x1c) {
-            runtime_.write8(0x9202b0, 0x13);
-            race_sound_for_all_cars(0x13);
-        }
-        with_race_notice_registers([&] { call(0x917fde); });
-        if (!runtime_.read16(car + 0x1a) || runtime_.read16(car + 0xb2)) return;
-        const auto player = race_notice_player(car);
-        with_race_notice_registers([&] {
-            if (runtime_.read16(0x90fa0a)) {
-                cpu_.d[7] = runtime_.read16(0x90fa08);
-                call(0x91cad0);
-            }
-            runtime_.write16(0x90fa08, player);
-            runtime_.write16(0x90fa0a, 0x180);
-            cpu_.d[4] = 6;
-            cpu_.d[5] = 9;
-            cpu_.d[6] = 1;
-            cpu_.d[7] = player;
-            call(0x91ca64);
-        });
-    }
-
-    void complete_course_lap(u32 car, bool alone, u16 next_timer_if_first_lap) {
-        const auto limit = runtime_.read16(0x8e1522);
-        const bool human = runtime_.read16(car + 2) != 0;
-        const auto advance = xtr_advance_lap(runtime_.read16(car + 0xa2), limit, alone, human);
-        if (trace_standings_) ++completed_laps_;
-        if (advance.finish == XTR_OPPONENT_FINISH) {
-            runtime_.write16(car + 0xb2, 1);
-        } else if (advance.finish == XTR_HUMAN_FINISH) {
-            if (trace_standings_) ++human_finishes_;
-            runtime_.write16(car + 0xb2, 0xffff);
-            const auto finished = static_cast<u16>(runtime_.read16(0x90fa0c) + 1u);
-            runtime_.write16(0x90fa0c, finished);
-            next_timer_if_first_lap = static_cast<u16>(runtime_.read16(0x8e1418) + runtime_.read16(0x8e141a));
-            if (finished == next_timer_if_first_lap) {
-                runtime_.write16(0x90fa0e, 200);
-                runtime_.write16(0x90fa10, 1);
-            }
-            if (runtime_.read16(car + 0x1a))
-                show_race_finish(car);
-        }
-        if (runtime_.read16(0x90fb22) && human && !runtime_.read16(car + 0x2c)) {
-            runtime_.write16(car + 0x20, 6);
-            runtime_.write16(car + 0x2c, 6);
-        }
-        auto next_timer = next_timer_if_first_lap;
-        if (advance.lap != 1) {
-            if (advance.lap == limit && human && !(runtime_.read16(0x90fa16) & 0x8000u)) {
-                runtime_.write16(0x90fa16, 0xffff);
-                runtime_.write8(0x9202b0, 0x1c);
-                with_race_notice_registers([&] { call(0x91fd88); });
-                race_sound_for_all_cars(0x1c);
-            }
-            const auto elapsed = runtime_.read16(car + 0x9a);
-            const auto record = xtr_lap_record(elapsed, runtime_.read16(car + 0x9c), runtime_.read16(0x8e1520), human);
-            next_timer = record.recorded_ticks;
-            if (record.decision == XTR_LAP_PERSONAL_BEST || record.decision == XTR_LAP_RACE_BEST)
-                runtime_.write16(car + 0x9c, record.recorded_ticks);
-            if (record.decision == XTR_LAP_RACE_BEST) {
-                runtime_.write16(0x8e1520, record.recorded_ticks);
-                show_race_lap_record(car);
-            }
-        }
-        runtime_.write16(car + 0xa2, advance.lap);
-        runtime_.write16(car + 0x9a, runtime_.read16(car + 0xb2) ? next_timer : 0);
-    }
-
-    XtrCheckpointGate read_course_checkpoint(u32 gates, u16 index) {
-        const auto address = gates + 8u * sign_extend_16(static_cast<u16>(index * 2u));
-        return {
-            {runtime_.read16(address), runtime_.read16(address + 2)},
-            {runtime_.read16(address + 6), runtime_.read16(address + 8)},
-            {runtime_.read16(address + 0xa), runtime_.read16(address + 0xc)},
-            runtime_.read16(address + 0xe),
-        };
-    }
-
-    void write_car_progress(u32 car, u16 id, u16 progress) {
-        const auto place = static_cast<u16>(runtime_.read16(car + 0xaa) - 1u);
-        runtime_.write32(0x8e1efa + 4u * sign_extend_16(place), u32(id) << 16 | progress);
-    }
-
-    void update_course_progress(u32 car, u16 id, u32 gates, u16 count, bool alone) {
-        if (runtime_.read16(car + 4) == 21 || (runtime_.read16(car + 0xb2) & 0x8000u))
-            return;
-        const XtrCoursePoint position{static_cast<u16>(runtime_.read16(car + 0x6c) >> 1),
-                                     static_cast<u16>(runtime_.read16(car + 0x70) >> 1)};
-        auto checkpoint = runtime_.read16(car + 0xae);
-        auto reversing = (runtime_.read16(car + 0xb0) & 0x8000u) != 0;
-        const auto gate = read_course_checkpoint(gates, checkpoint);
-        if (xtr_passes_checkpoint(gate, position, false)) {
-            if (trace_standings_) ++forward_gates_;
-            const auto step = xtr_next_checkpoint(checkpoint, count, reversing);
-            if (step.clear_reverse) {
-                runtime_.write16(car + 0xb0, 0);
-                reversing = false;
-            } else if (step.lap) {
-                const auto untimed = !gate.direction || (gate.direction & 0x8000u) ?
-                                     static_cast<u16>(position.x - gate.anchor.x) : position.x;
-                complete_course_lap(car, alone, untimed);
-            }
-            checkpoint = step.checkpoint;
-            runtime_.write16(car + 0xae, checkpoint);
-        }
-        const auto previous = xtr_previous_checkpoint(checkpoint, count);
-        if (xtr_passes_checkpoint(read_course_checkpoint(gates, previous), position, true)) {
-            if (trace_standings_) ++backward_gates_;
-            checkpoint = previous;
-            runtime_.write16(car + 0xae, checkpoint);
-            if (static_cast<u16>(checkpoint + 1u) == count) {
-                runtime_.write16(car + 0xb0, 0xffff);
-                reversing = true;
-            }
-        }
-        const auto progress = xtr_car_progress(read_course_checkpoint(gates, checkpoint).reference, position,
-                                              checkpoint, count, runtime_.read16(car + 0xa2),
-                                              runtime_.read16(car + 0xaa), runtime_.read16(car + 0xb2) != 0,
-                                              reversing);
-        runtime_.write32(0x8e1f1a + u32(id) * 4u, progress.distance);
-        write_car_progress(car, id, progress.word);
-    }
-
     void update_race_progress() {
-        constexpr u32 car_base = 0x8e16da, car_stride = 0xe2, interval_address = 0x8e1536;
-        const bool arena = (runtime_.read16(0x8e1540) & 0x8000u) != 0;
-        const auto cars = runtime_.read16(0x8e1422);
-        if (arena) {
-            switch (xtr_update_arena_progress(race_effect_memory())) {
-            case XTR_ARENA_PROGRESS_PUBLISH:
-                return_from_standings(false);
-                return;
-            case XTR_ARENA_PROGRESS_LOCKED: case XTR_ARENA_PROGRESS_WAIT:
-                cpu_.pc = pop_data32(runtime_, cpu_);
-                return;
-            case XTR_ARENA_PROGRESS_INVALID:
-                throw FatalError{"invalid XTR arena standings", car_base};
-            }
+        const auto progress = race_progress();
+        switch (xtr_race_progress_update(&progress)) {
+        case XTR_PROGRESS_PUBLISHED:
+            cpu_.a[6] = 0xdff000;
+            break;
+        case XTR_PROGRESS_WAIT:
+            break;
+        case XTR_PROGRESS_BAD_ARENA:
+            throw FatalError{"invalid XTR arena standings", 0x8e16da};
         }
-        const auto interval = static_cast<u16>(runtime_.read16(interval_address) - 1u);
-        runtime_.write16(interval_address, interval);
-        const auto count = runtime_.read16(0x8e1f9e);
-        bool due = (interval & 0x8000u) != 0;
-        if (!due) {
-            const auto final_gate = static_cast<u16>(count - 1u);
-            for (u32 i = 0; i < cars; ++i)
-                if (runtime_.read16(car_base + i * car_stride + 0xae) == final_gate) {
-                    due = true;
-                    break;
-                }
-        }
-        if (!due) {
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return;
-        }
-        runtime_.write16(interval_address, 3);
-        const auto gates = runtime_.read32(0x8e1fb6);
-        for (u16 i = 0; i < cars; ++i)
-            update_course_progress(car_base + u32(i) * car_stride, static_cast<u16>(i + 1u), gates, count, cars == 1);
-        return_from_standings(true);
-    }
-
-    void copy_race_result_notices(u32 source, u32 destination) {
-        for (u32 offset = 0; offset < 32; offset += 4)
-            runtime_.write32(destination + offset, runtime_.read32(source + offset));
-    }
-
-    void show_race_result_notices(u32 notices, bool clear) {
-        with_race_notice_registers([&] {
-            for (unsigned slot = 0; slot < 4; ++slot) {
-                for (unsigned reg = 4; reg <= 7; ++reg, notices += 2)
-                    cpu_.d[reg] = sign_extend_16(runtime_.read16(notices));
-                call(clear ? 0x91cad0 : 0x91ca64);
-            }
-        });
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void tick_race_results() {
-        constexpr u32 state = 0x90fa10, delay = 0x90fa0e, start = 0x90fa12;
-        constexpr u32 active = 0x90f9a8, primary = 0x90f9c8, alternate = 0x90f9e8;
-        const auto field = runtime_.read32(0x8e14b6);
-        const auto step = xtr_results_tick(runtime_.read16(state), runtime_.read16(delay),
-                                           field, runtime_.read32(start));
-        switch (step.action) {
-        case XTR_RESULTS_UNCHANGED:
-            break;
-        case XTR_RESULTS_WAIT:
-            runtime_.write16(delay, step.countdown);
-            break;
-        case XTR_RESULTS_BEGIN:
-            if (trace_standings_) ++result_rollouts_;
-            runtime_.write16(delay, step.countdown);
-            runtime_.write16(state, 0xffff);
-            runtime_.write32(0x912ce4, 0x10101010);
-            runtime_.write32(0x912cfc, 0x10101010);
-            runtime_.write32(start, field);
-            copy_race_result_notices(active, primary);
-            break;
-        case XTR_RESULTS_PRIMARY:
-            if (trace_standings_) ++primary_results_;
-            show_race_result_notices(active, true);
-            copy_race_result_notices(primary, active);
-            show_race_result_notices(active, false);
-            break;
-        case XTR_RESULTS_ALTERNATE:
-            if (trace_standings_) ++alternate_results_;
-            copy_race_result_notices(alternate, active);
-            show_race_result_notices(active, false);
-            break;
-        }
+        const auto progress = race_progress();
+        xtr_race_progress_results(&progress);
     }
 
     void load_cup_opponent_presets() {
@@ -5306,7 +5076,7 @@ private:
             bool completed;
             if (!xtr::finish_arena(cpu_, race_effect_memory(), completed))
                 throw FatalError{"invalid XTR arena finish layout", cpu_.pc};
-            if (completed && trace_standings_) ++standings_updates_;
+            if (completed && trace_standings_) ++progress_stats_.standings;
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         }
@@ -5472,7 +5242,7 @@ private:
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x91758a: update_race_progress(); return true;
-        case 0x917a04: return_from_standings(false); return true;
+        case 0x917a04: publish_race_standings(); return true;
         case 0x91923e: export_race_results(); return true;
         case 0x8861f8: load_cup_opponent_presets(); return true;
         case 0x886402: reverse_cup_grid(); return true;
@@ -5967,9 +5737,7 @@ private:
     std::vector<XtrSceneEntry> race_scene_;
     unsigned sprites_drawn_ = 0, sprites_mirrored_ = 0;
     bool trace_standings_ = false;
-    unsigned standings_updates_ = 0;
-    unsigned forward_gates_ = 0, backward_gates_ = 0, completed_laps_ = 0, human_finishes_ = 0;
-    unsigned result_rollouts_ = 0, primary_results_ = 0, alternate_results_ = 0;
+    XtrRaceProgressStats progress_stats_{};
     unsigned cup_presets_ = 0, cup_grid_reversals_ = 0, cup_podium_orders_ = 0;
     unsigned race_exports_ = 0, deferred_drivers_ = 0;
     std::array<std::vector<u16>, 3> ground_order_;

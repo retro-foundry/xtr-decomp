@@ -1474,3 +1474,21 @@ pre-green pause/resume, Turbo Nutter pause, four-player split-screen,
 Season and Death Match. The original Road Circuit and Kiwi Space Port
 opening indices still match. A full Tortoise Cup produced 13,222 race
 frames and the same trophy and title images.
+
+## Checkpoints and results in C
+
+`src/race_progress.c` owns checkpoint traversal in both directions,
+lap timing, the final-lap cue, personal and race records, finish
+notifications, standings updates and the timed results pages. The
+C++ bridge still invokes the existing sound and notice callbacks with
+their original arguments. The solo standings shortcut and arena
+scoreboard lock-out remain separate from ordinary road progression.
+
+All 73 tests passed. Four replay windows matched 2,222 fields and
+the same standings, lap and results counters. The complete Tortoise
+Cup matched 4,187 forward gates, 23 backward gates, 184 laps and
+four human finishes, with the same trophy image and an empty race
+heap after each round. The five-lap Single Race saved and reloaded
+its record before starting Floating City 2. Silltunna advanced to
+its second race, Maniac drove past the countdown, and the two-driver
+Death Match returned to scores and restarted.
