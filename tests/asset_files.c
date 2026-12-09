@@ -1,4 +1,5 @@
 #include "asset_files.h"
+#include "front_assets.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,6 +47,108 @@ static bool stop_listing(void *context, const char *name)
     (void)context;
     (void)name;
     return false;
+}
+
+enum { BASE = 0x870000, RAM_BYTES = 0x20000, NAME = 0x870400, TRACK_TABLE = 0x88096c, SOUND_TABLE = 0x88400c };
+
+static uint8_t *span(void *context, uint32_t address, uint32_t size)
+{
+    CHECK(address >= BASE && (uint64_t)address + size <= BASE + RAM_BYTES);
+    return (uint8_t *)context + (address - BASE);
+}
+
+static bool write_data(void *context, uint32_t address, const uint8_t *bytes, size_t size)
+{
+    if (address < BASE || size > RAM_BYTES || (uint64_t)address + size > BASE + RAM_BYTES) return false;
+    memcpy(span(context, address, (uint32_t)size), bytes, size);
+    return true;
+}
+
+static void invoke(XtrCallbackState *f, const XtrFrontAssetHost *h)
+{
+    const XtrFrontAssetFault fault = xtr_front_asset_step(f, h);
+    if (fault.reason) fprintf(stderr, "%s at %08x\n", fault.reason, (unsigned)fault.address);
+    CHECK(!fault.reason && fault.status == XTR_FILE_OK);
+}
+
+static void put_name(void *memory, const char *name)
+{
+    CHECK(strlen(name) < XTR_FRONT_ASSET_NAME);
+    memcpy(span(memory, NAME, XTR_FRONT_ASSET_NAME), name, strlen(name) + 1);
+}
+
+static void verify_front_assets(const char *fixture_root)
+{
+    char assets[4096], dir[4096];
+    child(assets, fixture_root, "Catalogue");
+    child(dir, assets, "Tracks");
+    const uint8_t bytes[] = {3, 1, 4, 1, 5, 9};
+    fixture(dir, "alpha_2.TrK", bytes, sizeof bytes);
+    fixture(dir, "Beta.A_1.trk", bytes, sizeof bytes);
+    fixture(dir, "arena_D.Trk", bytes, sizeof bytes);
+    fixture(dir, "bonus_1B.Trk", bytes, sizeof bytes);
+    fixture(dir, "a_9.raw", bytes, sizeof bytes);
+    child(dir, assets, "Sounds");
+    fixture(dir, "zebra.sFx", bytes, sizeof bytes);
+    fixture(dir, "Default.Sfx", bytes, sizeof bytes);
+    uint8_t controls[56];
+    memset(controls, 0xcd, sizeof controls);
+    fixture(assets, ".controls", controls, sizeof controls);
+
+    uint8_t *memory = malloc(RAM_BYTES);
+    CHECK(memory);
+    memset(memory, 0xcc, RAM_BYTES);
+    XtrFrontHeap heap;
+    CHECK(xtr_front_heap_init(&heap));
+    const XtrFrontAssetHost host = {{.assets = assets}, {memory, span}, &heap, memory, write_data};
+    XtrCallbackState frame = {.a[0] = TRACK_TABLE, .d[0] = 36, .pc = XTR_FRONT_LIST_TRACKS, .x = 1};
+    invoke(&frame, &host);
+    uint8_t *track = span(memory, TRACK_TABLE, 72);
+    CHECK(frame.d[0] == 2 && !xtr_callback_flags(&frame));
+    CHECK(!memcmp(track, "Beta\0A_1\0trk", 12) && track[12] == 0xcc);
+    CHECK(!memcmp(track + 36, "alpha_2\0TrK", 11) && track[47] == 0xcc);
+    frame.d[0] = 36;
+    frame.d[1] = 4;
+    invoke(&frame, &host);
+    CHECK(frame.d[0] == 1 && !memcmp(track, "arena_D\0Trk", 11));
+    frame = (XtrCallbackState){.a[0] = SOUND_TABLE, .d[0] = 32, .pc = XTR_FRONT_LIST_SOUNDS, .x = 1};
+    invoke(&frame, &host);
+    const uint8_t *sound = span(memory, SOUND_TABLE, 64);
+    CHECK(frame.d[0] == 2 && !xtr_callback_flags(&frame));
+    CHECK(!memcmp(sound, "Default\0Sfx\0", 12) && sound[12] == 0xcc);
+    CHECK(!memcmp(sound + 32, "zebra\0sFx\0", 10) && sound[42] == 0xcc);
+
+    frame = (XtrCallbackState){.a[0] = NAME, .a[6] = XTR_RACING_LIBRARY, .pc = XTR_FRONT_FILE_SIZE, .x = 1};
+    put_name(memory, "Worlds/missing.256");
+    invoke(&frame, &host);
+    CHECK(frame.d[0] == UINT32_MAX && xtr_callback_flags(&frame) == (XTR_FLAG_EXTEND | XTR_FLAG_NEGATIVE));
+    put_name(memory, ".controls");
+    invoke(&frame, &host);
+    CHECK(frame.d[0] == 56 && xtr_callback_flags(&frame) == XTR_FLAG_EXTEND);
+    frame.pc = XTR_FRONT_FILE_READ;
+    frame.a[1] = 0x877eea;
+    invoke(&frame, &host);
+    CHECK(frame.d[0] == 0 && !memcmp(span(memory, frame.a[1], 56), controls, 56));
+    frame.a[1] += 2;
+    XtrFrontAssetFault denied = xtr_front_asset_step(&frame, &host);
+    CHECK(denied.reason && denied.address == frame.a[1]);
+
+    put_name(memory, "tracks/ALPHA_2.trk");
+    frame.a[1] = XTR_FRONT_FAST_START;
+    CHECK(xtr_front_heap_claim(&heap, false, frame.a[1], 8) == XTR_FRONT_HEAP_OK);
+    invoke(&frame, &host);
+    CHECK(!memcmp(span(memory, frame.a[1], sizeof bytes), bytes, sizeof bytes));
+    CHECK(span(memory, frame.a[1], 8)[sizeof bytes] == 0xcc);
+    frame.a[6] = 0;
+    denied = xtr_front_asset_step(&frame, &host);
+    CHECK(denied.reason && denied.address == XTR_FRONT_FILE_READ);
+    memset(span(memory, NAME, XTR_FRONT_ASSET_NAME), 'a', XTR_FRONT_ASSET_NAME);
+    frame.pc = XTR_FRONT_FILE_SIZE_DIRECT;
+    denied = xtr_front_asset_step(&frame, &host);
+    CHECK(denied.reason && !strcmp(denied.reason, "unterminated FrontEnd file name"));
+    xtr_front_heap_destroy(&heap);
+    free(memory);
+    puts("FrontEnd track and sound catalogue, file-size flags and read destinations passed");
 }
 
 int main(int argc, char **argv)
@@ -116,5 +219,6 @@ int main(int argc, char **argv)
     CHECK(xtr_asset_visit_files(&roots, "Tracks", stop_listing, NULL) == XTR_FILE_CALLBACK_FAILED);
     CHECK(xtr_asset_visit_files(&roots, "Does_Not_Exist", stop_listing, NULL) == XTR_FILE_ABSENT);
     puts("asset case lookup, packed fallback, save replacement and catalogue filesystem inputs passed");
+    verify_front_assets(argv[1]);
     return EXIT_SUCCESS;
 }

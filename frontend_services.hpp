@@ -2,19 +2,16 @@
 
 
 #include "native_callback.hpp"
-#include "front_heap.h"
-#include "asset_files.h"
-#include <algorithm>
+#include "front_assets.h"
 #include <array>
 #include <cstdio>
 #include <filesystem>
-#include <iterator>
 #include <optional>
 #include <random>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace xtr {
 
@@ -54,10 +51,11 @@ public:
     FrontendServices(abi::CallbackIO& runtime, const std::filesystem::path& asset_root,
                      std::span<const abi::u16> entropy = {}, std::optional<Word> replay_entropy = {},
                      std::filesystem::path save_dir = {})
-        : runtime_(runtime), assets_(std::filesystem::canonical(asset_root)),
-          asset_root_(path_utf8(assets_)), packed_root_(path_utf8(assets_.parent_path() / "packed")),
-          save_root_(path_utf8(save_dir)), entropy_(entropy),
+        : runtime_(runtime), save_root_(path_utf8(save_dir)), entropy_(entropy),
           random_(entropy.empty() ? (replay_entropy ? *replay_entropy : std::random_device{}()) : 0) {
+        const auto assets = std::filesystem::canonical(asset_root);
+        asset_root_ = path_utf8(assets);
+        packed_root_ = path_utf8(assets.parent_path() / "packed");
         // The guest only uses the Exec token to address the two startup
         // allocation vectors. There is no OS or chipset mapped behind it.
         runtime_.write32(4, exec_base);
@@ -86,12 +84,6 @@ public:
                 throw Fatal{"unrecognized FrontEnd library request", cpu.pc};
             result(cpu, racing_library);
             break;
-        case 0x9fb25a: // WHDLoad lists the assets on the original Sounds: volume.
-            list_sound_sets(cpu);
-            break;
-        case 0x9fb1ba: // WHDLoad track catalogue used by the original picker.
-            list_tracks(cpu);
-            break;
         case exec_base - 0xc6:
             if (cpu.a[6] != exec_base)
                 throw Fatal{"invalid FrontEnd allocator handle", cpu.pc};
@@ -108,15 +100,10 @@ public:
                 throw Fatal{"unsupported XTR available-memory query", cpu.pc};
             result(cpu, xtr_front_heap_largest_fast(&heap_));
             break;
-        case racing_library - 0x30: // Raw file size, consumed at $86db38.
-        case racing_library - 0x36: // Read into A1, zero status on success.
-            if (cpu.a[6] != racing_library)
-                throw Fatal{"invalid FrontEnd file service handle", cpu.pc};
-            read_asset(cpu, cpu.pc == racing_library - 0x30);
-            break;
-        case 0x9fb98e: // File size/read called directly by the original track loader.
-        case 0x9fb9e0:
-            read_asset(cpu, cpu.pc == 0x9fb98e);
+        case XTR_FRONT_LIST_SOUNDS: case XTR_FRONT_LIST_TRACKS:
+        case XTR_FRONT_FILE_SIZE: case XTR_FRONT_FILE_READ:
+        case XTR_FRONT_FILE_SIZE_DIRECT: case XTR_FRONT_FILE_READ_DIRECT:
+            asset_service(cpu);
             break;
         default:
             return false;
@@ -170,7 +157,7 @@ public:
 
     Word allocate_track_chunk(Word bytes, XtrCoursePool pool = XTR_COURSE_FAST) {
         Word address;
-        check_heap(xtr_front_heap_allocate_track(&heap_, heap_memory(), pool, bytes, &address), 0x9fbe10);
+        check_heap(xtr_front_heap_allocate_track(&heap_, service_memory(), pool, bytes, &address), 0x9fbe10);
         return address;
     }
 
@@ -194,7 +181,7 @@ public:
     }
 
     void release_chunk(Cpu& cpu, Word address, Word size) {
-        edit_heap_frame(cpu, [&](auto& frame) { release_track_chunk(frame, address, size); });
+        edit_frame(cpu, [&](auto& frame) { release_track_chunk(frame, address, size); });
     }
 
     std::string track_resource_name(Word address) {
@@ -211,7 +198,7 @@ public:
     }
 
     void release_race_program(Cpu& cpu) {
-        edit_heap_frame(cpu, [&](auto& frame) {
+        edit_frame(cpu, [&](auto& frame) {
             check_heap(xtr_front_heap_release_race_image(&heap_, &frame), frame.pc);
         });
     }
@@ -230,7 +217,7 @@ private:
         }
     }
 
-    XtrMenuMemory heap_memory() {
+    XtrMenuMemory service_memory() {
         return {this, [](void* raw, Word address, Word bytes) -> Byte* {
             auto& memory = static_cast<FrontendServices*>(raw)->runtime_.memory();
 #ifdef XTR_REFERENCE_CALLBACKS
@@ -244,7 +231,7 @@ private:
     }
 
     template<class Operation>
-    static void edit_heap_frame(Cpu& cpu, Operation apply) {
+    static void edit_frame(Cpu& cpu, Operation apply) {
 #ifdef XTR_REFERENCE_CALLBACKS
         XtrCallbackState frame{};
         for (unsigned i = 0; i < 8; ++i) {
@@ -271,37 +258,16 @@ private:
     }
 
     void allocate(Cpu& cpu, bool recoverable = false) {
-        edit_heap_frame(cpu, [&](auto& frame) {
-            check_heap(xtr_front_heap_allocate(&heap_, heap_memory(), &frame, recoverable), frame.pc);
+        edit_frame(cpu, [&](auto& frame) {
+            check_heap(xtr_front_heap_allocate(&heap_, service_memory(), &frame, recoverable), frame.pc);
         });
     }
 
     std::string name_at(Word address, bool allow_empty = false) {
-        std::string name;
-        for (Word i = 0; i < 96; ++i) {
-            const Byte byte = runtime_.read8(address + i);
-            if (!byte && (allow_empty || !name.empty())) return name;
-            if (byte < 0x20 || byte >= 0x7f)
-                throw Fatal{"invalid FrontEnd file name", address};
-            name.push_back(static_cast<char>(byte));
-        }
-        throw Fatal{"unterminated FrontEnd file name", address};
-    }
-
-    bool fixed_read(std::string_view name, Word dest, std::size_t size) const {
-        constexpr struct { std::string_view name; Word dest; std::size_t size; } files[] = {
-            {".preferences", 0x8785f2, 106}, {".extendedprefs", 0x87865c, 106},
-            {".scrprefs", 0x878730, 1024}, {".controls", 0x877eea, 56},
-            {".laptimes", 0x878b3c, 9728},
-        };
-        return std::ranges::any_of(files, [&](const auto& file) {
-            return file.name == name && file.dest == dest && file.size == size;
-        });
-    }
-
-    static std::string fold(std::string input) {
-        for (auto& ch : input) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
-        return input;
+        char name[XTR_FRONT_ASSET_NAME];
+        if (const char* error = xtr_front_asset_name(service_memory(), address, allow_empty, name))
+            throw Fatal{error, address};
+        return name;
     }
 
     static std::string path_utf8(const std::filesystem::path& path) {
@@ -326,92 +292,20 @@ private:
         }
     }
 
-    void read_asset(Cpu& cpu, bool size_only) {
-        const auto name = name_at(cpu.a[0]);
-        const auto directories = roots();
-        AssetBytes bytes;
-        const auto request = cpu.d[1] == 1 ? XTR_FILE_LEGACY_PACKED : XTR_FILE_LEGACY_RAW;
-        const auto status = xtr_asset_file_read(&directories, name.c_str(), request, bytes.storage());
-        if (status == XTR_FILE_ABSENT && size_only && name.starts_with("Worlds/") &&
-            name.find('/', 7) == std::string::npos) {
-            result(cpu, 0xffffffffu);
-            return;
-        }
-        check_file(status, name, cpu.a[0]);
-        if (size_only) {
-            result(cpu, static_cast<Word>(bytes.size()));
-        } else {
-            const Word dest = cpu.a[1];
-            if (!fixed_read(name, dest, bytes.size()) && !xtr_front_heap_contains(&heap_, dest, bytes.size()))
-                throw Fatal{"FrontEnd read outside its allocation", dest};
-            if (!runtime_.memory().load(dest, bytes.data(), bytes.size()))
-                throw Fatal{"unmapped FrontEnd file destination", dest};
-            result(cpu, 0);
-        }
-    }
-
-    void list_sound_sets(Cpu& cpu) {
-        constexpr std::size_t stride = 32, capacity = 32;
-        if (cpu.d[0] != stride || cpu.a[0] != 0x88400c)
-            throw Fatal{"unexpected FrontEnd sound set table", cpu.pc};
-        std::vector<std::string> names;
-        for (const auto& entry : std::filesystem::directory_iterator(assets_ / "Sounds")) {
-            if (!entry.is_regular_file()) continue;
-            const auto name = entry.path().filename().string();
-            if (name.size() < 5) continue;
-            if (fold(name.substr(name.size() - 4)) != ".sfx") continue;
-            if (name.size() >= stride || names.size() >= capacity)
-                throw Fatal{"FrontEnd sound set table capacity", cpu.pc};
-            names.push_back(name);
-        }
-        // The supplied CD has one entry, default.Sfx. Sorting makes staged
-        // directory reads stable on the host without relying on filesystem order.
-        std::ranges::sort(names);
-        Word dest = cpu.a[0];
-        for (auto name : names) {
-            std::ranges::replace(name, '.', '\0');
-            if (!runtime_.memory().load(dest, reinterpret_cast<const Byte*>(name.c_str()), name.size() + 1))
-                throw Fatal{"unmapped FrontEnd sound set table", dest};
-            dest += stride;
-        }
-        if (!names.empty()) cpu.x = 0;
-        result(cpu, static_cast<Word>(names.size()));
-    }
-
-    void list_tracks(Cpu& cpu) {
-        constexpr Word table = 0x88096c, stride = 36, capacity = (0x882d6c - table) / stride;
-        if (cpu.d[0] != stride || cpu.a[0] != table)
-            throw Fatal{"unexpected XTR track catalogue table", cpu.pc};
-        const bool deathmatch = static_cast<abi::u16>(cpu.d[1]) == 4;
-        const unsigned mask = deathmatch ? 0x44 : 0xf0;
-        const unsigned expected = deathmatch ? 0x44 : 0x30;
-        std::vector<std::string> names;
-        for (const auto& entry : std::filesystem::directory_iterator(assets_ / "Tracks")) {
-            if (!entry.is_regular_file()) continue;
-            auto name = entry.path().filename().string();
-            if (name.size() < 5 || fold(name.substr(name.size() - 4)) != ".trk") continue;
-            // The shipped slave filters the byte immediately before the
-            // extension. In particular, bonus tracks ending in B do not
-            // appear in the ordinary Single Race picker.
-            if ((static_cast<unsigned char>(name[name.size() - 5]) & mask) != expected) continue;
-            if (name.size() >= stride || names.size() >= capacity)
-                throw Fatal{"XTR track catalogue capacity", cpu.pc};
-            names.push_back(std::move(name));
-        }
-        std::ranges::sort(names);
-        Word dest = table;
-        for (auto& name : names) {
-            std::ranges::replace(name, '.', '\0');
-            if (!runtime_.memory().load(dest, reinterpret_cast<const Byte*>(name.data()), name.size()))
-                throw Fatal{"unmapped XTR track catalogue", dest};
-            dest += stride;
-        }
-        if (!names.empty()) cpu.x = 0;
-        result(cpu, static_cast<Word>(names.size()));
+    void asset_service(Cpu& cpu) {
+        const XtrFrontAssetHost host{roots(), service_memory(), &heap_, this,
+            [](void* ctx, Word address, const Byte* bytes, std::size_t count) {
+                return static_cast<FrontendServices*>(ctx)->runtime_.memory().load(address, bytes, count);
+            },
+        };
+        edit_frame(cpu, [&](auto& frame) {
+            const auto fault = xtr_front_asset_step(&frame, &host);
+            if (fault.reason) throw Fatal{fault.reason, fault.address};
+            check_file(fault.status, fault.name, fault.address);
+        });
     }
 
     abi::CallbackIO& runtime_;
-    std::filesystem::path assets_;
     std::string asset_root_, packed_root_, save_root_;
     XtrFrontHeap heap_{};
     std::span<const abi::u16> entropy_;

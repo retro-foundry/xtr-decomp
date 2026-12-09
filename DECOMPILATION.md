@@ -1052,6 +1052,13 @@ uses a size-matched saved record before falling back to the bundled
 defaults. The Windows and POSIX paths share the same C rules. Single
 Race still saves and reloads the lap record through a fresh launch.
 
+`src/front_assets.c` now handles the original track and sound list
+requests and the FrontEnd's file size and read calls. It preserves the
+slave's course filters, case-sensitive presentation order, name slots,
+and fixed settings destinations. The host supplies checked writes to
+native storage. The live picker traversed all 104 ordinary tracks in
+both directions, and all four Setup autosave combinations passed.
+
 `src/course_service.c` now drives the authored course library's open,
 sound, tile relocation and close entry points. C builds the asset names,
 owns descriptor lifetime and errors, and keeps the original forward,
