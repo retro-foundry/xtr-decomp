@@ -1013,12 +1013,13 @@ of the shared course descriptor and the allocation footprint.
 
 ## Race startup
 
-`src/race_setup.c` now calculates the opening field and power thresholds,
+`src/race_setup.c` calculates opening field and power thresholds,
 grid spacing, each car's initial camera pose and its first AI route
-target. Its native adapter binds the course resources, sets the initial
-race flags and clock, and seeds the car records in the original grid
-order. A regular grid alternates cars across the track. Arena starts
-keep their individual authored coordinates and yaw.
+target. `src/race_startup.c` applies those rules to the loaded course,
+sets the initial race flags and clock, splits the palette banks, and
+seeds the car records in the original grid order. A regular grid
+alternates cars across the track. Arena starts keep their individual
+authored coordinates and yaw.
 
 The first Road Circuit and Space Port publications match the original
 Amiga frame indices. Paired native replay checks also match the setup
@@ -1039,6 +1040,13 @@ local view slots, initializes the course pickups and assigns dust
 buffers in C. Road Circuit and Season pickup activation and expiry
 still pass, along with original first frames, both Season starts and
 the CU Land 2 pause sweep.
+
+The live C entry points now perform settings import, course binding,
+grid placement and roster initialization without C++ copying the
+records. Five paired 270-field startup windows matched setup records,
+indexed frames, telemetry and PCM in Cup, Single Race (Turbo Nutter),
+Season, two-player Death Match and four-player split-screen.
+The Road and Space Port first frames still match the Amiga captures.
 
 The framebuffer workset now uses a C allocation and clear plan. It
 preserves the original bank order, both pool choices and the
