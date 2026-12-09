@@ -1282,6 +1282,23 @@ and the Single Race retry, both Season launch routes, and the local
 Death Match restart passed. The main fragment is down to 400
 translated entries.
 
+## Menu theme lifetime
+
+The title and menus now request, restart and release Mod.Theme in C
+without the original FrontEnd file, allocation or decrunch wrappers.
+SDL keeps one host copy of the bundled module. A repeated request
+does not rewind a playing theme. Entering the main menu and saving
+Setup still restart it. Entering a competition stops it and drops
+logical residency, so returning to the title can start it again.
+
+All 65 tests passed. Seven paired windows matched 4,158 fields,
+including music PCM and tracker state, SFX PCM, rendering and
+sampled race state. The retained Amiga witnesses matched 270 theme
+ticks with 1,056 exact pitch/volume values and 71 Death-Lock rows
+with 284 exact values. The Setup save/reload verifier matched 11,016
+save bytes and passed all four autosave combinations. The main
+fragment fell from 400 to 314 translated entries.
+
 ## Still translated
 
 Parts of the FrontEnd, Race services, and legacy display paths

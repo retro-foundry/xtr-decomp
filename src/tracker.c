@@ -88,6 +88,33 @@ void xtr_music_stop(XtrMusic *music)
     music->module = NULL;
 }
 
+bool xtr_menu_theme_request(XtrMenuTheme *theme, const uint8_t *asset, size_t bytes, bool suppressed)
+{
+    /* $86d246 starts the theme only on the first request after release. */
+    if (theme->asset) return true;
+    if (!asset || !bytes) return false;
+    if (!suppressed && !xtr_music_start(&theme->player, asset, bytes, 0, 0))
+        return false;
+    theme->asset = asset;
+    theme->bytes = bytes;
+    return true;
+}
+
+bool xtr_menu_theme_restart(XtrMenuTheme *theme, bool suppressed)
+{
+    /* The main menu and Save Setup both stop and restart the same module. */
+    xtr_music_stop(&theme->player);
+    return suppressed || !theme->asset ||
+           xtr_music_start(&theme->player, theme->asset, theme->bytes, 0, 0);
+}
+
+void xtr_menu_theme_release(XtrMenuTheme *theme)
+{
+    xtr_music_stop(&theme->player);
+    theme->asset = NULL;
+    theme->bytes = 0;
+}
+
 bool xtr_music_seek(XtrMusic *music, unsigned order)
 {
     if (!music->playing || order >= music->orders) return false;

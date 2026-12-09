@@ -42,6 +42,17 @@ bool xtr_music_seek(XtrMusic *, unsigned order);
 void xtr_music_tick(XtrMusic *);
 void xtr_music_mix(XtrMusic *, int16_t *interleaved, size_t frames);
 
+typedef struct {
+    XtrMusic player;
+    const uint8_t *asset;
+    size_t bytes;
+} XtrMenuTheme;
+
+/* Logical residency is independent of the caller's immutable asset cache. */
+bool xtr_menu_theme_request(XtrMenuTheme *, const uint8_t *, size_t, bool suppressed);
+bool xtr_menu_theme_restart(XtrMenuTheme *, bool suppressed);
+void xtr_menu_theme_release(XtrMenuTheme *);
+
 #ifdef __cplusplus
 }
 #endif

@@ -217,7 +217,7 @@ public:
         if (saved_on_exit_) return;
         saved_on_exit_ = true;
         xtr_autosave_setup(menu_memory(), write_setup, this);
-        xtr_music_stop(&music_);
+        xtr_menu_theme_release(&theme_);
         xtr_music_stop(&race_music_);
     }
 
@@ -295,12 +295,12 @@ public:
     xtr::RaceAudio::Field mix_music() {
         static_assert(xtr::RaceAudio::sample_rate == XTR_MUSIC_RATE);
         xtr::RaceAudio::Field pcm;
-        xtr_music_mix(race_started_ ? &race_music_ : &music_, pcm.data(), pcm.size() / 2);
+        xtr_music_mix(race_started_ ? &race_music_ : &theme_.player, pcm.data(), pcm.size() / 2);
         return pcm;
     }
 
     void write_music_witness(std::ostream& out, unsigned field) {
-        const auto& module = race_started_ ? race_music_ : music_;
+        const auto& module = race_started_ ? race_music_ : theme_.player;
         out << field << ' ' << race_started_ << ' ' << module.playing << ' '
             << static_cast<std::int16_t>(ram_.peek16(module_choice)) << ' '
             << module.muted << ' ' << module.order << ' ' << module.row << ' '
@@ -741,10 +741,32 @@ private:
         runtime_.write16(XTR_CATALOG_BASE + XTR_CATALOG_SOUND_COUNT, static_cast<u16>(cpu_.d[0]));
     }
 
+    bool suppress_menu_theme() {
+        return runtime_.read8(0x876598) != 0; // Original low-memory suppression.
+    }
+
+    void request_menu_theme() {
+        if (theme_.asset) {
+            sem::logic_flags32(cpu_, 1);
+            return;
+        }
+        if (theme_bytes_.empty())
+            theme_bytes_ = services_->read_data_asset("Modules/Mod.Theme", 0x86d246);
+        call(0x86c674);
+        if (!xtr_menu_theme_request(&theme_, theme_bytes_.data(), theme_bytes_.size(), suppress_menu_theme()))
+            throw FatalError{"invalid XTR FrontEnd theme", 0x86d246};
+        sem::logic_flags32(cpu_, 1);
+    }
+
+    void restart_menu_theme() {
+        if (!xtr_menu_theme_restart(&theme_, suppress_menu_theme()))
+            throw FatalError{"invalid XTR FrontEnd theme restart", 0x87452e};
+    }
+
     void open_title_screen() {
         art_.background(xtr::FrontendArt::Scene::Title);
         call(0x86c674);
-        call(0x86d246); // Shared FrontEnd module request.
+        request_menu_theme();
         xtr_begin_title_screen(menu_memory());
     }
 
@@ -759,10 +781,8 @@ private:
     void open_main_menu() {
         art_.background(xtr::FrontendArt::Scene::Menu);
         call(0x86c674);
-        call(0x86d246);
-        call(0x874582);
-        cpu_.d[0] = runtime_.read32(0x8767c6);
-        call(0x87452e);
+        request_menu_theme();
+        restart_menu_theme();
         cpu_.a[0] = 0x876a80;
         call(0x86e486);
         call(0x86f2ea);
@@ -4007,7 +4027,6 @@ private:
         runtime_.write32(race_module_pointer, address);
         runtime_.write32(race_module_length, length);
         runtime_.write8(menu_preferences + 0x11, runtime_.read8(record + 32));
-        call(0x86d396);
         call(0x86c674);
         cpu_.a[0] = menu_preferences;
         runtime_.write32(menu_preferences + 0x14, address);
@@ -4043,7 +4062,7 @@ private:
             sem::logic_flags16(cpu_, 3);
             break;
         case XTR_MENU_RESET_RACE_INPUT:
-            call(0x86d396);
+            sem::logic_flags8(cpu_, 0); // No removable-media transaction in the bundled build.
             cpu_.a[6] = 0xdff000;
             clear_race_frontend_keys();
             break;
@@ -5152,10 +5171,9 @@ private:
         case 0x86e65a:
             sem::cmp16(cpu_, runtime_.read16(0x876a76), 0);
             if (cpu_.z) {
-                call(0x874582);
+                xtr_music_stop(&theme_.player);
                 call(0x86d15e);
-                cpu_.d[0] = runtime_.read32(0x8767c6);
-                call(0x87452e);
+                restart_menu_theme();
             }
             break;
         case 0x86e67a:
@@ -5947,6 +5965,10 @@ private:
             break;
         }
         case 0x86c65a: break;
+        case 0x86d266:
+            xtr_menu_theme_release(&theme_);
+            call(0x86c674);
+            break;
         case 0x86d96a:
             xtr_default_preferences(menu_memory(), boot_entropy, this);
             cpu_.a[0] = menu_preferences;
@@ -6033,19 +6055,6 @@ private:
         case 0x871b08:
             if (xtr_next_garage_driver(menu_memory())) select_garage_menu();
             break;
-        case 0x87452e: {
-            if (runtime_.read8(0x876598)) break; // Original low-memory music suppression.
-            const auto address = cpu_.d[0];
-            const auto bytes = runtime_.read32(0x8767ca);
-            if (!address || !bytes) break;
-            const auto* module = track_memory(address, bytes);
-            if (!xtr_music_start(&music_, module, bytes, 0, 0))
-                throw FatalError{"invalid XTR FrontEnd music module", address};
-            break;
-        }
-        case 0x874582:
-            xtr_music_stop(&music_);
-            break;
         case xtr::FrontendServices::exec_base - 0x27c: // No guest instruction cache.
         case 0x870d8c: // Track preview title frame.
             break;
@@ -6078,7 +6087,9 @@ private:
     XtrPostRacePage post_race_page_ = XTR_POST_UNSUPPORTED;
     XtrInitials initials_{};
     xtr::RaceAudio race_audio_;
-    XtrMusic music_{}, race_music_{};
+    std::vector<u8> theme_bytes_;
+    XtrMenuTheme theme_{};
+    XtrMusic race_music_{};
     xtr::Palette race_palette_{};
     std::optional<xtr::LiveRaceDisplay> race_display_;
     std::vector<u8> race_frame_;

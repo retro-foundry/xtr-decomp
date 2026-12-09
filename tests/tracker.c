@@ -38,6 +38,29 @@ static void inspect_module(const char *path, unsigned ticks, unsigned mask)
     free(data);
 }
 
+static void verify_theme_lifetime(const uint8_t *data, size_t size)
+{
+    XtrMenuTheme theme = {0};
+    CHECK(!xtr_menu_theme_request(&theme, data, 1083, false));
+    CHECK(!theme.asset && !theme.player.playing);
+    CHECK(xtr_menu_theme_request(&theme, data, size, false));
+    for (unsigned t = 0; t < 19; ++t) xtr_music_tick(&theme.player);
+    CHECK(theme.player.row == 3 && theme.player.tick == 1);
+    CHECK(xtr_menu_theme_request(&theme, NULL, 0, false));
+    CHECK(theme.player.row == 3 && theme.player.tick == 1);
+    CHECK(xtr_menu_theme_restart(&theme, false));
+    CHECK(theme.player.playing && !theme.player.row && !theme.player.tick && theme.player.module == data);
+    xtr_menu_theme_release(&theme);
+    CHECK(!theme.asset && !theme.bytes && !theme.player.playing && !theme.player.module);
+
+    CHECK(xtr_menu_theme_request(&theme, data, size, true));
+    CHECK(theme.asset == data && !theme.player.playing);
+    CHECK(xtr_menu_theme_request(&theme, data, size, false) && !theme.player.playing);
+    CHECK(xtr_menu_theme_restart(&theme, true) && !theme.player.playing);
+    CHECK(xtr_menu_theme_restart(&theme, false) && theme.player.playing);
+    xtr_menu_theme_release(&theme);
+}
+
 static void catalogue(const char *assets)
 {
     static const struct { const char *name; unsigned order; } modules[] = {
@@ -71,6 +94,7 @@ static void catalogue(const char *assets)
         }
         CHECK(audible > 100000);
         if (i == 0) {
+            verify_theme_lifetime(data, size);
             CHECK(xtr_music_start(&a, data, size, 0, 0));
             for (unsigned t = 0; t < 5; ++t) xtr_music_tick(&a);
             CHECK(a.tick == 5 && a.row == 0);

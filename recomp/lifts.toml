@@ -16,8 +16,9 @@ entries = [0x86c65a, 0x86c674, 0x86d278, 0x86d96a, 0x86e272, 0x86f5b2, 0x86f674,
 [[lift]]
 name = "FrontEnd MOD transport, sequencer and sample playback"
 source = "src/tracker.c"
-spans = [{start = 0x87452e, end = 0x87544e}]
-entries = [0x87452e, 0x874582]
+spans = [{start = 0x86cdba, end = 0x86ce24}, {start = 0x86cf84, end = 0x86d01c},
+         {start = 0x86d246, end = 0x86d278}, {start = 0x87452e, end = 0x87544e}]
+entries = [0x86d266]
 
 [[lift]]
 name = "Race module selection, startup, voice ownership and tracker sound"
