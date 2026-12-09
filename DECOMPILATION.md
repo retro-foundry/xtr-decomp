@@ -9,6 +9,28 @@ from the canonical Road Circuit layout.
 The builder also checks direct branches into lifted ranges against their
 declared entries. Indirect entries remain covered by playback.
 
+## FrontEnd menu state and input
+
+`src/menu_frontend.c` owns the shared menu dispatcher, input priority,
+repeat delay, cursor movement, and the title, result and trophy confirm
+polls. It uses the original menu descriptors and callback table. The
+adapter preserves the original return points, including callbacks that
+yield to SDL while waiting for input. Up and Down skip disabled items
+and keep the original wrap rules. Left, Right and Fire call the
+selected option with its original adjustment.
+
+All 52 tests passed. Original-code checks matched 56 dispatcher passes,
+576 confirm polls, 768 menu input polls, and 864 cursor updates. The
+paired navigation replay matched 650 menu fields. The four-round
+Tortoise Cup replay matched all starts, exits, sampled frames and
+PCM through the trophy. Original menu, driver and preview comparisons
+passed within their existing qualification. Single Race browsed all 104
+tracks in both directions and launched three courses. Both Season routes,
+Single Race exit/retry and Road pause and return also passed.
+The main fragment fell from 9,245 to 9,054 translated entries.
+Menu-specific callbacks and text formatting still include translated
+code.
+
 ## Race startup and field timing
 
 | Subsystem | Source | Original behaviour retained |

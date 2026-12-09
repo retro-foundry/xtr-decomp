@@ -1,0 +1,236 @@
+#include "blocks.hpp"
+#include "menu_frontend_abi.hpp"
+#include "program_image.hpp"
+
+#include <array>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+using namespace arecomp;
+constexpr u32 stack = 0x15000, stop = 0x17100, callback = 0x17200, init = 0x17300;
+constexpr u32 menu = 0x18000, labels = 0x18100, items = 0x18200, options = 0x18400;
+constexpr u32 active = 0x876890, state = 0x876894, leave = 0x8768c6, requested = 0x8768c7;
+constexpr u32 primary = 0x878b32, secondary = 0x878b36, cooldown = 0x878b30, held = 0x876a7b;
+
+void check(bool ok, const char* reason) {
+    if (!ok) throw std::runtime_error(reason);
+}
+
+struct Fixture {
+    GuestMemory ram;
+    Runtime runtime{ram, RuntimeConfig{.unknown_target = UnknownTargetPolicy::Fatal}};
+    const XtrMenuMemory memory{&ram, [](void* context, u32 address, u32 size) {
+        auto& ram = *static_cast<GuestMemory*>(context);
+        auto* start = ram.host_ptr(address);
+        check(start && ram.host_ptr(address + size - 1) == start + size - 1, "Noncontiguous menu fixture");
+        return start;
+    }};
+
+    Fixture(const xtr::ProgramImage& image, bool original) {
+        ram.set_strict_unmapped(true);
+        ram.add_ram(0, 0x200000, RegionKind::Fast);
+        ram.add_ram(0x800000, 0x200000, RegionKind::Fast);
+        image.install(ram);
+        if (original) generated::install_blocks(runtime.blocks());
+    }
+
+    M68kState initialize(u32 entry, unsigned sample) {
+        M68kState cpu{};
+        for (unsigned i = 0; i < 8; ++i) {
+            cpu.d[i] = 0x35062464u + 0x9115bu * i + sample * 23u;
+            cpu.a[i] = 0x811223u + 0x516u * i + sample * 8u;
+        }
+        cpu.a[0] = menu;
+        cpu.a[7] = stack;
+        cpu.pc = entry;
+        cpu.set_ccr(static_cast<u8>(sample & 31u));
+        runtime.push32(cpu, stop);
+        return cpu;
+    }
+
+    template<typename Boundary>
+    void run(M68kState& cpu, Boundary end) {
+        for (unsigned i = 0; i < 512; ++i) {
+            if (end(cpu.pc)) return;
+            // The SDL baseline bypasses the original beam wait and copper write.
+            if (cpu.pc == 0x86e48c) cpu.pc = 0x86e49e;
+            else runtime.step_block(cpu);
+        }
+        throw std::runtime_error("Original FrontEnd did not reach its expected boundary");
+    }
+};
+
+void compare_cpu(const M68kState& expected, const M68kState& actual, unsigned sample) {
+    if (expected.pc != actual.pc || expected.ccr() != actual.ccr()) {
+        std::fprintf(stderr, "FrontEnd sample %u PC/CCR %06x/%02x, expected %06x/%02x\n",
+                     sample, actual.pc, actual.ccr(), expected.pc, expected.ccr());
+        throw std::runtime_error("Menu CPU boundary differs");
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        if (expected.d[i] == actual.d[i] && expected.a[i] == actual.a[i]) continue;
+        std::fprintf(stderr, "FrontEnd sample %u D/A%u %08x/%08x, expected %08x/%08x\n",
+                     sample, i, actual.d[i], actual.a[i], expected.d[i], expected.a[i]);
+        throw std::runtime_error("Menu registers differ");
+    }
+}
+
+void compare_ram(const Fixture& original, const Fixture& native, u32 address, unsigned size) {
+    for (unsigned i = 0; i < size; ++i)
+        check(original.ram.peek8(address + i) == native.ram.peek8(address + i), "Menu state byte differs");
+}
+
+void verify_dispatch(Fixture& original, Fixture& native) {
+    unsigned sample = 0;
+    for (const bool run_callback : {false, true})
+        for (const bool transition : {false, true})
+            for (const bool stop_menu : {false, true})
+                for (unsigned screen = 0; screen < 7; ++screen) {
+                    for (auto* f : {&original, &native}) {
+                        f->ram.write32(active, run_callback ? callback : 0);
+                        f->ram.write16(state, static_cast<u16>(screen));
+                        f->ram.write8(requested, transition ? 0xff : 0);
+                        f->ram.write8(leave, stop_menu ? 0xff : 0);
+                        for (unsigned i = 0; i < 6; ++i) {
+                            f->ram.write32(0x876896 + 8 * i, callback + 2 * i);
+                            f->ram.write32(0x87689a + 8 * i, init + 2 * i);
+                        }
+                    }
+                    auto expected = original.initialize(xtr::menu_dispatch_entry, sample);
+                    auto actual = native.initialize(xtr::menu_dispatch_entry, sample);
+                    original.runtime.step_block(expected); // Do not match the initial dispatch PC.
+                    const auto boundary = [](u32 pc) {
+                        return pc == stop || pc == xtr::menu_dispatch_entry || pc == callback || (pc >= init && pc < init + 12);
+                    };
+                    original.run(expected, boundary);
+                    xtr::dispatch_menu(native.runtime, actual, native.memory);
+                    compare_cpu(expected, actual, sample);
+                    while (expected.pc != xtr::menu_dispatch_entry && expected.pc != stop) {
+                        compare_ram(original, native, expected.a[7], 4);
+                        expected.pc = original.runtime.pop32(expected);
+                        actual.pc = native.runtime.pop32(actual);
+                        original.run(expected, boundary);
+                        xtr::dispatch_menu(native.runtime, actual, native.memory);
+                        compare_cpu(expected, actual, sample);
+                    }
+                    compare_ram(original, native, active, 6);
+                    compare_ram(original, native, leave, 2);
+                    ++sample;
+                }
+    std::printf("%u FrontEnd dispatcher passes matched\n", sample);
+}
+
+void verify_fire(Fixture& original, Fixture& native) {
+    constexpr std::array<u32, 3> entries{xtr::title_fire_entry, xtr::results_fire_entry, xtr::award_fire_entry};
+    constexpr std::array<u32, 3> latches{held, 0x877a52, 0x8784e1};
+    constexpr std::array<u32, 3> confirms{0x8773f2, 0x877a51, 0x8784e0};
+    unsigned sample = 0;
+    for (unsigned context = 0; context < entries.size(); ++context)
+        for (const u16 wait : {0, 3, 0xfffe})
+            for (const u8 latch : {0, 1, 0x80, 0xff})
+                for (const u32 p : {0u, 16u, 0x80000000u, 0x80000011u})
+                    for (const u32 s : {0u, 16u, 0x80000000u, 0x80000011u}) {
+                        for (auto* f : {&original, &native}) {
+                            f->ram.write16(cooldown, wait);
+                            f->ram.write32(primary, p);
+                            f->ram.write32(secondary, s);
+                            f->ram.write8(latches[context], latch);
+                            f->ram.write8(confirms[context], static_cast<u8>(sample % 2 ? 7 : 0));
+                        }
+                        auto expected = original.initialize(entries[context], sample);
+                        auto actual = native.initialize(entries[context], sample);
+                        original.run(expected, [](u32 pc) { return pc == stop; });
+                        xtr::poll_menu_fire(actual, native.memory, static_cast<XtrMenuFireContext>(context));
+                        actual.pc = native.runtime.pop32(actual);
+                        compare_cpu(expected, actual, sample);
+                        compare_ram(original, native, latches[context], 1);
+                        compare_ram(original, native, confirms[context], 1);
+                        ++sample;
+                    }
+    std::printf("%u title, results and award confirm polls matched\n", sample);
+}
+
+void verify_navigation(Fixture& original, Fixture& native) {
+    unsigned polls = 0, moves = 0;
+    constexpr std::array<u32, 6> targets{stop, 0x86e4da, 0x86e52a, 0x86e586, 0x86e57c, 0x86e590};
+    constexpr std::array<u32, 6> returns{stop, 0x86e344, 0x86e35a, 0x86e370, 0x86e386, 0x86e3aa};
+    for (const u16 wait : {0, 1, 0xfffe})
+        for (const u8 latch : {0, 1, 0x80, 0xff})
+            for (unsigned keys = 0; keys < 64; ++keys) {
+                for (auto* f : {&original, &native}) {
+                    f->ram.write32(primary, (keys & 31) | (keys >= 32 ? 0x80000000 : 0));
+                    f->ram.write8(held, latch);
+                    f->ram.write16(cooldown, wait);
+                }
+                auto expected = original.initialize(xtr::menu_input_entry, polls);
+                auto actual = native.initialize(xtr::menu_input_entry, polls);
+                original.run(expected, [&](u32 pc) {
+                    for (const auto addr : targets)
+                        if (pc == addr) return true;
+                    return false;
+                });
+                const auto action = xtr::poll_menu(actual, native.memory);
+                actual.pc = targets[action];
+                if (action == XTR_MENU_IDLE) native.runtime.pop32(actual);
+                else native.runtime.push32(actual, returns[action]);
+                compare_cpu(expected, actual, polls);
+                if (action != XTR_MENU_IDLE) compare_ram(original, native, actual.a[7], 4);
+                compare_ram(original, native, held, 1);
+                ++polls;
+            }
+    for (const u32 entry : {xtr::menu_open_entry, xtr::menu_up_entry, xtr::menu_down_entry})
+        for (unsigned count = 1; count <= 8; ++count)
+            for (unsigned selected = 0; selected < count; ++selected)
+                for (unsigned pattern = 0; pattern < 8; ++pattern) {
+                    const bool open = entry == xtr::menu_open_entry;
+                    const bool down = entry == xtr::menu_down_entry;
+                    for (auto* f : {&original, &native}) {
+                        f->ram.write32(0x876a72, menu);
+                        f->ram.write32(menu, labels);
+                        f->ram.write32(menu + 0x10, 0x11188);
+                        f->ram.write16(menu + 0x18, static_cast<u16>(count));
+                        f->ram.write16(menu + 0x16, static_cast<u16>(selected));
+                        for (unsigned i = 0; i < count; ++i) {
+                            f->ram.write32(labels + i * 4, items + i * 8);
+                            const bool disabled = (i * 7 + pattern) % 5 < 2 && (i != selected || open);
+                            f->ram.write8(items + i * 8, disabled ? 1 : i == selected ? 2 : 0);
+                        }
+                    }
+                    auto expected = original.initialize(entry, moves);
+                    auto actual = native.initialize(entry, moves);
+                    const u32 exit = open ? 0x86e4ce : down ? 0x86e576 : 0x86e524;
+                    original.run(expected, [&](u32 pc) { return pc == exit; });
+                    check(xtr::place_menu_cursor(actual, native.memory, open, down), "Native cursor rejected authored-style menu");
+                    actual.pc = exit;
+                    compare_cpu(expected, actual, moves++);
+                    compare_ram(original, native, menu, 0x1a);
+                    compare_ram(original, native, items, count * 8);
+                    compare_ram(original, native, 0x876418, 4);
+                }
+    std::printf("%u priority and debounce polls and %u option cursor updates matched\n", polls, moves);
+}
+}
+
+int main(int argc, char** argv) {
+    try {
+        check(argc == 2, "Supply the authored FrontEnd.xtrp");
+        std::ifstream source(argv[1], std::ios::binary);
+        const std::vector<u8> bytes{std::istreambuf_iterator<char>{source}, {}};
+        const xtr::ProgramImage image(bytes);
+        Fixture original(image, true), native(image, false);
+        verify_dispatch(original, native);
+        verify_fire(original, native);
+        verify_navigation(original, native);
+        return 0;
+    } catch (const FatalError& error) {
+        std::fprintf(stderr, "%s at %06x\n", error.reason, error.address);
+    } catch (const GuestFault& error) {
+        std::fprintf(stderr, "Guest fault %u at %06x\n", unsigned(error.vector), error.address);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+    }
+    return 1;
+}

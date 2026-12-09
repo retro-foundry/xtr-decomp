@@ -2,6 +2,25 @@
 # immutable canonical Road Circuit layout checked by baseline.json.
 
 [[lift]]
+name = "FrontEnd dispatcher, menu activation, navigation and confirmation"
+source = "src/menu_frontend.c"
+spans = [
+    {start = 0x86d926, end = 0x86d96a},
+    {start = 0x86e2de, end = 0x86e3b4},
+    {start = 0x86e486, end = 0x86e5e2},
+    {start = 0x86f5a2, end = 0x86f5b2},
+    {start = 0x86f686, end = 0x86f6be},
+    {start = 0x86f788, end = 0x86f7c2},
+    {start = 0x8736ee, end = 0x873728},
+]
+entries = [
+    0x86d926, 0x86d932, 0x86d95e, 0x86e2de, 0x86e30e, 0x86e318, 0x86e31c, 0x86e31e,
+    0x86e344, 0x86e35a, 0x86e370, 0x86e386, 0x86e3aa,
+    0x86e486, 0x86e4da, 0x86e52a, 0x86e57c, 0x86e586, 0x86e590, 0x86e598, 0x86e5dc,
+    0x86f5a2, 0x86f686, 0x86f788, 0x8736ee,
+]
+
+[[lift]]
 name = "Single Race track picker input"
 source = "src/track_picker.c"
 spans = [{start = 0x8710ae, end = 0x87118c}]

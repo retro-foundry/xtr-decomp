@@ -59,6 +59,7 @@
 #include "race_pause.hpp"
 #include "race_pause_abi.hpp"
 #include "race_display_scratch_abi.hpp"
+#include "menu_frontend_abi.hpp"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -89,7 +90,7 @@ using namespace arecomp;
 namespace fs = std::filesystem;
 
 class Frontend {
-    static constexpr u32 dispatcher = 0x86d926;
+    static constexpr u32 dispatcher = xtr::menu_dispatch_entry;
     static constexpr u32 native_return = 0xfffffff0;
     static constexpr xtr::ProgramImage::Pool race_low{0xf158, 0x3000};
     static constexpr xtr::ProgramImage::Pool race_fast{0x8dce38, 0x47000};
@@ -170,12 +171,8 @@ public:
         else if (awaiting_menu_confirm_release_) controls &= ~16u;
         runtime_.write32(0x878b32, controls | (cancel_track_picker ? 1u << 10 : 0));
         runtime_.write32(0x878b36, controls); // The configured one-player controller also drives the modal selection.
-        // These counters are updated by the original 50 Hz interrupt callbacks.
-        if (const auto cooldown = runtime_.read16(0x878b30))
-            runtime_.write16(0x878b30, cooldown - 1);
-        const auto sr = cpu_.sr();
-        call(0x86f5a2);
-        cpu_.set_sr(sr);
+        // Same 50 Hz counters as the original FrontEnd interrupt.
+        xtr_menu_tick_timers(menu_memory());
         step();
         for (unsigned limit = 500000; !tick_boundary(); --limit) {
             if (!limit) throw FatalError{"FrontEnd did not reach the next tick boundary", cpu_.pc};
@@ -591,6 +588,47 @@ public:
     }
 
 private:
+    XtrMenuMemory menu_memory() {
+        return {this, [](void* context, u32 address, u32 bytes) {
+            return static_cast<Frontend*>(context)->track_memory(address, bytes);
+        }};
+    }
+
+    void dispatch_menu_input() {
+        const auto action = xtr::poll_menu(cpu_, menu_memory());
+        constexpr std::array<u32, 6> handlers{0, xtr::menu_up_entry, xtr::menu_down_entry,
+                                             0x86e586, 0x86e57c, 0x86e590};
+        constexpr std::array<u32, 6> returns{0, 0x86e344, 0x86e35a, 0x86e370, 0x86e386, 0x86e3aa};
+        if (action == XTR_MENU_IDLE) {
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        } else {
+            push_ram32_68020(runtime_, cpu_, returns[action]);
+            cpu_.pc = handlers[action];
+        }
+    }
+
+    void activate_menu_option() {
+        const auto entry = cpu_.pc;
+        const u16 direction = entry == 0x86e586 ? 0xffff : entry == 0x86e57c ? 1 : 0;
+        if (entry != 0x86e598) sem::logic_flags16(cpu_, direction);
+        const auto option = xtr_menu_option(menu_memory(), entry != 0x86e598, direction);
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | option.selected;
+        cpu_.a[0] = option.callback;
+        if (option.menu == 0x876a80 && !option.adjustment) {
+            // Already a direct SDL button draw. It consumes only row and style.
+            if (!art_.buttons(option.selected, 2))
+                throw FatalError{"unsupported selected FrontEnd button", option.menu};
+        }
+        cpu_.d[0] = option.callback;
+        sem::logic_flags32(cpu_, option.callback);
+        if (option.callback) {
+            push_ram32_68020(runtime_, cpu_, 0x86e5dc);
+            cpu_.pc = option.callback;
+        } else {
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        }
+    }
+
     bool tick_boundary() const noexcept {
         // The driver and preview callbacks originally wait in tight loops
         // while a physical VBlank interrupt refreshes their control words.
@@ -4146,8 +4184,69 @@ private:
         case 0x86f63c: cpu_.pc = 0x86f650; return true;
         case 0x86f6ce: cpu_.pc = 0x86f6e2; return true;
         case 0x86e2be: cpu_.pc = 0x86e2d2; return true;
-        case 0x86e2de: cpu_.pc = 0x86e2f2; return true;
-        case 0x86e48c: cpu_.pc = 0x86e49e; return true;
+        case dispatcher: case xtr::menu_after_callback: case xtr::menu_finish_pass:
+            xtr::dispatch_menu(runtime_, cpu_, menu_memory());
+            return true;
+        case 0x86e2de: // Finish the active menu pass without a physical display reset.
+            runtime_.write32(0x876418, 0xa918);
+            runtime_.write32(0x87645a, 0);
+            runtime_.write8(0x8768c7, 0xff);
+            sem::logic_flags32(cpu_, 0);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x86e30e: {
+            const auto leave = runtime_.read8(0x876a7a);
+            sem::logic_flags<8>(cpu_, leave);
+            if (leave) {
+                cpu_.pc = 0x86e2de;
+            } else {
+                push_ram32_68020(runtime_, cpu_, 0x86e318);
+                cpu_.pc = xtr::menu_input_entry;
+            }
+            return true;
+        }
+        case 0x86e318:
+            push_ram32_68020(runtime_, cpu_, 0x86e31c);
+            cpu_.pc = 0x86f30c;
+            return true;
+        case xtr::menu_input_entry: dispatch_menu_input(); return true;
+        case 0x86e344: case 0x86e35a: case 0x86e370: case 0x86e386: case 0x86e3aa:
+            xtr_menu_start_input_cooldown(menu_memory());
+            sem::logic_flags16(cpu_, 10);
+            [[fallthrough]];
+        case 0x86e31c:
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case xtr::menu_open_entry: case xtr::menu_up_entry: case xtr::menu_down_entry: {
+            const bool open = cpu_.pc == xtr::menu_open_entry;
+            if (!xtr::place_menu_cursor(cpu_, menu_memory(), open, cpu_.pc == xtr::menu_down_entry))
+                throw FatalError{"invalid FrontEnd menu cursor", cpu_.a[0]};
+            if (open) {
+                art_.clear_text();
+                sem::logic_flags32(cpu_, 0);
+            }
+            cpu_.pc = xtr::menu_draw_entry;
+            return true;
+        }
+        case 0x86e57c: case 0x86e586: case 0x86e590: case 0x86e598:
+            activate_menu_option();
+            return true;
+        case 0x86e5dc:
+            cpu_.pc = xtr::menu_draw_entry;
+            return true;
+        case 0x86f5a2: {
+            constexpr u32 title_timer = 0x8773ee;
+            const auto counter = runtime_.read16(title_timer);
+            if (counter) runtime_.write16(title_timer, sem::sub<16>(cpu_, counter, 1));
+            else sem::logic_flags16(cpu_, 0);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        }
+        case xtr::title_fire_entry: case xtr::results_fire_entry: case xtr::award_fire_entry:
+            xtr::poll_menu_fire(cpu_, menu_memory(), cpu_.pc == xtr::title_fire_entry ? XTR_MENU_TITLE_FIRE :
+                cpu_.pc == xtr::award_fire_entry ? XTR_MENU_AWARD_FIRE : XTR_MENU_RESULTS_FIRE);
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x873804: cpu_.pc = 0x873818; return true;
         case 0x87400c: cpu_.pc = 0x874020; return true;
         case 0x87406a: cpu_.pc = 0x87407e; return true; // Enter the Single Race picker without beam or copper writes.
@@ -4803,7 +4902,6 @@ private:
         case 0x87b148: // Marker coordinates in the original sprite headers.
         case 0x87088e: // Sprite pointer writes for the track preview text.
         case 0x870d8c: // Track preview title frame.
-        case 0x86f790: // Results fire poll returns early during the FrontEnd input cooldown.
         case 0x9203c0: // Stop module DMA.
         case 0x87452e: // Original module DMA start and stop, silent standalone preview.
         case 0x874582:
