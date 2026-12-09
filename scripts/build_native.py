@@ -48,10 +48,10 @@ def verify_lifts(generated):
 
 
 def build_projectile_oracle(arecomp, build, contract):
-    # Compile the original arms from the same already-checked Race bank.
-    # Leave expiry and the moving impact tail outside this test boundary.
-    ranges = ((0x9184b6, 0x9186b8), (0x9187d0, 0x918892), (0x918904, 0x918918),
-              (0x918ac8, 0x918b6e), (0x91cd50, 0x91cd88))
+    # Compile the original projectile routines from the checked Race bank.
+    ranges = ((0x914cfc, 0x914f88), (0x917c66, 0x917d82), (0x917d8e, 0x917ddc),
+              (0x9184b6, 0x9186b8), (0x9187d0, 0x918918), (0x918ac8, 0x918ba0),
+              (0x91cd50, 0x91cd88))
     source = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
     code = tomllib.loads(source)['code']
     entries = [pc for pc in code['entry_points'] if in_lifts(pc, ranges)]

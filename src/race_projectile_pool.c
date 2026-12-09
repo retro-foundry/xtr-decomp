@@ -1,0 +1,279 @@
+#include "race_projectile_pool.h"
+
+/* Race keeps the primary sprites adjacent to projectiles, and a separate
+ * bank for transient sprites and their animation controllers. */
+enum {
+    PRIMARY_BASE = 0x9032d4, PRIMARY_LAST = 0x9047e4,
+    PROJECTILE_BASE = 0x90355a, PROJECTILE_LAST = 0x903558,
+    TRANSIENT_BASE = 0x903b1e, TRANSIENT_LAST = 0x9047e6,
+    CONTROLLER_BASE = 0x904484, CONTROLLER_LAST = 0x904482,
+    LAUNCH_X = 0x917d82, LAUNCH_Z = 0x917d86, LAND_XZ = 0x917d8a,
+    SPRITE_KIND = 0, SPRITE_X = 2, SPRITE_Z = 4, SPRITE_HEIGHT = 6,
+    SPRITE_ART = 8, SPRITE_LINK = 12, SPRITE_SUBFRAME = 14,
+    CAR_HEADING = 0x5d, CAR_DIRECTION = 0x64, CAR_X = 0x6c, CAR_Z = 0x70, CAR_EXTENT = 0x7e,
+    SHOT_KIND = 0, SHOT_SPRITE = 2, SHOT_HEADING = 10, SHOT_X = 16, SHOT_Z = 20,
+    SHOT_LIFE = 28, SHOT_OWNER = 30, SHOT_DELAY = 34,
+    EFFECT_KIND = 0, EFFECT_SPRITE = 2, EFFECT_FRAME = 6, EFFECT_DELAY = 8, EFFECT_PASSES = 10,
+};
+
+static uint16_t word(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+}
+
+static uint32_t longword(const uint8_t *p)
+{
+    return (uint32_t)word(p) << 16 | word(p + 2);
+}
+
+static void set_word(uint8_t *p, uint16_t value)
+{
+    p[0] = (uint8_t)(value >> 8);
+    p[1] = (uint8_t)value;
+}
+
+static void set_long(uint8_t *p, uint32_t value)
+{
+    set_word(p, (uint16_t)(value >> 16));
+    set_word(p + 2, (uint16_t)value);
+}
+
+static int32_t signed_word(uint16_t value)
+{
+    return value & 0x8000u ? (int32_t)value - 65536 : value;
+}
+
+static uint8_t *span(XtrEffectMemory memory, uint32_t address, uint32_t bytes)
+{
+    return memory.memory(memory.context, address, bytes);
+}
+
+bool xtr_mark_primary_sprite_boundary(XtrEffectMemory memory, bool *extend)
+{
+    /* $918b6e counts once for each scanned record and additionally for
+     * each positive X. A negative X is an existing end marker. */
+    uint16_t left = word(span(memory, PRIMARY_LAST, 2));
+    for (unsigned i = 0; i <= XTR_PRIMARY_SPRITES; ++i) {
+        *extend = left == UINT16_MAX;
+        ++left;
+        const uint32_t address = PRIMARY_BASE + i * XTR_EFFECT_OBJECT_BYTES + SPRITE_X;
+        const uint16_t x = word(span(memory, address, 2));
+        if (x & 0x8000u)
+            return true;
+        if (x) {
+            *extend = left == 0;
+            --left;
+        }
+        if (--left == UINT16_MAX) {
+            if (i == XTR_PRIMARY_SPRITES) return false;
+            set_word(span(memory, address + XTR_EFFECT_OBJECT_BYTES, 2), UINT16_MAX);
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint32_t available_sprite(XtrEffectMemory memory, uint32_t base, unsigned capacity)
+{
+    for (unsigned i = 0; i < capacity; ++i) {
+        const uint32_t address = base + i * XTR_EFFECT_OBJECT_BYTES;
+        if (signed_word(word(span(memory, address + SPRITE_X, 2))) <= 0)
+            return address;
+    }
+    return 0;
+}
+
+bool xtr_launch_projectile_sprite(XtrEffectMemory memory, uint32_t car, bool forward, XtrProjectileLaunch *launch)
+{
+    /* $917c66 starts behind the car at five times its authored extent.
+     * $917cf6 uses four times the extent and the opposite displacement. */
+    uint8_t *last = span(memory, PRIMARY_LAST, 2);
+    const uint16_t previous = word(last);
+    *launch = (XtrProjectileLaunch){.sprite = PRIMARY_BASE, .previous_last = previous};
+    if (!(previous & 0x8000u)) {
+        if (previous >= XTR_PRIMARY_SPRITES)
+            return false;
+        if (previous == XTR_PRIMARY_SPRITES - 1) {
+            launch->full = true;
+            return true;
+        }
+        launch->sprite = available_sprite(memory, PRIMARY_BASE, XTR_PRIMARY_SPRITES);
+        if (!launch->sprite) return false;
+    }
+    const uint8_t *owner = span(memory, car, CAR_EXTENT + 2);
+    const uint16_t extent = word(owner + CAR_EXTENT);
+    launch->heading = word(owner + CAR_HEADING) >> 2;
+    launch->scale = (uint16_t)((forward ? 4u : 5u) * extent);
+    const uint32_t vector = memory.vectors + 2u * launch->heading;
+    const int32_t scale = signed_word(launch->scale);
+    const uint32_t sine = (uint32_t)(signed_word(word(span(memory, vector, 2))) * scale);
+    const uint32_t cosine = (uint32_t)(signed_word(word(span(memory, vector + 0x168, 2))) * scale);
+    const bool reverse = (word(owner + CAR_DIRECTION) & 0x8000u) != 0;
+    launch->sine_offset = reverse ? 0u - sine : sine;
+    launch->cosine_offset = reverse ? 0u - cosine : cosine;
+    launch->x = longword(owner + CAR_X) + (forward ? launch->sine_offset : 0u - launch->sine_offset);
+    launch->z = longword(owner + CAR_Z) + (forward ? 0u - launch->cosine_offset : launch->cosine_offset);
+    set_word(last, (uint16_t)(previous + 1u));
+    set_long(span(memory, LAUNCH_X, 4), launch->x);
+    set_long(span(memory, LAUNCH_Z, 4), launch->z);
+
+    uint8_t *sprite = span(memory, launch->sprite, XTR_EFFECT_OBJECT_BYTES);
+    set_word(sprite + SPRITE_X, (uint16_t)(launch->x >> 17));
+    set_word(sprite + SPRITE_HEIGHT, 0);
+    set_word(sprite + SPRITE_Z, (uint16_t)(launch->z >> 17));
+    return true;
+}
+
+bool xtr_allocate_projectile(XtrEffectMemory memory, uint32_t car, uint32_t sprite,
+                             uint16_t kind, uint16_t heading, XtrProjectileAllocation *allocation)
+{
+    uint8_t *last = span(memory, PROJECTILE_LAST, 2);
+    const uint16_t previous = word(last);
+    uint8_t *slots = span(memory, PROJECTILE_BASE, XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES);
+    unsigned index = 0;
+    if (!(previous & 0x8000u)) {
+        while (index < XTR_PROJECTILE_SLOTS && word(slots + index * XTR_PROJECTILE_BYTES + SHOT_KIND))
+            ++index;
+        if (index == XTR_PROJECTILE_SLOTS)
+            return false;
+    }
+    allocation->slot = PROJECTILE_BASE + index * XTR_PROJECTILE_BYTES;
+    allocation->previous_last = previous;
+    uint8_t *slot = slots + index * XTR_PROJECTILE_BYTES;
+    set_word(last, (uint16_t)(previous + 1u));
+    set_long(slot + SHOT_OWNER, car);
+    set_long(slot + SHOT_SPRITE, sprite);
+    set_word(slot + SHOT_KIND, kind);
+    set_word(slot + SHOT_HEADING, heading);
+    set_word(slot + SHOT_DELAY, 50);
+    set_long(slot + SHOT_X, longword(span(memory, LAUNCH_X, 4)));
+    set_long(slot + SHOT_Z, longword(span(memory, LAUNCH_Z, 4)));
+    return true;
+}
+
+bool xtr_land_moving_projectile(XtrEffectMemory memory, uint32_t address, uint32_t sprite_address,
+                                uint16_t scan_counter, XtrProjectileLaunch *launch,
+                                XtrProjectileAllocation *allocation)
+{
+    /* $918892: retire the moving sprite before allocating the parked
+     * object. This can reuse either the sprite or an earlier hole. */
+    uint8_t *slot = span(memory, address, XTR_PROJECTILE_BYTES);
+    uint8_t *sprite = span(memory, sprite_address, XTR_EFFECT_OBJECT_BYTES);
+    uint8_t *last = span(memory, PRIMARY_LAST, 2);
+    const uint32_t position = longword(sprite + SPRITE_X);
+    xtr_retire_projectile(slot, span(memory, PROJECTILE_LAST, 2));
+    set_long(span(memory, LAND_XZ, 4), position);
+    bool ignored_extend;
+    if (!xtr_mark_primary_sprite_boundary(memory, &ignored_extend))
+        return false;
+    set_word(sprite + SPRITE_X, 0);
+    set_word(last, (uint16_t)(word(last) - 1u));
+
+    const uint32_t car = longword(slot + SHOT_OWNER);
+    if (!xtr_launch_projectile_sprite(memory, car, false, launch))
+        return false;
+    if (launch->full)
+        return true;
+    if (!xtr_allocate_projectile(memory, car, launch->sprite, scan_counter, launch->heading, allocation))
+        return false;
+
+    sprite = span(memory, launch->sprite, XTR_EFFECT_OBJECT_BYTES);
+    slot = span(memory, allocation->slot, XTR_PROJECTILE_BYTES);
+    set_long(sprite + SPRITE_LINK, allocation->slot);
+    set_word(sprite + SPRITE_KIND, 25);
+    set_word(slot + SHOT_KIND, 25);
+    set_word(slot + SHOT_LIFE, 8);
+    set_word(slot + SHOT_DELAY, 0);
+    set_long(sprite + SPRITE_X, position);
+    set_word(sprite + SPRITE_HEIGHT, 0);
+    set_long(sprite + SPRITE_ART, 0x9078f8);
+    return true;
+}
+
+static bool allocate_transient_sprite(XtrEffectMemory memory, XtrEffectSpawn *spawn)
+{
+    uint8_t *last = span(memory, TRANSIENT_LAST, 2);
+    const uint16_t previous = word(last);
+    *spawn = (XtrEffectSpawn){.sprite = TRANSIENT_BASE, .original_sprite_last = previous};
+    uint16_t next = (uint16_t)(previous + 1u);
+    if (!(previous & 0x8000u)) {
+        if (previous >= XTR_TRANSIENT_SPRITES)
+            return false;
+        if (previous == XTR_TRANSIENT_SPRITES - 1) {
+            /* Both lists are reset together, preserving fields that
+             * neither the renderer nor the clock uses while inactive. */
+            for (unsigned i = 0; i < XTR_TRANSIENT_SPRITES; ++i)
+                set_word(span(memory, TRANSIENT_BASE + i * XTR_EFFECT_OBJECT_BYTES + SPRITE_X, 2), UINT16_MAX);
+            set_word(span(memory, CONTROLLER_LAST, 2), UINT16_MAX);
+            uint8_t *slots = span(memory, CONTROLLER_BASE, XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES);
+            for (unsigned i = 0; i < XTR_TRANSIENT_SLOTS; ++i)
+                set_long(slots + i * XTR_TRANSIENT_BYTES + EFFECT_SPRITE, 0);
+            next = 0;
+        } else {
+            spawn->sprite = available_sprite(memory, TRANSIENT_BASE, XTR_TRANSIENT_SPRITES);
+            if (!spawn->sprite) return false;
+        }
+    }
+    set_word(last, next);
+    return true;
+}
+
+static bool start_transient_animation(XtrEffectMemory memory, XtrEffectSpawn *spawn,
+                                      uint16_t kind, uint16_t frame, uint16_t delay, bool looping)
+{
+    uint8_t *last = span(memory, CONTROLLER_LAST, 2);
+    const uint16_t previous = word(last);
+    uint8_t *slots = span(memory, CONTROLLER_BASE, XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES);
+    unsigned index = 0;
+    if (!(previous & 0x8000u)) {
+        while (index < XTR_TRANSIENT_SLOTS && longword(slots + index * XTR_TRANSIENT_BYTES + EFFECT_SPRITE))
+            ++index;
+        if (index == XTR_TRANSIENT_SLOTS)
+            return false;
+    }
+    spawn->controller = CONTROLLER_BASE + index * XTR_TRANSIENT_BYTES;
+    spawn->previous_controller_last = previous;
+    uint8_t *slot = slots + index * XTR_TRANSIENT_BYTES;
+    set_word(last, (uint16_t)(previous + 1u));
+    set_long(slot + EFFECT_SPRITE, spawn->sprite);
+    set_word(slot + EFFECT_KIND, kind);
+    set_word(slot + EFFECT_FRAME, frame);
+    set_word(slot + EFFECT_DELAY, delay);
+    if (looping) set_word(slot + EFFECT_PASSES, 5);
+    return true;
+}
+
+bool xtr_replace_projectile_sprite(XtrEffectMemory memory, uint32_t address, bool short_animation,
+                                   XtrEffectSpawn *spawn)
+{
+    /* $914cfc/$914dda transfer the old sprite before clearing its X. */
+    if (!allocate_transient_sprite(memory, spawn)) return false;
+    uint8_t *old = span(memory, address, XTR_EFFECT_OBJECT_BYTES);
+    uint8_t *sprite = span(memory, spawn->sprite, XTR_EFFECT_OBJECT_BYTES);
+    set_word(sprite + SPRITE_KIND, 0);
+    set_long(sprite + SPRITE_X, longword(old + SPRITE_X));
+    set_word(sprite + SPRITE_HEIGHT, word(old + SPRITE_HEIGHT));
+    bool ignored_extend;
+    if (!xtr_mark_primary_sprite_boundary(memory, &ignored_extend))
+        return false;
+    set_word(old + SPRITE_X, 0);
+    uint8_t *last = span(memory, PRIMARY_LAST, 2);
+    set_word(last, (uint16_t)(word(last) - 1u));
+    set_long(sprite + SPRITE_ART, short_animation ? 0x906472 : memory.decay_sprite_bank + 0x40u);
+    set_word(sprite + SPRITE_SUBFRAME, short_animation ? UINT16_MAX : 0xfc18);
+    return start_transient_animation(memory, spawn, short_animation ? 3 : UINT16_MAX,
+                                     short_animation ? 4 : 3, short_animation ? 10 : 8, false);
+}
+
+bool xtr_spawn_track_effect(XtrEffectMemory memory, uint32_t x, uint32_t z, uint32_t art, XtrEffectSpawn *spawn)
+{
+    if (!allocate_transient_sprite(memory, spawn)) return false;
+    uint8_t *sprite = span(memory, spawn->sprite, XTR_EFFECT_OBJECT_BYTES);
+    set_word(sprite + SPRITE_KIND, 0);
+    set_word(sprite + SPRITE_X, (uint16_t)(x >> 17));
+    set_word(sprite + SPRITE_Z, (uint16_t)(z >> 17));
+    set_word(sprite + SPRITE_HEIGHT, 0);
+    set_long(sprite + SPRITE_ART, art);
+    set_word(sprite + SPRITE_SUBFRAME, UINT16_MAX);
+    return start_transient_animation(memory, spawn, 4, 10, 3, true);
+}

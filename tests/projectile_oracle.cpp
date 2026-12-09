@@ -1,6 +1,8 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
 #include "race_effects.h"
+#include "race_projectile_abi.hpp"
+#include "amiga_recomp/fragment_68020.hpp"
 #include "amiga_recomp/runtime.hpp"
 
 #include <array>
@@ -17,6 +19,8 @@ constexpr u32 vectors = 0x8e2d7c, angles = 0x8e38bc, mode = 0x8e1540;
 constexpr u32 routes = 0x8e1fbe, route_count = 0x8e1f9e, seed = 0x91cd88, global_cue = 0x9202b0;
 constexpr u32 car = 0x13000, object = 0x13200, points = 0x13300, stack = 0x14000;
 constexpr u32 step_end = 0x91891a, burst = 0x91844a, moving_impact = 0x918892;
+constexpr u32 primary = 0x9032d4, primary_last = 0x9047e4, transient = 0x903b1e, transient_last = 0x9047e6;
+constexpr u32 controllers = 0x904484, controller_last = 0x904482, launch_x = 0x917d82, decay_bank = 0x908000;
 
 void check(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
@@ -33,7 +37,7 @@ struct Fixture {
             check(first && ram.host_ptr(address + bytes - 1) == first + bytes - 1, "Noncontiguous oracle fixture");
             return first;
         },
-        vectors, 0, angles,
+        vectors, decay_bank, angles,
     };
 
     explicit Fixture(const xtr::ProgramImage& image) {
@@ -41,6 +45,38 @@ struct Fixture {
         ram.add_ram(0, 0x200000, RegionKind::Fast);
         ram.add_ram(0x800000, 0x200000, RegionKind::Fast);
         image.install(ram);
+        ram.write32(0x8e154a, decay_bank);
+    }
+
+    void original_pool_operation(u32 entry, M68kState& cpu) {
+        const u32 end = entry == moving_impact ? step_end : 0x11200;
+        if (entry != moving_impact) runtime.push32(cpu, end);
+        cpu.pc = entry;
+        for (unsigned i = 0; i < 2048; ++i) {
+            if (cpu.pc == end) {
+                check(cpu.a[7] == stack, "Original pool operation left the stack unbalanced");
+                return;
+            }
+            runtime.step_block(cpu);
+        }
+        throw std::runtime_error("Original pool operation exceeded its instruction bound");
+    }
+
+    bool native_pool_operation(u32 entry, M68kState& cpu) {
+        switch (entry) {
+        case 0x914cfc: case 0x914dda: case 0x914eb0:
+            return xtr::spawn_projectile_effect(cpu, memory, entry);
+        case 0x917c66: case 0x917cf6:
+            return xtr::launch_projectile_sprite(cpu, memory, entry == 0x917cf6);
+        case 0x917d8e:
+            return xtr::allocate_projectile(cpu, memory);
+        case 0x918b6e:
+            return xtr::mark_primary_sprite_boundary(cpu, memory);
+        case moving_impact:
+            return xtr::land_moving_projectile(cpu, memory);
+        default:
+            throw std::runtime_error("Unexpected pool operation");
+        }
     }
 
     void initialize(u16 kind, u16 heading, u32 x, u32 z) {
@@ -115,6 +151,126 @@ u32 compare(Fixture& original, Fixture& native, u16 kind, unsigned number) {
             }
         }
     return expected;
+}
+
+u32 make_pool_state(Fixture& fixture, unsigned primary_state, unsigned transient_state,
+                    unsigned shots, unsigned sample, u32 entry) {
+    auto& ram = fixture.ram;
+    std::fill_n(ram.host_ptr(primary), transient_last + 2 - primary, 0x5a);
+    std::fill_n(ram.host_ptr(car), 0xc0, 0xa5);
+    ram.write32(car + 0x6c, sample % 2 ? 0x0061fedc : 0x34402870);
+    ram.write32(car + 0x70, sample % 3 ? 0x00018052 : 0x43550000);
+    write_ram16_68020(fixture.runtime, car + 0x5d, static_cast<u16>(4u * (sample * 139u % 720u) + 3u));
+    ram.write16(car + 0x64, sample % 2 ? 0x8000 : 0);
+    ram.write16(car + 0x7e, sample % 3 ? 0x26 : 0xff10);
+    ram.write32(launch_x, 0x401a0000);
+    ram.write32(launch_x + 4, sample % 2 ? 0x00000000 : 0xc200800e);
+    ram.write32(launch_x + 8, 0x3cae2100);
+
+    for (unsigned i = 0; i <= XTR_PRIMARY_SPRITES; ++i)
+        ram.write16(primary + 16 * i + 2, 0xffff);
+    unsigned live = 0, hit = 0;
+    for (unsigned i = 0; i < XTR_PRIMARY_SPRITES; ++i) {
+        const bool used = primary_state == 3 || (primary_state == 2 && i < 5 && i != 2) ||
+                          (primary_state == 1 && i == 0);
+        if (used) {
+            ++live;
+            hit = i;
+            ram.write16(primary + 16 * i + 2, static_cast<u16>(600 + 2 * i));
+        } else if (primary_state == 2 && i == 2) {
+            ram.write16(primary + 16 * i + 2, 0);
+        }
+    }
+    ram.write16(primary_last, static_cast<u16>(live - 1u));
+    if (primary_state == 0 && entry == 0x918b6e)
+        ram.write16(primary + 2, 0); // Marker must be placed rather than found.
+
+    const unsigned trans_count = transient_state == 2 ? XTR_TRANSIENT_SPRITES : transient_state ? 2 : 0;
+    const unsigned ctrl_count = transient_state == 2 ? 17 : transient_state ? 2 : 0;
+    ram.write16(transient_last, static_cast<u16>(trans_count - 1u));
+    ram.write16(controller_last, static_cast<u16>(ctrl_count - 1u));
+    for (unsigned i = 0; i < XTR_TRANSIENT_SPRITES; ++i)
+        ram.write16(transient + 16 * i + 2, static_cast<u16>(i < trans_count ? 430 + i : 0xffffu));
+    for (unsigned i = 0; i < XTR_TRANSIENT_SLOTS; ++i)
+        ram.write32(controllers + XTR_TRANSIENT_BYTES * i + 2,
+                    i < ctrl_count && (transient_state == 2 || i == 0) ? transient + 16 * i : 0);
+    if (transient_state == 1)
+        ram.write32(controllers + 2 * XTR_TRANSIENT_BYTES + 2, transient + 16); // Sparse controllers.
+
+    for (unsigned i = 0; i < XTR_PROJECTILE_SLOTS; ++i)
+        ram.write16(slot + i * XTR_PROJECTILE_BYTES, 0);
+    if (shots) {
+        ram.write16(slot, 7);
+        ram.write16(slot + 2 * XTR_PROJECTILE_BYTES, 13);
+    }
+    ram.write16(active, shots ? 1 : 0xffff);
+    ram.write32(slot + 2 * XTR_PROJECTILE_BYTES + 30, car);
+    return primary + 16 * hit;
+}
+
+void compare_pool_state(Fixture& original, Fixture& native, u32 entry, unsigned sample,
+                        const M68kState& expected, const M68kState& actual) {
+    const std::array regions{
+        std::pair{primary, transient_last + 2 - primary}, std::pair{car, 0xc0u}, std::pair{launch_x, 12u},
+    };
+    for (const auto [address, bytes] : regions)
+        for (u32 i = 0; i < bytes; ++i)
+            if (native.ram.read8(address + i) != original.ram.read8(address + i)) {
+                std::fprintf(stderr, "Pool entry %06x case %u at %06x has %02x, expected %02x\n",
+                             entry, sample, address + i, native.ram.read8(address + i), original.ram.read8(address + i));
+                throw std::runtime_error("Effect pool bytes differ");
+            }
+    for (unsigned i = 0; i < 8; ++i) {
+        if (actual.d[i] != expected.d[i] || actual.a[i] != expected.a[i]) {
+            std::fprintf(stderr, "Pool entry %06x case %u register %u D/A %08x/%08x, expected %08x/%08x\n",
+                         entry, sample, i, actual.d[i], actual.a[i], expected.d[i], expected.a[i]);
+            throw std::runtime_error("Effect pool calling convention differs");
+        }
+    }
+    if (actual.ccr() != expected.ccr()) {
+        std::fprintf(stderr, "Pool entry %06x case %u CCR %02x, expected %02x\n",
+                     entry, sample, actual.ccr(), expected.ccr());
+        throw std::runtime_error("Effect pool flags differ");
+    }
+}
+
+void check_pool(Fixture& original, Fixture& native) {
+    unsigned sample = 0, bursts = 0, exhausted = 0, resets = 0, landed = 0;
+    for (const u32 entry : {0x914cfcu, 0x914ddau, 0x914eb0u, 0x917c66u, 0x917cf6u, 0x917d8eu, 0x918b6eu, moving_impact})
+        for (unsigned primary_state = 0; primary_state < 4; ++primary_state)
+            for (unsigned transient_state = 0; transient_state < 3; ++transient_state)
+                for (unsigned shots = 0; shots < 2; ++shots) {
+                    if (!primary_state && (entry == 0x914cfc || entry == 0x914dda || entry == moving_impact)) continue;
+                    if (entry == moving_impact && !shots) continue;
+                    M68kState expect{}, actual{};
+                    for (unsigned i = 0; i < 8; ++i) {
+                        expect.d[i] = actual.d[i] = 0x7210f000u + 0x10001u * i + sample;
+                        expect.a[i] = actual.a[i] = 0x111100u + 4u * i;
+                    }
+                    expect.a[7] = actual.a[7] = stack;
+                    expect.a[1] = make_pool_state(original, primary_state, transient_state, shots, sample, entry);
+                    actual.a[1] = make_pool_state(native, primary_state, transient_state, shots, sample, entry);
+                    expect.a[2] = actual.a[2] = slot + 2 * XTR_PROJECTILE_BYTES;
+                    expect.a[4] = actual.a[4] = car;
+                    expect.set_ccr(static_cast<u8>(sample & 31u));
+                    actual.set_ccr(expect.ccr());
+                    const auto old_sprite = expect.a[1];
+                    original.original_pool_operation(entry, expect);
+                    check(native.native_pool_operation(entry, actual), "Native pool operation rejected a valid fixture");
+                    compare_pool_state(original, native, entry, sample++, expect, actual);
+                    if (entry == 0x914cfc || entry == 0x914dda) {
+                        check(!original.ram.read16(old_sprite + 2),
+                             "Original burst did not release the primary sprite");
+                        ++bursts;
+                    }
+                    exhausted += (entry == 0x917c66 || entry == 0x917cf6) && expect.n;
+                    resets += (entry == 0x914cfc || entry == 0x914dda || entry == 0x914eb0) && transient_state == 2
+                              && !original.ram.read16(transient_last) && !original.ram.read16(controller_last);
+                    landed += entry == moving_impact && original.ram.read16(expect.a[3]) == 25;
+                }
+    check(bursts && exhausted && resets && landed, "Pool cases missed burst, capacity, reset or parked replacement");
+    std::printf("%u pool operations matched (%u bursts, %u full launches, %u resets, %u parked landings)\n",
+                sample, bursts, exhausted, resets, landed);
 }
 }
 
@@ -191,12 +347,16 @@ int main(int argc, char** argv) {
         std::printf("%u homing (%u bursts, %u warnings), %u waypoint (%u advances, %u wraps, %u cues), "
                     "%u ballistic (%u impact handoffs, %u retirements) matched\n",
                     homing, escapes, warnings, waypoint, advanced, wrapped, cue, arcs, impacts, retired);
+        check_pool(original, native);
         return 0;
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "%s\n", problem.what());
         return 1;
     } catch (const FatalError& problem) {
         std::fprintf(stderr, "%s at %06x\n", problem.reason, problem.address);
+        return 1;
+    } catch (const GuestFault& problem) {
+        std::fprintf(stderr, "Guest fault %u at %06x\n", unsigned(problem.vector), problem.address);
         return 1;
     }
 }

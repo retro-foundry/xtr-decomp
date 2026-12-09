@@ -28,6 +28,7 @@
 #include "race_palette.h"
 #include "race_object_motion.h"
 #include "race_effects.h"
+#include "race_projectile_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -2080,7 +2081,8 @@ private:
         cpu_.a[1] = xtr_retire_projectile(track_memory(cpu_.a[2], XTR_PROJECTILE_BYTES),
                                          track_memory(projectile_count, 2));
         sem::sub<16>(cpu_, previous, 1);
-        race_phase(0x914cfc, 0x91845c); // The original shared burst/spawn routine.
+        if (!xtr::spawn_projectile_effect(cpu_, race_effect_memory(), 0x914cfc))
+            throw FatalError{"invalid XTR projectile burst list", cpu_.a[2]};
         cpu_.pc = projectile_step_end;
     }
 
@@ -2144,8 +2146,8 @@ private:
             finish_projectile_motion(memory, arc.move);
             if (moving && arc.landed) {
                 cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | arc.height;
-                cpu_.pc = 0x918892; // Original contact marker and replacement object setup.
-                until(projectile_step_end);
+                if (!xtr::land_moving_projectile(cpu_, memory))
+                    throw FatalError{"invalid XTR projectile landing list", cpu_.a[2]};
             }
             break;
         }
@@ -4301,6 +4303,26 @@ private:
             return true;
         case 0x91844a:
             expire_race_projectile();
+            return true;
+        case 0x914cfc: case 0x914dda: case 0x914eb0:
+            if (!xtr::spawn_projectile_effect(cpu_, race_effect_memory(), cpu_.pc))
+                throw FatalError{"invalid XTR transient effect list", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x917c66: case 0x917cf6:
+            if (!xtr::launch_projectile_sprite(cpu_, race_effect_memory(), cpu_.pc == 0x917cf6))
+                throw FatalError{"invalid XTR primary sprite list", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x917d8e:
+            if (!xtr::allocate_projectile(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR projectile allocation", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x918b6e:
+            if (!xtr::mark_primary_sprite_boundary(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR primary sprite boundary", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x9166e8:
             tick_launch_boost();

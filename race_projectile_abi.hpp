@@ -1,0 +1,108 @@
+#pragma once
+
+#include "race_projectile_pool.h"
+#include "amiga_recomp/semantics.hpp"
+
+// Calling convention at the few entry points still used by translated code.
+// The lists, motion, and spawn rules live in race_projectile_pool.c.
+namespace xtr {
+using arecomp::M68kState;
+using arecomp::u16;
+using arecomp::u32;
+namespace sem = arecomp::sem;
+
+inline void effect_word(u32& reg, u16 value) {
+    reg = (reg & 0xffff0000u) | value;
+}
+
+inline u32 sprite_position_register(u32 position) {
+    return (position << 16) | (position >> 17);
+}
+
+inline void apply_projectile_launch(M68kState& cpu, XtrEffectMemory memory, const XtrProjectileLaunch& launch) {
+    cpu.a[5] = launch.sprite;
+    if (launch.full) {
+        effect_word(cpu.d[0], launch.previous_last);
+        effect_word(cpu.d[1], 0xffff);
+    } else {
+        cpu.a[0] = memory.vectors;
+        cpu.d[0] = sprite_position_register(launch.x);
+        cpu.d[1] = sprite_position_register(launch.z);
+        cpu.d[2] = launch.cosine_offset;
+        cpu.d[3] = launch.sine_offset;
+        effect_word(cpu.d[4], launch.scale);
+        effect_word(cpu.d[5], launch.heading);
+        cpu.x = (launch.z & 0x10000u) != 0;
+    }
+    sem::logic_flags16(cpu, cpu.d[1]);
+}
+
+inline bool launch_projectile_sprite(M68kState& cpu, XtrEffectMemory memory, bool forward) {
+    XtrProjectileLaunch launch{};
+    if (!xtr_launch_projectile_sprite(memory, cpu.a[4], forward, &launch)) return false;
+    apply_projectile_launch(cpu, memory, launch);
+    return true;
+}
+
+inline void apply_projectile_allocation(M68kState& cpu, XtrEffectMemory memory,
+                                        const XtrProjectileAllocation& allocation) {
+    cpu.a[3] = allocation.slot;
+    sem::add<16>(cpu, allocation.previous_last, 1);
+    const auto* z = memory.memory(memory.context, allocation.slot + 20, 4);
+    const u32 position = u32(z[0]) << 24 | u32(z[1]) << 16 | u32(z[2]) << 8 | z[3];
+    sem::logic_flags<32>(cpu, position);
+}
+
+inline bool allocate_projectile(M68kState& cpu, XtrEffectMemory memory) {
+    XtrProjectileAllocation allocation{};
+    if (!xtr_allocate_projectile(memory, cpu.a[4], cpu.a[5], static_cast<u16>(cpu.d[6]),
+                                  static_cast<u16>(cpu.d[5]), &allocation))
+        return false;
+    apply_projectile_allocation(cpu, memory, allocation);
+    return true;
+}
+
+inline bool mark_primary_sprite_boundary(M68kState& cpu, XtrEffectMemory memory) {
+    bool extend;
+    if (!xtr_mark_primary_sprite_boundary(memory, &extend)) return false;
+    cpu.x = extend;
+    sem::logic_flags16(cpu, 0xffff);
+    return true;
+}
+
+inline bool land_moving_projectile(M68kState& cpu, XtrEffectMemory memory) {
+    const auto* owner = memory.memory(memory.context, cpu.a[2] + 30, 4);
+    cpu.a[4] = u32(owner[0]) << 24 | u32(owner[1]) << 16 | u32(owner[2]) << 8 | owner[3];
+    XtrProjectileLaunch launch{};
+    XtrProjectileAllocation allocation{};
+    if (!xtr_land_moving_projectile(memory, cpu.a[2], cpu.a[1], static_cast<u16>(cpu.d[6]), &launch, &allocation))
+        return false;
+    if (launch.full) cpu.x = false; // The immediately preceding sprite decrement did not borrow.
+    apply_projectile_launch(cpu, memory, launch);
+    if (!launch.full) {
+        apply_projectile_allocation(cpu, memory, allocation);
+        sem::logic_flags<32>(cpu, 0x9078f8);
+    }
+    return true;
+}
+
+inline bool spawn_projectile_effect(M68kState& cpu, XtrEffectMemory memory, u32 entry) {
+    constexpr u32 position_effect = 0x914eb0;
+    XtrEffectSpawn spawn{};
+    const bool new_effect = entry == position_effect;
+    const bool short_animation = entry == 0x914dda;
+    const bool valid = new_effect ? xtr_spawn_track_effect(memory, cpu.d[0], cpu.d[1], cpu.d[3], &spawn) :
+                                   xtr_replace_projectile_sprite(memory, cpu.a[1], short_animation, &spawn);
+    if (!valid) return false;
+    cpu.a[5] = spawn.sprite;
+    cpu.a[1] = spawn.controller;
+    if (new_effect)
+        cpu.d[2] = sprite_position_register(cpu.d[1]);
+    else
+        effect_word(cpu.d[2], spawn.original_sprite_last == XTR_TRANSIENT_SPRITES - 1 ?
+                                 0xffff : spawn.original_sprite_last);
+    sem::add<16>(cpu, spawn.previous_controller_last, 1);
+    sem::logic_flags16(cpu, new_effect ? 5 : short_animation ? 10 : 8);
+    return true;
+}
+}

@@ -36,10 +36,10 @@ directly in the chunky HUD. The atlas contains both original icon banks.
 The held slot selects the icon while rolling and when ready. After use,
 the original field phase controls the activated icon's blink.
 
-The projectile scheduler and all update dispatch arms call C. The item
-activation dispatcher, collision responses, shared expiry burst and
-moving ballistic impact tail still run statically translated. The arena
-impact route can also call the existing native standings sort.
+Projectile scheduling, initial sprite and slot allocation, movement,
+expiry and moving ballistic landings use C. The item activation
+dispatcher and collision responses still run statically translated.
+The arena impact route can also call the existing native standings sort.
 Verification matched the held icon's visible
 pixels against the original and exercised pickups on Road Circuit,
 Tropical Islands and Floating City, and a Season Race boost.
@@ -49,8 +49,10 @@ vectors and bearing table. Homing kind 3 uses the target car's fixed
 coordinates for steering and warning cadence. Kinds 2 and 12 track
 closest approach to a course waypoint, with a separate gameplay random
 draw for kind 12's cue. Kinds 4, 13 and 15 share ballistic height and
-gravity. The latter two return to the original contact-marker and
-replacement-object code on landing.
+gravity. On landing the latter two can replace the moving object with a
+parked kind 25 entry through `src/race_projectile_pool.c`. The same pool
+code handles the primary sprite sentinel and the three shared transient
+spawners, including the original reset when the sprite bank fills.
 
 `scripts/build_native.py --test` compiles a separate original-code test
 fragment from the checked Race bank. The projectile test compared 3,938
@@ -59,8 +61,13 @@ edge, waypoint advance and wrap, rare cue, and both landing paths.
 Road three-shot, Season boost and Floating City impact replays matched
 4,729, 2,729 and 3,769 artifacts with their PCM windows. Those replays
 did not observe a live guided projectile. The original-code comparison
-covers these rarer steps separately and stops at the shared burst and
-moving impact continuations. The test fragment is not linked into the game.
+covers these rarer steps separately. The pool test also matched all RAM
+and continuation registers in 165 original operations, including 36
+bursts, 12 capacity refusals, 20 full-bank resets and nine parked
+landings. Road three-shot expiry and Floating City impact again matched
+including audio, the Cup trophy return matched 1,140 artifacts, and all
+three known race recovery routes passed. The test fragment is not
+linked into the game.
 
 ## Rare race branches
 

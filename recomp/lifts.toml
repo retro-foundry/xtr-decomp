@@ -357,6 +357,14 @@ spans = [{start = 0x9184b6, end = 0x9186b8}, {start = 0x9187d0, end = 0x918892},
 entries = []
 
 [[lift]]
+name = "projectile launch, impact replacement and transient effect allocation"
+source = "src/race_projectile_pool.c"
+spans = [{start = 0x914cfc, end = 0x914f88}, {start = 0x917c66, end = 0x917d82},
+         {start = 0x917d8e, end = 0x917ddc}, {start = 0x918892, end = 0x918904},
+         {start = 0x918b6e, end = 0x918ba0}]
+entries = [0x914cfc, 0x914dda, 0x914eb0, 0x917c66, 0x917cf6, 0x917d8e, 0x918b6e]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},
