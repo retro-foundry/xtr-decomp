@@ -53,6 +53,7 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x9141ae, 0x9149aa), (0x914a1e, 0x91520c),
               (0x915210, 0x915224),
               (0x915646, 0x9161e2), (0x916246, 0x9162d8), (0x9168ea, 0x916b24), (0x916c24, 0x916cd4),
+              (0x91633e, 0x9163d2), (0x91666e, 0x9166b0), (0x916700, 0x916704), (0x916eb6, 0x916ecc),
               (0x917a04, 0x917b24), (0x917b48, 0x917d82), (0x917d8e, 0x917ddc),
               (0x9184b6, 0x9186b8), (0x9187d0, 0x918918), (0x918ac8, 0x918ba0),
               (0x919e76, 0x919e9e), (0x91b634, 0x91b6a0), (0x91cb38, 0x91cb78),
@@ -140,7 +141,7 @@ def build_native(args):
              'xtr_race_setup_test', 'xtr_race_heap_test', 'xtr_race_lifecycle_test',
              'xtr_race_field_test', 'xtr_race_palette_test', 'xtr_race_object_motion_test',
              'xtr_race_effects_test', 'xtr_projectile_oracle_test', 'xtr_item_oracle_test',
-             'xtr_arena_oracle_test', 'xtr_track_contact_oracle_test'] if args.test else []
+             'xtr_arena_oracle_test', 'xtr_track_contact_oracle_test', 'xtr_car_motion_oracle_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

@@ -103,6 +103,13 @@ source = "src/race_surface.c"
 spans = [{start = 0x916704, end = 0x9168ea}]
 
 [[lift]]
+name = "car motion dispatch, flight, spin and wall sweep handoff"
+source = "src/race_car_motion.c"
+spans = [{start = 0x91633e, end = 0x9163d2}, {start = 0x91666e, end = 0x9166b0},
+         {start = 0x916700, end = 0x916704}, {start = 0x916eb6, end = 0x916ecc}]
+entries = [0x91633e, 0x916360, 0x916398, 0x91666e, 0x916700, 0x916eb6]
+
+[[lift]]
 name = "surface spray, tyre smoke and boost wakes"
 source = "src/race_effects.c"
 spans = [{start = 0x9168ea, end = 0x916b24}]

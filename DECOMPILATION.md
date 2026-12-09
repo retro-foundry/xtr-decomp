@@ -197,13 +197,29 @@ the car and clock are paused, then exercised resume and a second race.
 `$9153fa`, including the original speed bands, opposite turn flag and
 separate AI turn step. The heading update at `$9162d8` wraps the fixed
 point angle and applies steering drag or recenters the wheel. The
-`$91633e` rotation tail remains translated because the forced-motion
+`$91633e` rotation handoff now also runs in C. The forced-motion
 path can enter it directly.
 
 All 580 fields of the coast, throttle and both-direction Road Circuit
 steering window matched the pre-lift frames, state and PCM. Floating City
 finished five laps, saved and reloaded the same record, and drove the
 next race with matching control tape, state and captured visuals.
+
+## Car motion dispatch, flight and collision recovery
+
+`src/race_car_motion.c` replaces the motion handoff at `$91633e`, with
+the original 19 populated mode entries. It also advances jumps and
+first-landing bounces at `$916360`/`$916398`, slows spins at `$91666e`,
+clears expired modes at `$916700`, and chooses the wall sweep or quiet
+recovery at `$916eb6`. The wall path still returns into the ordinary
+position commit. The recovery and transport phases retain their existing
+handlers.
+
+The original-code oracle matched 114 dispatches, 144 flight steps,
+48 spins and 64 collision handoffs. All 46 tests passed. Road Circuit,
+Season, Floating City and Cup replays matched 5,057, 3,609, 1,793 and
+791 artifacts with PCM. All three known race-crash replays passed.
+The main translated fragment fell from 10,763 to 10,705 entries.
 
 ## Throttle, braking and reverse
 

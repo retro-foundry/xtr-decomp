@@ -32,6 +32,7 @@
 #include "race_items_abi.hpp"
 #include "race_item_contact_abi.hpp"
 #include "race_track_contact_abi.hpp"
+#include "race_car_motion_abi.hpp"
 #include "race_arena_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
@@ -3602,7 +3603,7 @@ private:
             }
         }
         cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | static_cast<u16>(0u - update.rotation);
-        cpu_.pc = 0x91633e; // Also entered by the forced-motion branch at $91626a.
+        cpu_.pc = xtr::car_motion_dispatch; // Shared with forced-motion item processing.
     }
 
     void follow_race_surface() {
@@ -4153,7 +4154,7 @@ private:
         cpu_.d[2] = result.vector.z;
         cpu_.d[3] = result.vector.x;
         cpu_.x = result.z_carry;
-        cpu_.pc = 0x916eb6; // Existing collision or forced-stop dispatch.
+        cpu_.pc = xtr::car_contact_dispatch;
     }
 
     void commit_race_position() {
@@ -4440,6 +4441,18 @@ private:
         case 0x915362: turn_car(true); return true;
         case 0x9153fa: turn_car(false); return true;
         case 0x9162d8: integrate_steering(); return true;
+        case xtr::car_motion_dispatch:
+            if (!xtr::dispatch_car_motion(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR car motion phase", cpu_.pc};
+            return true;
+        case xtr::car_flight: case xtr::car_land_bounce:
+            xtr::update_car_flight(cpu_, race_effect_memory()); return true;
+        case xtr::car_spin: xtr::update_car_spin(cpu_, race_effect_memory()); return true;
+        case xtr::car_reset_mode: xtr::reset_car_motion_mode(cpu_, race_effect_memory()); return true;
+        case xtr::car_contact_dispatch:
+            xtr::dispatch_car_contact(cpu_, race_effect_memory());
+            if (cpu_.pc == xtr::car_wall_sweep) push_ram32_68020(runtime_, cpu_, xtr::car_motion_commit);
+            return true;
         case 0x916704: follow_race_surface(); return true;
         case 0x9168ea:
             if (!xtr::emit_surface_spray(cpu_, race_effect_memory()))
