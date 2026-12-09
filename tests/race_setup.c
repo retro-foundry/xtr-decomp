@@ -48,6 +48,8 @@ static bool check_viewports(void)
     const XtrRaceViewport split = xtr_race_viewport(profiles, heights, 3, 2, true, true);
     const XtrRaceViewport wide = xtr_race_viewport(profiles, heights, 6, 1, false, true);
     const XtrRaceViewport fallback = xtr_race_viewport(profiles, heights, 6, 1, false, false);
+    const XtrViewportStorage short_bank = xtr_viewport_storage(short_view.width, short_view.height);
+    const XtrViewportStorage split_bank = xtr_viewport_storage(split.width, split.height);
     return !short_view.reset_preset && !short_view.double_width && !short_view.double_height &&
         short_view.width == 160 && short_view.height == 64 && short_view.buffer_height == 128 &&
         short_view.horizon == 42 && short_view.quarter_width == 40 && short_view.status_origin == 0 &&
@@ -65,6 +67,8 @@ static bool check_viewports(void)
         !wide.reset_preset && wide.preset == 6 && wide.height == 256 && wide.horizon == 192 &&
         fallback.reset_preset && fallback.preset == 4 && fallback.profile.vertical_step == 1 &&
         fallback.height == 128 && fallback.horizon == 84 && fallback.profile.frame_cap == 1 &&
+        short_bank.chunky_bytes == 10240 && short_bank.legacy_row_bytes == 40 && short_bank.legacy_bytes == 2560 &&
+        split_bank.chunky_bytes == 25600 && split_bank.legacy_row_bytes == 32 && split_bank.legacy_bytes == 3200 &&
         profiles[4].vertical_step == 2;
 }
 

@@ -59,6 +59,19 @@ XtrRaceViewport xtr_race_viewport(const XtrViewProfile profiles[XTR_VIEW_PROFILE
     return v;
 }
 
+XtrViewportStorage xtr_viewport_storage(uint16_t width, uint16_t height)
+{
+    /* $91a870: the original display callback uses half-width view
+     * coordinates but steps to the next view by whole scanlines. */
+    const uint16_t legacy_width = signed_word(width) <= 160 ? (uint16_t)(width << 1) : width;
+    const uint16_t row_bytes = legacy_width >> 3;
+    return (XtrViewportStorage){
+        .chunky_bytes = (uint32_t)width * height,
+        .legacy_bytes = (uint32_t)row_bytes * height,
+        .legacy_row_bytes = row_bytes,
+    };
+}
+
 XtrRaceMode xtr_race_mode(uint16_t menu_mode)
 {
     /* $918c9a: modes 1, 2 and 4 select the standard Race rules.

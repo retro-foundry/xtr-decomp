@@ -301,6 +301,11 @@ spans = [{start = 0x91a1fa, end = 0x91a764}]
 entries = [0x91a1fa, 0x91a278, 0x91a592]
 
 [[lift]]
+name = "race raster bindings, palette selection and draw-bank exchange"
+source = "src/race_setup.c"
+spans = [{start = 0x91a764, end = 0x91a91a}, {start = 0x91acda, end = 0x91ad0a}]
+
+[[lift]]
 name = "Race allocation registry, marker checks and release"
 source = "src/race_heap.c"
 spans = [{start = 0x8ddd7e, end = 0x8ddff4}]

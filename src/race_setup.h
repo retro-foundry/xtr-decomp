@@ -90,6 +90,13 @@ XtrRaceViewport xtr_race_viewport(const XtrViewProfile profiles[XTR_VIEW_PROFILE
                                  const uint16_t heights[XTR_VIEW_PROFILES],
                                  unsigned preset, uint16_t local_players, bool extra_view, bool wide);
 
+typedef struct {
+    uint32_t chunky_bytes, legacy_bytes;
+    uint16_t legacy_row_bytes;
+} XtrViewportStorage;
+
+XtrViewportStorage xtr_viewport_storage(uint16_t width, uint16_t height);
+
 enum { XTR_RACE_BUFFER_SLOTS = 10 };
 
 typedef struct {

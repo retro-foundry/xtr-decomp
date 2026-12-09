@@ -486,6 +486,11 @@ status placement and frame cap. The short allocation profile retains
 its original fallback for oversized doubled views. The old geometry
 words are kept only for the raster setup that still reads them.
 
+Raster setup now binds profile resources, computes the per-view buffer
+strides, resets the car draw state and swaps draw banks in C. The SDL
+palette still comes directly from the course. The scratch display-list
+builder used by the remaining translated callbacks is unchanged.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,

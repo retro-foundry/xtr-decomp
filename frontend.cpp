@@ -466,6 +466,12 @@ public:
         save(0x91b6a0, 0x82); // Camera-relative status placement.
         save(0x91f77c, 0xa2); // The old display geometry words.
         save(0x91fa72, 1);
+        save(0x91088e, 0x14); // Raster entry and data aliases.
+        save(0x911a7a, 4); // Raster table alias.
+        save(0x8e1440, 0x28); // Profile resources and row span.
+        save(0x8e1514, 8); // Viewport strides.
+        save(0x902340, 8); // Active draw-bank cursor.
+        save(runtime_.read32(0x8e1450), 0x1f40); // Retained display scratch.
         if (!out) throw std::runtime_error("Could not write XTR race viewport witness " + path.string());
     }
 
@@ -1065,6 +1071,18 @@ private:
         return address;
     }
 
+    void exchange_race_draw_banks() {
+        constexpr u32 draw = 0x902230, spare = 0x90223c;
+        for (unsigned i = 0; i < 3; ++i) {
+            const u32 offset = i * 4u;
+            const auto active = runtime_.read32(draw + offset);
+            runtime_.write32(draw + offset, runtime_.read32(spare + offset));
+            runtime_.write32(spare + offset, active);
+            cpu_.d[i] = active;
+        }
+        sem::logic_flags32(cpu_, runtime_.read32(draw + 8));
+    }
+
     void allocate_race_draw_banks() {
         const auto layout = race_buffer_layout();
         for (unsigned i = 0; i < layout.count; ++i) {
@@ -1074,7 +1092,7 @@ private:
         }
         cpu_.x = false;
         if (layout.swap_draw_banks) {
-            call(0x91acda); // Other view transitions still use the original exchange.
+            exchange_race_draw_banks();
         } else if (runtime_.read16(0x8e144c)) {
             sem::logic_flags16(cpu_, runtime_.read16(0x8e143e));
         } else {
@@ -1092,6 +1110,69 @@ private:
         runtime_.write16(0x8e14ae, 1);
         runtime_.write16(0x8e14b0, 0);
         runtime_.write16(0x8e14b2, 1);
+        sem::logic_flags16(cpu_, 1);
+    }
+
+    void bind_race_raster() {
+        runtime_.write16(0x8e14a6, 1);
+        runtime_.write16(0x902340, 2);
+        runtime_.write16(0x902342, 2);
+        runtime_.write32(0x902344, runtime_.read32(0x902238));
+        runtime_.write16(0x8e145c, 0xffff);
+        runtime_.write16(0x8e145e, 0xffff);
+        cpu_.a[2] = runtime_.read32(0x8e1450);
+        cpu_.a[3] = runtime_.read32(0x902224);
+        call(0x91a91a); // Legacy display-list scratch still used by translated callbacks.
+
+        constexpr std::array<u32, 10> destinations{
+            0x910892, 0x91088e, 0x91089a, 0x910896, 0x91089e, 0x911a7a,
+            0x8e1440, 0x8e1444, 0x8e1460, 0x8e1448,
+        };
+        if (runtime_.read16(0x8e143e) & 0x8000u) {
+            const auto profile = runtime_.read32(0x8dfa80) + (runtime_.read16(0x8e1430) ? 0u : 0x28u);
+            for (unsigned i = 0; i < destinations.size(); ++i)
+                runtime_.write32(destinations[i], runtime_.read32(profile + 4u * i));
+            cpu_.a[0] = profile;
+        } else {
+            // The alternate profile leaves the $8e1440 resource alias unchanged.
+            constexpr std::array<u32, 10> legacy{
+                0x9101c6, 0x910556, 0x9108d8, 0x910c9e, 0x8dfb84, 0x8e0384,
+                0, 0x91ce7c, 4, 0x8dfb24,
+            };
+            for (unsigned i = 0; i < legacy.size(); ++i)
+                if (legacy[i]) runtime_.write32(destinations[i], legacy[i]);
+        }
+
+        const auto storage = xtr_viewport_storage(runtime_.read16(0x8e1428), runtime_.read16(0x8e142a));
+        runtime_.write32(0x8e1514, storage.chunky_bytes);
+        runtime_.write32(0x8e1518, storage.legacy_bytes);
+        xtr::LiveRaceDisplay::start_palette(ram_, race_palette_);
+
+        const auto reset_draw_words = [&](u32 car) {
+            runtime_.write16(car + 0x9e, 0xfff5);
+            runtime_.write16(car + 0x2e, 0xff38);
+            runtime_.write16(car + 0xa4, 0xffff);
+            runtime_.write16(car + 0xac, 0xffff);
+        };
+        const auto count = runtime_.read16(0x8e1422);
+        if (!count || count > 8)
+            throw FatalError{"invalid XTR car count for raster setup", 0x8e1422};
+        for (unsigned i = 0; i < count; ++i) {
+            const u32 car = 0x8e16da + i * 0xe2u;
+            reset_draw_words(car);
+            runtime_.write32(car + 0xd8, 0xffffffffu);
+            runtime_.write32(car + 0xdc, 0xffffffffu);
+        }
+        reset_draw_words(0x8e1dea);
+        runtime_.write16(0x8e1476, 1);
+
+        cpu_.d[0] = storage.chunky_bytes;
+        cpu_.d[1] = storage.legacy_bytes;
+        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | storage.legacy_row_bytes;
+        cpu_.d[7] |= 0xffffu;
+        cpu_.a[3] = 0x8e1dea;
+        cpu_.a[6] = 0xdff000;
+        cpu_.x = false;
         sem::logic_flags16(cpu_, 1);
     }
 
@@ -3466,9 +3547,13 @@ private:
             clear_race_draw_banks();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
-        case 0x91a89e:
-            xtr::LiveRaceDisplay::start_palette(ram_, race_palette_);
-            cpu_.pc = 0x91a8b2;
+        case 0x91a764:
+            bind_race_raster();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x91acda:
+            exchange_race_draw_banks();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x91face: cpu_.pc = 0x91fae6; return true; // Leave the original sound state writes in RAM.
         case 0x91fb04: cpu_.pc = 0x91fb5a; return true;
