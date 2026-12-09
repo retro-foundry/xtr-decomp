@@ -105,4 +105,70 @@ inline bool spawn_projectile_effect(M68kState& cpu, XtrEffectMemory memory, u32 
     sem::logic_flags16(cpu, new_effect ? 5 : short_animation ? 10 : 8);
     return true;
 }
+
+inline bool emit_car_trail(M68kState& cpu, XtrEffectMemory memory) {
+    XtrTrailEmission emission{};
+    if (!xtr_emit_car_trail(memory, cpu.a[4], cpu.d[0], cpu.d[1], &emission))
+        return false;
+    cpu.a[2] = emission.record;
+    if (emission.action == XTR_TRAIL_NO_BANK) {
+        sem::logic_flags<32>(cpu, 0);
+        return true;
+    }
+    cpu.d[3] = emission.field;
+    if (emission.action == XTR_TRAIL_OFF_FIELD) {
+        effect_word(cpu.d[2], static_cast<u16>(emission.field & 7u));
+        sem::cmp<16>(cpu, cpu.d[2], 4);
+        return true;
+    }
+    cpu.a[3] = emission.bank;
+    if (emission.action == XTR_TRAIL_FULL) {
+        effect_word(cpu.d[2], emission.previous_last);
+        sem::cmp<16>(cpu, cpu.d[2], 29);
+    } else if (emission.action == XTR_TRAIL_SIDE) {
+        effect_word(cpu.d[2], 2);
+        cpu.d[6] = (emission.field >> 2) & 1u;
+        sem::add<16>(cpu, emission.previous_last, 1);
+        sem::logic_flags16(cpu, 0xfffe);
+    } else {
+        cpu.a[0] = memory.vectors;
+        cpu.d[3] = sprite_position_register(emission.x);
+        cpu.d[2] = sprite_position_register(emission.z);
+        effect_word(cpu.d[6], emission.heading);
+        cpu.x = (emission.z & 0x10000u) != 0;
+        sem::logic_flags16(cpu, cpu.d[2]);
+    }
+    return true;
+}
+
+inline bool trigger_car_wreck(M68kState& cpu, XtrEffectMemory memory) {
+    XtrCarWreck wreck{};
+    if (!xtr_trigger_car_wreck(memory, cpu.a[4], &wreck)) return false;
+    cpu.a[0] = memory.vectors;
+    cpu.d[0] = wreck.x;
+    cpu.d[1] = wreck.z;
+    if (wreck.suppressed) {
+        sem::logic_flags<32>(cpu, wreck.z);
+        return true;
+    }
+    cpu.a[5] = wreck.effect.sprite;
+    cpu.a[1] = wreck.effect.controller;
+    effect_word(cpu.d[2], wreck.effect.original_sprite_last == XTR_TRANSIENT_SPRITES - 1 ?
+                             0xffff : wreck.effect.original_sprite_last);
+    cpu.d[3] = (wreck.z << 16) | wreck.art_or_height;
+    sem::add<16>(cpu, wreck.effect.previous_controller_last, 1);
+    sem::logic_flags16(cpu, 10);
+    return true;
+}
+
+inline void set_quiet_wreck_mode(M68kState& cpu, XtrEffectMemory memory) {
+    xtr_set_quiet_wreck_mode(memory, cpu.a[4]);
+    sem::logic_flags<32>(cpu, 0);
+}
+
+inline void clear_car_collision_motion(M68kState& cpu, XtrEffectMemory memory) {
+    cpu.a[0] = memory.vectors;
+    xtr_clear_car_collision_motion(memory, cpu.a[4], &cpu.d[0], &cpu.d[1]);
+    sem::logic_flags<32>(cpu, 0);
+}
 }

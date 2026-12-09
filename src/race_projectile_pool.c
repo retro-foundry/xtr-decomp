@@ -11,6 +11,9 @@ enum {
     SPRITE_KIND = 0, SPRITE_X = 2, SPRITE_Z = 4, SPRITE_HEIGHT = 6,
     SPRITE_ART = 8, SPRITE_LINK = 12, SPRITE_SUBFRAME = 14,
     CAR_HEADING = 0x5d, CAR_DIRECTION = 0x64, CAR_X = 0x6c, CAR_Z = 0x70, CAR_EXTENT = 0x7e,
+    CAR_SLOT = 0x02, CAR_MODE = 0x04, CAR_MODE_CLOCK = 0x06, CAR_ITEM = 0x2c, CAR_ART = 0x30,
+    CAR_COLLISION_MOTION = 0x3c, CAR_SPIN = 0x6a, CAR_HEIGHT = 0x78,
+    CAR_CUE = 0xb4, CAR_DAMAGE_FLAGS = 0xb5, CAR_RECOVERY = 0xcc,
     SHOT_KIND = 0, SHOT_SPRITE = 2, SHOT_HEADING = 10, SHOT_X = 16, SHOT_Z = 20,
     SHOT_LIFE = 28, SHOT_OWNER = 30, SHOT_DELAY = 34,
     EFFECT_KIND = 0, EFFECT_SPRITE = 2, EFFECT_FRAME = 6, EFFECT_DELAY = 8, EFFECT_PASSES = 10,
@@ -276,4 +279,59 @@ bool xtr_spawn_track_effect(XtrEffectMemory memory, uint32_t x, uint32_t z, uint
     set_long(sprite + SPRITE_ART, art);
     set_word(sprite + SPRITE_SUBFRAME, UINT16_MAX);
     return start_transient_animation(memory, spawn, 4, 10, 3, true);
+}
+
+static void set_wreck_mode(uint8_t *car, uint16_t clock)
+{
+    set_word(car + CAR_SPIN, 0);
+    set_word(car + CAR_MODE, 19);
+    set_word(car + CAR_MODE_CLOCK, clock);
+    set_word(car + CAR_RECOVERY, 250);
+}
+
+bool xtr_trigger_car_wreck(XtrEffectMemory memory, uint32_t address, XtrCarWreck *wreck)
+{
+    /* $91505e: both cues fire even when an active item prevents a wreck. */
+    uint8_t *car = span(memory, address, CAR_RECOVERY + 2);
+    car[CAR_CUE] = 6;
+    *span(memory, 0x9202b0, 1) = 6;
+    *wreck = (XtrCarWreck){.x = longword(car + CAR_X), .z = longword(car + CAR_Z),
+                           .suppressed = word(car + CAR_ITEM) == 0xfffb};
+    if (wreck->suppressed) return true;
+
+    set_wreck_mode(car, 80);
+    set_word(car + CAR_DIRECTION, 0);
+    car[CAR_DAMAGE_FLAGS] |= 1;
+    if (!allocate_transient_sprite(memory, &wreck->effect))
+        return false;
+    uint8_t *sprite = span(memory, wreck->effect.sprite, XTR_EFFECT_OBJECT_BYTES);
+    const uint16_t height = word(car + CAR_HEIGHT);
+    const uint16_t half_height = (uint16_t)((height >> 1) | (height & 0x8000u));
+    set_word(sprite + SPRITE_X, (uint16_t)(wreck->x >> 17));
+    set_word(sprite + SPRITE_Z, (uint16_t)(wreck->z >> 17));
+    set_word(sprite + SPRITE_HEIGHT, half_height);
+    set_word(sprite + SPRITE_KIND, 0);
+
+    const bool alternate_art = word(span(memory, 0x90fb20, 2)) && word(car + CAR_SLOT);
+    wreck->art_or_height = alternate_art ? half_height : word(car + CAR_ART);
+    const uint32_t art = alternate_art ? 0x906472 : memory.decay_sprite_bank +
+                                                  (uint32_t)(8 * signed_word(wreck->art_or_height));
+    set_long(sprite + SPRITE_ART, art);
+    set_word(sprite + SPRITE_SUBFRAME, alternate_art ? UINT16_MAX : 0xfc18);
+    return start_transient_animation(memory, &wreck->effect, alternate_art ? 3 : 0, 4, 10, false);
+}
+
+void xtr_set_quiet_wreck_mode(XtrEffectMemory memory, uint32_t address)
+{
+    uint8_t *car = span(memory, address, CAR_RECOVERY + 2);
+    set_wreck_mode(car, 0);
+    set_long(car + CAR_DIRECTION, 0);
+}
+
+void xtr_clear_car_collision_motion(XtrEffectMemory memory, uint32_t address, uint32_t *x, uint32_t *z)
+{
+    uint8_t *car = span(memory, address, CAR_Z + 4);
+    *x = longword(car + CAR_X);
+    *z = longword(car + CAR_Z);
+    set_long(car + CAR_COLLISION_MOTION, 0);
 }

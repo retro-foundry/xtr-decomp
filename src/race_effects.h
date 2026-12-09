@@ -49,9 +49,20 @@ typedef struct {
     bool landed;
 } XtrProjectileArc;
 
+typedef enum {
+    XTR_TRAIL_NO_BANK, XTR_TRAIL_OFF_FIELD, XTR_TRAIL_FULL, XTR_TRAIL_SIDE, XTR_TRAIL_POSITION,
+} XtrTrailAction;
+
+typedef struct {
+    XtrTrailAction action;
+    uint32_t bank, record, field, x, z;
+    uint16_t previous_last, heading;
+} XtrTrailEmission;
+
 bool xtr_tick_transient_effects(XtrEffectMemory memory, XtrTransientState *state,
                               uint8_t slots[XTR_TRANSIENT_SLOTS * XTR_TRANSIENT_BYTES]);
 bool xtr_tick_race_dust(uint8_t dust[XTR_DUST_CARS * XTR_DUST_BANK_BYTES], uint32_t field, uint16_t effect_clock);
+bool xtr_emit_car_trail(XtrEffectMemory memory, uint32_t car, uint32_t x, uint32_t z, XtrTrailEmission *emission);
 int xtr_next_projectile(XtrProjectileScan *scan, const uint8_t slots[XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES]);
 XtrProjectileClock xtr_tick_projectile_clock(uint8_t slot[XTR_PROJECTILE_BYTES]);
 uint32_t xtr_retire_projectile(uint8_t slot[XTR_PROJECTILE_BYTES], uint8_t active_last[2]);

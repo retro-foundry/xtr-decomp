@@ -69,6 +69,23 @@ including audio, the Cup trophy return matched 1,140 artifacts, and all
 three known race recovery routes passed. The test fragment is not
 linked into the game.
 
+## Wrecks and wheel trails
+
+`src/race_projectile_pool.c` now owns the mode-19 wreck entry, its
+independent recovery entry and the collision-motion reset. A damaging
+impact posts both original cues, then starts the wreck state and its
+animation unless the active item suppresses the wreck. The wreck
+positions and starts its sprite using the same original transient lists.
+`src/race_effects.c` owns trail emission as well as the existing
+particle clocks. It stores the original side-only and positioned birth
+markers and preserves their two emission phases.
+
+Original-code comparisons added 72 car entry/reset cases and 64 trail
+cases, including each art path, protection, sparse records and a full
+bank. The Floating City impact and Road mode-19 recovery windows matched
+1,793 and 1,953 artifacts with PCM. Road transient-effect and pickup
+windows also matched, and all three known crash replays still pass.
+
 ## Rare race branches
 
 The static recipe includes the original car mode-19 transition from

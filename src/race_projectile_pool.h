@@ -25,6 +25,13 @@ typedef struct {
     uint16_t original_sprite_last, previous_controller_last;
 } XtrEffectSpawn;
 
+typedef struct {
+    XtrEffectSpawn effect;
+    uint32_t x, z;
+    uint16_t art_or_height;
+    bool suppressed;
+} XtrCarWreck;
+
 /* Pool operations maintain the original list counters and untouched
  * record fields. Return false only for inconsistent lists. */
 bool xtr_mark_primary_sprite_boundary(XtrEffectMemory memory, bool *extend);
@@ -38,6 +45,9 @@ bool xtr_land_moving_projectile(XtrEffectMemory memory, uint32_t slot, uint32_t 
 bool xtr_replace_projectile_sprite(XtrEffectMemory memory, uint32_t sprite, bool short_animation,
                                    XtrEffectSpawn *spawn);
 bool xtr_spawn_track_effect(XtrEffectMemory memory, uint32_t x, uint32_t z, uint32_t art, XtrEffectSpawn *spawn);
+bool xtr_trigger_car_wreck(XtrEffectMemory memory, uint32_t car, XtrCarWreck *wreck);
+void xtr_set_quiet_wreck_mode(XtrEffectMemory memory, uint32_t car);
+void xtr_clear_car_collision_motion(XtrEffectMemory memory, uint32_t car, uint32_t *x, uint32_t *z);
 
 #ifdef __cplusplus
 }

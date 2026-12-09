@@ -21,6 +21,7 @@ constexpr u32 car = 0x13000, object = 0x13200, points = 0x13300, stack = 0x14000
 constexpr u32 step_end = 0x91891a, burst = 0x91844a, moving_impact = 0x918892;
 constexpr u32 primary = 0x9032d4, primary_last = 0x9047e4, transient = 0x903b1e, transient_last = 0x9047e6;
 constexpr u32 controllers = 0x904484, controller_last = 0x904482, launch_x = 0x917d82, decay_bank = 0x908000;
+constexpr u32 trail = 0x15000, field_clock = 0x8e14b6, trail_height = 0x902356;
 
 void check(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
@@ -72,6 +73,16 @@ struct Fixture {
             return xtr::allocate_projectile(cpu, memory);
         case 0x918b6e:
             return xtr::mark_primary_sprite_boundary(cpu, memory);
+        case 0x914f88:
+            return xtr::emit_car_trail(cpu, memory);
+        case 0x91505e:
+            return xtr::trigger_car_wreck(cpu, memory);
+        case 0x9151f0:
+            xtr::set_quiet_wreck_mode(cpu, memory);
+            return true;
+        case 0x915210:
+            xtr::clear_car_collision_motion(cpu, memory);
+            return true;
         case moving_impact:
             return xtr::land_moving_projectile(cpu, memory);
         default:
@@ -157,12 +168,18 @@ u32 make_pool_state(Fixture& fixture, unsigned primary_state, unsigned transient
                     unsigned shots, unsigned sample, u32 entry) {
     auto& ram = fixture.ram;
     std::fill_n(ram.host_ptr(primary), transient_last + 2 - primary, 0x5a);
-    std::fill_n(ram.host_ptr(car), 0xc0, 0xa5);
+    std::fill_n(ram.host_ptr(car), 0xe2, 0xa5);
     ram.write32(car + 0x6c, sample % 2 ? 0x0061fedc : 0x34402870);
     ram.write32(car + 0x70, sample % 3 ? 0x00018052 : 0x43550000);
     write_ram16_68020(fixture.runtime, car + 0x5d, static_cast<u16>(4u * (sample * 139u % 720u) + 3u));
     ram.write16(car + 0x64, sample % 2 ? 0x8000 : 0);
     ram.write16(car + 0x7e, sample % 3 ? 0x26 : 0xff10);
+    ram.write16(car + 0x78, sample % 2 ? 0x0045 : 0xff1b);
+    ram.write16(car + 0x2c, primary_state == 3 ? 0xfffb : 17);
+    ram.write16(car + 0x30, static_cast<u16>(sample % 5u));
+    ram.write16(car + 2, static_cast<u16>(shots));
+    ram.write16(0x90fb20, static_cast<u16>(transient_state != 0));
+    ram.write8(global_cue, 0x57);
     ram.write32(launch_x, 0x401a0000);
     ram.write32(launch_x + 4, sample % 2 ? 0x00000000 : 0xc200800e);
     ram.write32(launch_x + 8, 0x3cae2100);
@@ -211,7 +228,8 @@ u32 make_pool_state(Fixture& fixture, unsigned primary_state, unsigned transient
 void compare_pool_state(Fixture& original, Fixture& native, u32 entry, unsigned sample,
                         const M68kState& expected, const M68kState& actual) {
     const std::array regions{
-        std::pair{primary, transient_last + 2 - primary}, std::pair{car, 0xc0u}, std::pair{launch_x, 12u},
+        std::pair{primary, transient_last + 2 - primary}, std::pair{car, 0xe2u}, std::pair{launch_x, 12u},
+        std::pair{global_cue, 1u}, std::pair{trail, static_cast<u32>(XTR_DUST_BANK_BYTES)},
     };
     for (const auto [address, bytes] : regions)
         for (u32 i = 0; i < bytes; ++i)
@@ -235,8 +253,9 @@ void compare_pool_state(Fixture& original, Fixture& native, u32 entry, unsigned 
 }
 
 void check_pool(Fixture& original, Fixture& native) {
-    unsigned sample = 0, bursts = 0, exhausted = 0, resets = 0, landed = 0;
-    for (const u32 entry : {0x914cfcu, 0x914ddau, 0x914eb0u, 0x917c66u, 0x917cf6u, 0x917d8eu, 0x918b6eu, moving_impact})
+    unsigned sample = 0, bursts = 0, exhausted = 0, resets = 0, landed = 0, wrecks = 0, protected_cars = 0, alt_art = 0;
+    for (const u32 entry : {0x914cfcu, 0x914ddau, 0x914eb0u, 0x917c66u, 0x917cf6u, 0x917d8eu, 0x918b6eu,
+                            moving_impact, 0x91505eu, 0x9151f0u, 0x915210u})
         for (unsigned primary_state = 0; primary_state < 4; ++primary_state)
             for (unsigned transient_state = 0; transient_state < 3; ++transient_state)
                 for (unsigned shots = 0; shots < 2; ++shots) {
@@ -267,10 +286,72 @@ void check_pool(Fixture& original, Fixture& native) {
                     resets += (entry == 0x914cfc || entry == 0x914dda || entry == 0x914eb0) && transient_state == 2
                               && !original.ram.read16(transient_last) && !original.ram.read16(controller_last);
                     landed += entry == moving_impact && original.ram.read16(expect.a[3]) == 25;
+                    if (entry == 0x91505e) {
+                        check(original.ram.read8(global_cue) == 6, "Wreck cue was missing");
+                        if (original.ram.read16(car + 4) == 19) {
+                            ++wrecks;
+                            alt_art += original.ram.read32(expect.a[5] + 8) == 0x906472;
+                        } else {
+                            ++protected_cars;
+                        }
+                    }
                 }
     check(bursts && exhausted && resets && landed, "Pool cases missed burst, capacity, reset or parked replacement");
     std::printf("%u pool operations matched (%u bursts, %u full launches, %u resets, %u parked landings)\n",
                 sample, bursts, exhausted, resets, landed);
+    check(wrecks && protected_cars && alt_art && alt_art < wrecks, "Wreck cases missed protection or an art path");
+    std::printf("%u wreck spawns (%u alternate art) and %u item-protected cars matched\n", wrecks, alt_art, protected_cars);
+}
+
+void check_trail(Fixture& original, Fixture& native) {
+    const u32 entry = 0x914f88;
+    unsigned sample = 0, positioned = 0, side_only = 0, full = 0;
+    for (unsigned bank_state = 0; bank_state < 4; ++bank_state)
+        for (unsigned phase = 0; phase < 8; ++phase)
+            for (unsigned side = 0; side < 2; ++side) {
+                for (auto* fixture : {&original, &native}) {
+                    make_pool_state(*fixture, 0, 0, 0, sample, entry);
+                    auto& ram = fixture->ram;
+                    std::fill_n(ram.host_ptr(trail), XTR_DUST_BANK_BYTES, 0x96);
+                    ram.write16(trail, bank_state == 3 ? 29 : bank_state == 2 ? 2 : 0xffff);
+                    for (unsigned i = 0; i < 30; ++i)
+                        ram.write16(trail + 4 + i * 16, bank_state == 3 ? 560 : 0xffff);
+                    if (bank_state == 2) {
+                        ram.write16(trail + 4, 0xfffd);
+                        ram.write16(trail + 20, 0xfffe);
+                        ram.write16(trail + 36, 750);
+                        if (side) ram.write16(trail + 52, 0);
+                    }
+                    ram.write32(car + 0x16, bank_state ? trail : 0);
+                    ram.write16(car + 0x0e, sample % 2 ? 0xffff : 0xfff6);
+                    ram.write16(car + 0x1a, static_cast<u16>(side));
+                    write_ram16_68020(fixture->runtime, car + 0x5d, phase ? 180u : 2860u);
+                    ram.write32(field_clock, 0x12344560 + phase);
+                    ram.write16(trail_height, 0x0190);
+                }
+                M68kState expect{}, actual{};
+                for (unsigned i = 0; i < 8; ++i) {
+                    expect.d[i] = actual.d[i] = 0x84017000u + 0x10001u * i + sample;
+                    expect.a[i] = actual.a[i] = 0x181a00u + 4u * i;
+                }
+                expect.a[4] = actual.a[4] = car;
+                expect.a[7] = actual.a[7] = stack;
+                expect.set_ccr(static_cast<u8>(sample & 31u));
+                actual.set_ccr(expect.ccr());
+                original.original_pool_operation(entry, expect);
+                check(native.native_pool_operation(entry, actual), "Native trail emission rejected a valid fixture");
+                compare_pool_state(original, native, entry, sample++, expect, actual);
+                if (phase == 0 || phase == 4) {
+                    if (bank_state == 1 || bank_state == 2) {
+                        positioned += original.ram.read16(expect.a[2] + 2) == 0xfffd;
+                        side_only += original.ram.read16(expect.a[2] + 2) == 0xfffe;
+                    }
+                    full += bank_state == 3 && original.ram.read16(trail) == 29;
+                }
+            }
+    check(positioned && side_only && full, "Trail cases missed a birth marker or full-bank refusal");
+    std::printf("%u trail cases matched (%u positioned, %u side markers, %u full banks)\n",
+                sample, positioned, side_only, full);
 }
 }
 
@@ -348,6 +429,7 @@ int main(int argc, char** argv) {
                     "%u ballistic (%u impact handoffs, %u retirements) matched\n",
                     homing, escapes, warnings, waypoint, advanced, wrapped, cue, arcs, impacts, retired);
         check_pool(original, native);
+        check_trail(original, native);
         return 0;
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "%s\n", problem.what());

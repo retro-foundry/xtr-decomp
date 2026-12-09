@@ -49,7 +49,7 @@ def verify_lifts(generated):
 
 def build_projectile_oracle(arecomp, build, contract):
     # Compile the original projectile routines from the checked Race bank.
-    ranges = ((0x914cfc, 0x914f88), (0x917c66, 0x917d82), (0x917d8e, 0x917ddc),
+    ranges = ((0x914cfc, 0x91520c), (0x915210, 0x915224), (0x917c66, 0x917d82), (0x917d8e, 0x917ddc),
               (0x9184b6, 0x9186b8), (0x9187d0, 0x918918), (0x918ac8, 0x918ba0),
               (0x91cd50, 0x91cd88))
     source = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')

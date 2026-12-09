@@ -4309,6 +4309,24 @@ private:
                 throw FatalError{"invalid XTR transient effect list", cpu_.pc};
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
+        case 0x914f88:
+            if (!xtr::emit_car_trail(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR car trail list", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x91505e:
+            if (!xtr::trigger_car_wreck(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR wreck effect list", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x9151f0:
+            xtr::set_quiet_wreck_mode(cpu_, race_effect_memory());
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x915210:
+            xtr::clear_car_collision_motion(cpu_, race_effect_memory());
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x917c66: case 0x917cf6:
             if (!xtr::launch_projectile_sprite(cpu_, race_effect_memory(), cpu_.pc == 0x917cf6))
                 throw FatalError{"invalid XTR primary sprite list", cpu_.pc};

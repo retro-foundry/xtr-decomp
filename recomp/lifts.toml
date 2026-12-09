@@ -365,6 +365,17 @@ spans = [{start = 0x914cfc, end = 0x914f88}, {start = 0x917c66, end = 0x917d82},
 entries = [0x914cfc, 0x914dda, 0x914eb0, 0x917c66, 0x917cf6, 0x917d8e, 0x918b6e]
 
 [[lift]]
+name = "wheel trail emission"
+source = "src/race_effects.c"
+spans = [{start = 0x914f88, end = 0x91505e}]
+
+[[lift]]
+name = "car wreck entry and collision transient setup"
+source = "src/race_projectile_pool.c"
+spans = [{start = 0x91505e, end = 0x91520c}, {start = 0x915210, end = 0x915224}]
+entries = [0x91505e, 0x9151f0, 0x915210]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

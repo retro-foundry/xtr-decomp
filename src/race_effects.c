@@ -214,8 +214,71 @@ bool xtr_tick_transient_effects(XtrEffectMemory memory, XtrTransientState *state
     return false;
 }
 
-enum { DUST_RECORDS = 30, DUST_KIND = 0, DUST_X = 2, DUST_Y = 6, DUST_Y_STEP = 8,
+enum { DUST_RECORDS = 30, DUST_KIND = 0, DUST_X = 2, DUST_Z = 4, DUST_Y = 6, DUST_Y_STEP = 8,
        DUST_SPRITE = 10, DUST_BIRTH = 12 };
+
+bool xtr_emit_car_trail(XtrEffectMemory memory, uint32_t car_address, uint32_t x, uint32_t z, XtrTrailEmission *emission)
+{
+    /* $914f88 places one record on phases zero and four. The renderer
+     * consumes the negative X markers before the particle clock sees
+     * a drawable X. Zero and -1 are the only reusable markers here. */
+    const uint8_t *car = memory.memory(memory.context, car_address, 0x5f);
+    const uint32_t address = longword(car + 0x16);
+    *emission = (XtrTrailEmission){.bank = address, .record = address};
+    if (!address) return true;
+    const uint32_t field = longword(memory.memory(memory.context, 0x8e14b6, 4));
+    emission->field = field;
+    const unsigned phase = field & 7u;
+    if (phase != 0 && phase != 4) {
+        emission->action = XTR_TRAIL_OFF_FIELD;
+        return true;
+    }
+    uint8_t *bank = memory.memory(memory.context, address, XTR_DUST_BANK_BYTES);
+    const uint16_t previous = word(bank);
+    emission->previous_last = previous;
+    emission->record += 2;
+    if (previous == DUST_RECORDS - 1) {
+        emission->action = XTR_TRAIL_FULL;
+        return true;
+    }
+    unsigned index = 0;
+    if (!(previous & 0x8000u)) {
+        for (; index < DUST_RECORDS; ++index) {
+            const uint16_t marker = word(bank + 2 + index * XTR_EFFECT_OBJECT_BYTES + DUST_X);
+            if (!marker || marker == UINT16_MAX) break;
+        }
+        if (index == DUST_RECORDS) return false;
+    }
+    const unsigned offset = index * XTR_EFFECT_OBJECT_BYTES;
+    emission->record += offset;
+    uint8_t *particle = bank + 2 + offset;
+    set_word(bank, (uint16_t)(previous + 1u));
+    set_word(particle + DUST_KIND, word(car + 0x0e));
+    set_word(particle + DUST_SPRITE, 0);
+    set_word(particle + DUST_Y, word(memory.memory(memory.context, 0x902356, 2)));
+    if (word(car + 0x1a)) {
+        emission->action = XTR_TRAIL_SIDE;
+        set_word(particle + DUST_Y_STEP, (uint16_t)(phase >> 2));
+        set_word(particle + DUST_X, 0xfffe);
+        return true;
+    }
+
+    uint16_t heading = (uint16_t)((word(car + 0x5d) >> 2) + 90u);
+    if (heading >= 720) heading -= 720;
+    if (phase) heading = (uint16_t)(heading >= 180 ? heading - 180 : heading + 540);
+    const uint32_t vector = memory.vectors + 2u * heading;
+    const int32_t x_offset = signed_word(word(memory.memory(memory.context, vector + 0x2d0, 2))) * 96;
+    const int32_t z_offset = signed_word(word(memory.memory(memory.context, vector + 0x168, 2))) * 96;
+    emission->action = XTR_TRAIL_POSITION;
+    emission->heading = heading;
+    emission->x = x + (uint32_t)x_offset;
+    emission->z = z + (uint32_t)z_offset;
+    set_long(particle + DUST_BIRTH, field);
+    set_word(particle + DUST_X, 0xfffd);
+    set_word(particle + DUST_Y_STEP, (uint16_t)(emission->x >> 17));
+    set_word(particle + DUST_Z, (uint16_t)(emission->z >> 17));
+    return true;
+}
 
 static bool tick_particle(uint8_t *particle, uint32_t field, uint16_t effect_clock)
 {
