@@ -35,7 +35,8 @@ add_library(xtr_race_rules STATIC
 target_compile_features(xtr_race_rules PUBLIC c_std_11)
 target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c
-    src/menu_race.c src/menu_frontend.c src/menu_text.c src/menu_driver.c src/menu_preview.c src/track_chunks.c)
+    src/menu_race.c src/menu_frontend.c src/menu_text.c src/menu_driver.c src/menu_preview.c
+    src/season_flow.c src/track_chunks.c)
 target_compile_features(xtr_menu_rules PUBLIC c_std_11)
 target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(XTR_BUILD_TESTS)
@@ -173,6 +174,10 @@ if(XTR_BUILD_TESTS)
     add_executable(xtr_menu_preview_oracle_test tests/menu_preview_oracle.cpp)
     target_link_libraries(xtr_menu_preview_oracle_test PRIVATE xtr_race_rules_oracle xtr_menu_rules)
     add_test(NAME xtr_menu_preview_oracle COMMAND xtr_menu_preview_oracle_test
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/FrontEnd.xtrp")
+    add_executable(xtr_season_flow_oracle_test tests/season_flow_oracle.cpp)
+    target_link_libraries(xtr_season_flow_oracle_test PRIVATE xtr_race_rules_oracle xtr_menu_rules)
+    add_test(NAME xtr_season_flow_oracle COMMAND xtr_season_flow_oracle_test
       "${CMAKE_CURRENT_SOURCE_DIR}/data/FrontEnd.xtrp")
   endif()
   add_executable(xtr_track_picker_test tests/track_picker.c)

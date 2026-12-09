@@ -64,6 +64,7 @@
 #include "menu_text_abi.hpp"
 #include "menu_driver_abi.hpp"
 #include "menu_preview.h"
+#include "season_flow.h"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -323,6 +324,16 @@ public:
                         race_word(player + 0x2c), race_word(player + 0x20),
                         race_word(player + 0x22), race_word(player + 0x64),
                         race_started_ ? race_word(0x903558) + 1 : 0);
+        if (cpu_.pc == 0x87156e) {
+            const auto driver = ram_.peek32(XTR_GARAGE_DRIVER);
+            std::printf(",\"garage_seat\":%u,\"garage_cash\":%u,\"garage_points\":%u,\"garage_option\":%u,"
+                        "\"garage_upgrades\":[%u,%u,%u,%u,%u]",
+                        unsigned(ram_.peek16(XTR_GARAGE_SEAT)), ram_.peek32(driver + 8),
+                        unsigned(ram_.peek16(driver + 6)), unsigned(ram_.peek16(XTR_GARAGE_MENU + 0x16)),
+                        unsigned(ram_.peek16(driver + 0xe)), unsigned(ram_.peek16(driver + 0x10)),
+                        unsigned(ram_.peek16(driver + 0x12)), unsigned(ram_.peek16(driver + 0x14)),
+                        unsigned(ram_.peek16(driver + 0x16)));
+        }
         std::puts("}");
         std::fflush(stdout);
     }
@@ -3433,6 +3444,137 @@ private:
         cpu_.pc = target;
     }
 
+    void tune_season_grid() {
+        xtr_season_tune_opponents(menu_memory(), runtime_.read16(XTR_SEASON_SETTINGS + 0x62),
+                                 runtime_.read16(XTR_SEASON_LEG), runtime_.read16(XTR_SEASON_ROUND));
+    }
+
+    void consume_season_round(bool bonus, bool skipped) {
+        const auto next = xtr_consume_season_round(menu_memory(), bonus, skipped);
+        if (next.progress == XTR_SEASON_END) {
+            if (bonus) cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            else {
+                runtime_.write8(XTR_SEASON_FINAL_STANDINGS, 0xff);
+                menu_call_then(0x8729b2, 0x873e2c);
+            }
+            return;
+        }
+        const bool next_cup = next.progress == XTR_SEASON_NEXT_CUP;
+        if (next.garage) {
+            // Address the original continuation for this type of transition
+            // so that the counters do not move while players are in the garage.
+            menu_call_then(0x87156a, next_cup ? 0x873dde : 0x873dba);
+        } else {
+            xtr_advance_season(menu_memory(), next.progress);
+            cpu_.pc = bonus ? 0x873ea2 : 0x873d38;
+        }
+    }
+
+    void step_season() {
+        const auto cancelled = [&] { return runtime_.read8(XTR_PREVIEW_CANCELLED) != 0; };
+        const auto leave = [&] { cpu_.pc = pop_ram32_68020(runtime_, cpu_); };
+        const auto after_preview = [&](bool bonus) {
+            if (cancelled()) {
+                leave();
+            } else if (!bonus && !runtime_.read8(XTR_SEASON_OPENING_RACE)) {
+                for (unsigned i = 0; i < 3; ++i)
+                    cpu_.d[i] = runtime_.read16(XTR_SEASON_SETTINGS + 0xa + 2 * i);
+                menu_call_then(0x886402, 0x873d90);
+            } else {
+                menu_call_then(0x8740d6, bonus ? 0x873ede : 0x873d94);
+            }
+        };
+        switch (cpu_.pc) {
+        case 0x873d1c:
+            xtr_begin_season(menu_memory(), false);
+            [[fallthrough]];
+        case 0x873d38:
+            tune_season_grid();
+            if (runtime_.read16(runtime_.read32(XTR_PREVIEW_COURSE) + 0x20) == 1)
+                consume_season_round(false, true);
+            else menu_call_then(0x870708, 0x873d66);
+            return;
+        case 0x873d66: after_preview(false); return;
+        case 0x873d90: menu_call_then(0x8740d6, 0x873d94); return;
+        case 0x873d94:
+            runtime_.write8(XTR_SEASON_OPENING_RACE, 0);
+            if (cancelled()) leave();
+            else menu_call_then(0x8729b2, 0x873da8);
+            return;
+        case 0x873da8: consume_season_round(false, false); return;
+        case 0x873dba: case 0x873dde:
+            xtr_advance_season(menu_memory(), cpu_.pc == 0x873dde ? XTR_SEASON_NEXT_CUP : XTR_SEASON_NEXT_COURSE);
+            cpu_.pc = 0x873d38;
+            return;
+        case 0x873e2c:
+            if (!runtime_.read8(XTR_SEASON_SETTINGS + 0x68))
+                call(0x87309a); // The original podium test reads the sorted roster.
+            if (xtr_season_eligible_award(menu_memory())) menu_call_then(0x8734e0, 0x873e56);
+            else leave();
+            return;
+        case 0x873e56:
+            if (xtr_season_eligible_bonus(menu_memory())) menu_call_then(0x873c68, 0x873e84);
+            else leave();
+            return;
+        case 0x873e84: menu_call_then(0x87156a, 0x873e88); return;
+        case 0x873e88: menu_call_then(0x873e8e, 0x873e8c); return;
+        case 0x873e8c: leave(); return;
+        case 0x873e8e:
+            xtr_begin_season(menu_memory(), true);
+            [[fallthrough]];
+        case 0x873ea2:
+            tune_season_grid();
+            if (runtime_.read16(runtime_.read32(XTR_PREVIEW_COURSE) + 0x20) != 1)
+                consume_season_round(true, true);
+            else menu_call_then(0x870708, 0x873ed0);
+            return;
+        case 0x873ed0: after_preview(true); return;
+        case 0x873ede:
+            if (cancelled()) leave();
+            else menu_call_then(0x8729b2, 0x873eea);
+            return;
+        case 0x873eea: consume_season_round(true, false); return;
+        }
+    }
+
+    void redraw_season_garage() {
+        xtr_draw_garage_details(menu_memory(), paint_preview_line, this);
+    }
+
+    void select_garage_menu() {
+        art_.season_driver(runtime_.read16(runtime_.read32(XTR_GARAGE_DRIVER) + 2));
+        cpu_.a[0] = XTR_GARAGE_MENU;
+        call(xtr::menu_open_entry);
+        redraw_season_garage();
+    }
+
+    void open_season_garage() {
+        art_.background(xtr::FrontendArt::Scene::Menu);
+        call(0x86c674);
+        xtr_open_season_garage(menu_memory());
+        select_garage_menu();
+        xtr_publish_season_garage(menu_memory());
+    }
+
+    void close_season_garage() {
+        xtr_preview_leave(menu_memory());
+        call(0x86c674);
+    }
+
+    void tick_season_garage() {
+        const auto action = xtr_poll_season_garage(menu_memory());
+        if (action == XTR_GARAGE_LEAVE) {
+            close_season_garage();
+            return;
+        }
+        constexpr std::array<u32, 4> targets{0, 0x86e590, xtr::menu_up_entry, xtr::menu_down_entry};
+        if (const auto target = targets[action]) {
+            call(target);
+            xtr_menu_start_input_cooldown(menu_memory());
+            sem::logic_flags16(cpu_, 10);
+        }
+    }
+
     void call_racing_service(u32 offset) {
         cpu_.a[6] = runtime_.read32(0x8785d0);
         call(cpu_.a[6] - offset);
@@ -5178,6 +5320,13 @@ private:
         }
         case 0x872a1e: cpu_.pc = 0x872a32; return true; // Results screen beam wait and copper install.
         case 0x872ab8: cpu_.pc = 0x872acc; return true; // Season results use the same SDL display.
+        case 0x872f08:
+            call(0x87309a);
+            art_.clear_text();
+            if (!xtr_draw_season_standings(menu_memory(), paint_preview_line, this))
+                throw FatalError{"invalid XTR standings roster", XTR_SEASON_ROSTER};
+            cpu_.pc = 0x8730de; // Existing results-confirm modal.
+            return true;
         case 0x872aec: cpu_.pc = 0x872b00; return true; // Identical display setup on the Single Race result path.
         case 0x8729fa: cpu_.pc = 0x872a0e; return true; // Leave results without waiting for the beam.
         case 0x873832: cpu_.pc = 0x873846; return true; // End-of-cup frontend display reset.
@@ -5189,13 +5338,48 @@ private:
         case 0x873b4c: cpu_.pc = 0x873b60; return true; // Game Over display state changes.
         case 0x873bc8: cpu_.pc = 0x873bdc; return true;
         case 0x873c14: cpu_.pc = 0x873c28; return true;
-        case 0x871506: cpu_.pc = 0x87151a; return true; // Season garage display setup.
-        case 0x871534: cpu_.pc = 0x871548; return true; // Season garage exit.
-        case 0x871844:
-            art_.season_driver(runtime_.read16(runtime_.read32(0x877d10) + 2));
+        case 0x873984:
+            xtr_load_season_schedule(menu_memory());
+            cpu_.a[1] = runtime_.read32(XTR_SEASON_COURSE_LIST);
+            cpu_.a[0] = cpu_.a[1] - 0x22;
+            cpu_.a[2] = runtime_.read32(XTR_SEASON_LEG_LIST);
+            cpu_.d[0] = static_cast<u32>(runtime_.read16(XTR_SEASON_CUP)) * 0x2f2u;
+            sem::logic_flags32(cpu_, cpu_.a[1]);
             break;
-        case 0x871b88:
-            runtime_.write8(0x877d15, 0xff); // Last local player has left the garage.
+        case 0x8862fa:
+            xtr_season_tune_opponents(menu_memory(), static_cast<u16>(cpu_.d[0]),
+                static_cast<u16>(cpu_.d[1]), static_cast<u16>(cpu_.d[2]));
+            break;
+        case 0x873d1c: case 0x873d38: case 0x873d66: case 0x873d90: case 0x873d94: case 0x873da8:
+        case 0x873dba: case 0x873dde: case 0x873e2c: case 0x873e56: case 0x873e84: case 0x873e88:
+        case 0x873e8c: case 0x873e8e: case 0x873ea2: case 0x873ed0: case 0x873ede: case 0x873eea:
+            step_season();
+            return true;
+        case 0x87156a:
+            open_season_garage();
+            cpu_.pc = 0x87156e;
+            return true;
+        case 0x87156e:
+            tick_season_garage();
+            if (runtime_.read8(XTR_GARAGE_DONE)) {
+                close_season_garage();
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            }
+            return true;
+        case 0x871462: open_season_garage(); break;
+        case 0x871526: close_season_garage(); break;
+        case 0x87157e: tick_season_garage(); break;
+        case 0x8716ca: redraw_season_garage(); break;
+        case 0x8719c4: case 0x871a02: case 0x871a40: case 0x871a7e: case 0x871ac0: {
+            const auto entry = cpu_.pc;
+            const auto upgrade = entry == 0x8719c4 ? XTR_GARAGE_ENGINE : entry == 0x871a02 ? XTR_GARAGE_TYRES :
+                                 entry == 0x871a40 ? XTR_GARAGE_BRAKES : entry == 0x871a7e ? XTR_GARAGE_POINTS :
+                                 XTR_GARAGE_TURBO;
+            if (xtr_buy_season_upgrade(menu_memory(), upgrade)) redraw_season_garage();
+            break;
+        }
+        case 0x871b08:
+            if (xtr_next_garage_driver(menu_memory())) select_garage_menu();
             break;
         case 0x873194: cpu_.pc = 0x8731a8; return true; // New lap record display state.
         case 0x87320a: cpu_.pc = 0x87321e; return true;

@@ -54,7 +54,9 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x8701ca, 0x870708), (0x87074c, 0x870798), (0x870976, 0x870994),
               (0x870b0a, 0x870b9e), (0x870d16, 0x870d36), (0x870ee6, 0x870f5e),
               (0x870ff2, 0x871058), (0x871216, 0x8712e8), (0x8736ee, 0x873728), (0x8742e4, 0x87436c),
-              (0x87b546, 0x87b5b6), (0x87b7c8, 0x87b802),
+              (0x87157e, 0x871844), (0x8719c4, 0x871b90), (0x872f08, 0x873042),
+              (0x873984, 0x8739de), (0x873d1c, 0x873f54), (0x87b546, 0x87b5b6), (0x87b7c8, 0x87b802),
+              (0x8862fa, 0x886402),
               (0x8ddbe6, 0x8ddc18), (0x8ddd3c, 0x8ddd7e), (0x911a8a, 0x911e86), (0x911f52, 0x911fca),
               (0x912816, 0x912952), (0x9134a0, 0x913548), (0x913e20, 0x913e94), (0x913f36, 0x913fac),
               (0x9141ae, 0x9149aa), (0x914a1e, 0x91520c),
@@ -156,7 +158,7 @@ def build_native(args):
              'xtr_control_scan_oracle_test', 'xtr_start_signal_oracle_test', 'xtr_hud_oracle_test',
              'xtr_pause_oracle_test', 'xtr_display_scratch_oracle_test', 'xtr_menu_frontend_oracle_test',
              'xtr_menu_text_oracle_test', 'xtr_menu_driver_oracle_test',
-             'xtr_menu_preview_oracle_test'] if args.test else []
+             'xtr_menu_preview_oracle_test', 'xtr_season_flow_oracle_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

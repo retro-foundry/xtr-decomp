@@ -815,11 +815,24 @@ next course. Road pause, resume and elimination passed. Countdown tests
 covered Three Wheeler and Turbo Nutter starts in both modes and 2.0 Fuel
 Injection in Cup.
 
-Season Race now has translated coverage for the selector, Season-specific
-opponents, standings and garage. The garage renders and yields natively.
-Both season openings and the Silltunna first-to-second-race handoff passed.
-This restores missing paths from the original program and is not a C lift
-of the Season controller.
+## Season progression and garage
+
+`src/season_flow.c` owns schedule setup, the round and leg counters, the
+bonus eligibility checks and the per-course opponent presets. The standings
+and garage draw directly into the chunky front end. Purchases preserve the
+original prices, caps, signed balances and once-per-visit turbo limit.
+Leaving the garage transfers the active driver's tuning to the next race.
+The SDL driver keeps the original field waits. The season selector, bonus
+intro and award presentation still use translated code.
+
+The original code oracle matched 48 progression transitions, 72 opponent
+presets, 400 garage purchase cases, 14 garage exits, 90 input polls and the
+standings and garage text. All 56 native tests passed. Both Season openings
+passed, including Silltunna's Road Circuit 1 finish, garage and Tropical
+Islands 1 launch. Paired checks matched 447 Season fields and 650 Tortoise
+Cup fields, including frame indices and PCM. The main fragment went from
+7,396 to 6,658 translated blocks. A complete Season and live bonus ending
+have not been replayed.
 
 ## Course chunk decoder
 
