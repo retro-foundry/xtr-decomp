@@ -1,7 +1,9 @@
 #include "blocks.hpp"
 #include "cup_flow.h"
 #include "finish_screen.h"
+#include "menu_panels.h"
 #include "menu_text.h"
+#include "native_frame_oracle.hpp"
 #include "program_image.hpp"
 
 #include <array>
@@ -146,23 +148,37 @@ void compare_state(const Fixture& original, const Fixture& native) {
 
 void verify(Fixture& original, Fixture& native) {
     unsigned screens = 0, polls = 0;
+    const XtrMenuPanelHost host{native.memory, &native,
+        [](void*, u32 entry) {
+            require(entry == 0x86c65a || entry == 0x86c674 || entry == 0x87309a, "Unexpected finish host call");
+        },
+        [](void* context, XtrMenuPanelArt art, unsigned variant) {
+            if (art == XTR_PANEL_AWARD_PLACE) static_cast<Fixture*>(context)->place = variant;
+        },
+        [](void* context, XtrPreviewLine line) {
+            auto& f = *static_cast<Fixture*>(context);
+            u32 length;
+            require(xtr_menu_text_length(f.memory, line.text, &length), "Invalid ending caption");
+            f.caption = {line.text, line.centered ? (32u - length) / 2 : line.column, line.row, line.style};
+        }, nullptr, nullptr,
+    };
     for (const auto screen : {XTR_FINISH_AWARD, XTR_FINISH_UNQUALIFIED, XTR_FINISH_BONUS}) {
         for (unsigned humans = 0; humans < 8; ++humans) for (bool held : {false, true}) {
             original.reset(screen, humans, held);
             native.reset(screen, humans, held);
             original.next(waits[screen]);
-            const auto opened = xtr_begin_finish_screen(native.memory, screen);
+            XtrMenuPanels panels{};
+            auto tick = [&] {
+                const auto fault = run_native_frame(native.cpu, [&](auto* frame) {
+                    return xtr_menu_panel_step(&panels, frame, &host);
+                });
+                require(!fault.reason, "C ending panel failed");
+            };
+            tick();
             require(original.cpu.pc == waits[screen], "Original display did not wait for input");
-            require(original.place == opened.place, "Original award place differs");
-            if (opened.has_caption) {
-                u32 length;
-                require(xtr_menu_text_length(native.memory, opened.caption.text, &length), "Invalid ending caption");
-                const u32 col = opened.caption.centered ? (32u - length) / 2 : opened.caption.column;
-                require(original.caption == std::array<u32, 4>{opened.caption.text, col,
-                    opened.caption.row, opened.caption.style}, "Original ending caption differs");
-            } else {
-                require(original.caption == std::array<u32, 4>{}, "Original bonus has a caption");
-            }
+            require(xtr_menu_panel_waiting(native.cpu.pc), "C display did not yield for input");
+            require(original.place == native.place, "Original award place differs");
+            require(original.caption == native.caption, "Original ending caption differs");
             compare_state(original, native);
             ++screens;
 
@@ -177,9 +193,9 @@ void verify(Fixture& original, Fixture& native) {
                     fixture->ram.write32(secondary, p2);
                 }
                 original.next(waits[screen]);
-                const bool confirmed = xtr_finish_screen_confirmed(native.memory, screen);
-                require(confirmed == (original.cpu.pc == stop), "Original confirmation differs");
-                if (confirmed) xtr_close_finish_screen(native.memory, screen);
+                tick();
+                require((native.cpu.pc == stop) == (original.cpu.pc == stop), "Original confirmation differs");
+                require(native.cpu.a[7] == original.cpu.a[7], "Original ending stack differs");
                 compare_state(original, native);
                 ++polls;
             }

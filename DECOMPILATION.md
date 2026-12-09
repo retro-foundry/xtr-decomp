@@ -963,6 +963,15 @@ results, reaching all 60 race slots, including bonus slots. This does
 not substitute for driving every course. The live Tortoise Cup still
 matches all four starts, its trace, and the trophy and menu return.
 
+`src/menu_panels.c` now runs the results, lap-record initials, standings,
+garage, award, Game Over and bonus panel transitions in C. The SDL host
+provides art and glyph drawing and writes the lap-record file. Panel
+continuations, input waits, the scoring handoff and the garage's selected
+driver remain owned by the game code. The ending oracle now exercises this
+live panel entry, including held Fire and return to the caller. The
+full Single Race initials/save/reload route, both Season openings,
+Tortoise Cup trophy and local Death Match scores and restart passed.
+
 ## Cup and Season ending screens
 
 `src/finish_screen.c` owns the podium, qualification failure and bonus
