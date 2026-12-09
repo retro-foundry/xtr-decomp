@@ -313,6 +313,12 @@ spans = [{start = 0x91ab64, end = 0x91acda}, {start = 0x91ae02, end = 0x91ae20},
 entries = [0x91cb78, 0x91cbfe]
 
 [[lift]]
+name = "race field dispatch and chunky publication"
+source = "src/race_field.c"
+spans = [{start = 0x91cc2c, end = 0x91cc64}]
+entries = [0x91cc2c, 0x91cc54]
+
+[[lift]]
 name = "Race allocation registry, marker checks and release"
 source = "src/race_heap.c"
 spans = [{start = 0x8ddd7e, end = 0x8ddff4}]

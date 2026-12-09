@@ -30,6 +30,8 @@ def capture(exe, args, output):
         env['XTR_TEST_RACE_PROJECTION'] = '1'
     if args.require_race_setup:
         env['XTR_TEST_RACE_SETUP'] = '1'
+    if args.require_race_fields:
+        env['XTR_TEST_RACE_FIELDS'] = '1'
     env.pop('XTR_TEST_SAVE_DIR', None)
     data = args.data.resolve()
     cmd = [exe.resolve(), data / 'FrontEnd.xtrp', data / 'assets', data / 'art',
@@ -53,6 +55,7 @@ def main():
     parser.add_argument('--require-sound-bank', action='store_true', help='Compare the relocated samples and records')
     parser.add_argument('--require-projection', action='store_true', help='Compare road projection tables and dirty rows')
     parser.add_argument('--require-race-setup', action='store_true', help='Compare Race startup rules and car state')
+    parser.add_argument('--require-race-fields', action='store_true', help='Compare live Race state for every sampled field')
     parser.add_argument('--race-starts', type=int, help='Require this many matched Race starts')
     parser.add_argument('--race-exits', type=int, help='Require this many exits with an empty Race heap')
     parser.add_argument('--viewports', type=int, help='Require this many viewport witnesses at start or resume')
@@ -92,6 +95,12 @@ def main():
             raise RuntimeError('Reference replay did not capture the requested field window')
         if args.require_race and not any(name.endswith('.idx') for name in hashes[0]):
             raise RuntimeError('Reference replay did not publish a race frame')
+        if args.require_race_fields:
+            fields = {name.removeprefix('road-').removesuffix('.idx') for name in hashes[0] if name.endswith('.idx')}
+            witnesses = {p.stem.removeprefix('field-') for p in folders[0].glob('field-*.bin')}
+            if not fields or fields != witnesses:
+                raise RuntimeError('Reference replay did not witness every sampled race field')
+            report['race_field_witnesses'] = len(witnesses)
         if args.require_course_index and not any(name.startswith('track-') for name in hashes[0]):
             raise RuntimeError('Reference replay did not observe a course preview')
         if args.require_course_tiles and 'race-tiles.bin' not in hashes[0]:

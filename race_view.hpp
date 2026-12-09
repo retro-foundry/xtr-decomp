@@ -6,6 +6,7 @@
 namespace xtr {
 // Addresses in the canonical Race placement used by both standalone targets.
 inline constexpr arecomp::u32 race_publish = 0x91cd90;
+inline constexpr arecomp::u32 race_field_wait = 0x91cc2c;
 
 inline std::span<const std::uint8_t> live_road_bytes(const arecomp::GuestMemory& ram) {
     using arecomp::FatalError;

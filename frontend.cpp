@@ -24,6 +24,7 @@
 #include "race_setup.h"
 #include "race_heap.h"
 #include "race_lifecycle.h"
+#include "race_field.h"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -504,6 +505,21 @@ public:
         if (!out) throw std::runtime_error("Could not write XTR Race lifecycle witness " + path.string());
     }
 
+    void save_race_field_witness(const fs::path& path) {
+        std::ofstream out(path, std::ios::binary);
+        const auto save = [&](u32 address, u32 length) {
+            out.write(reinterpret_cast<const char*>(track_memory(address, length)), length);
+        };
+        save(0x8e14a4, 0x9c); // Ready/done words, phase, counters, and view state.
+        save(0x8e16da, 9 * 0xe2); // Eight cars and the additional camera.
+        save(0x902340, 8); // Three-buffer ring.
+        save(0x91cd88, 8); // Both original random streams.
+        save(0x902356, 2); // Selected field-effect word.
+        save(0x90fa08, 18); // Timed notices and finish rollout.
+        save(0x9202b0, 0x58); // Field sound scheduler state.
+        if (!out) throw std::runtime_error("Could not write XTR field witness " + path.string());
+    }
+
 private:
     bool tick_boundary() const noexcept {
         // The driver and preview callbacks originally wait in tight loops
@@ -764,7 +780,7 @@ private:
         call(0x91fa90);
         set_race_scene_display(true);
         push_ram32_68020(runtime_, cpu_, 0x91cbfe);
-        cpu_.pc = 0x91cc2c;
+        cpu_.pc = xtr::race_field_wait;
     }
 
     void acquire_race_frame() {
@@ -1771,24 +1787,71 @@ private:
         }
     }
 
+    void race_phase(u32 entry, u32 continuation) {
+        push_ram32_68020(runtime_, cpu_, continuation);
+        cpu_.pc = entry;
+        until(continuation);
+    }
+
+    void start_race_render_field() {
+        const auto ready = runtime_.read16(0x8e14ae);
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | ready;
+        sem::logic_flags16(cpu_, ready);
+        if (!ready) return;
+
+        runtime_.write16(0x8e14ae, 0);
+        sem::logic_flags16(cpu_, 0);
+        race_phase(0x911dcc, 0x91cc42); // Apply any pending pause/menu action.
+        race_phase(0x91cfae, 0x91cc46); // Snapshot the updated camera and cars.
+        race_phase(0x90fd08, 0x91cc4c); // Draw the indexed frame.
+        cpu_.a[0] = runtime_.read32(0x8e1444);
+        push_ram32_68020(runtime_, cpu_, 0x91cc54);
+        cpu_.pc = cpu_.a[0]; // Yield the completed chunky field to SDL.
+    }
+
+    void resume_after_race_publication() {
+        const auto done = runtime_.read16(0x8e1506);
+        const auto pending = runtime_.read16(0x91b30a);
+        const bool peer = runtime_.read16(0x8e1414) && !runtime_.read16(0x91bf60);
+        switch (xtr_race_after_publication(done != 0, pending != 0, peer)) {
+        case XTR_FIELD_WAIT:
+            sem::logic_flags16(cpu_, done);
+            cpu_.pc = xtr::race_field_wait;
+            return;
+        case XTR_FIELD_LEGACY_FINISH:
+            cpu_.pc = 0x91cc64; // Retain unqualified legacy display/link finish path.
+            return;
+        case XTR_FIELD_RETURN:
+            cpu_.d[1] &= 0xffff0000u;
+            cpu_.a[0] = runtime_.read32(0x8e1f60);
+            const auto status = runtime_.read16(cpu_.a[0] + 0x60);
+            sem::cmp16(cpu_, status, 2);
+            if (status == 2) {
+                runtime_.write16(cpu_.a[0] + 0x60, 0);
+                sem::logic_flags16(cpu_, 0);
+            }
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return;
+        }
+    }
+
     void finish_race_publication() {
         // Preserve the logical ring and the frame-ready handshake without a
         // plane destination or a second, chipset-driven display thread.
         const u16 queued = runtime_.read16(0x902340), drawing = runtime_.read16(0x902342);
-        if (queued >= 3 || drawing >= 3)
+        XtrRaceRing ring;
+        if (!xtr_race_publish_buffers(queued, drawing, &ring))
             throw FatalError{"invalid XTR race buffer ring", cpu_.pc};
-        const u16 next = drawing ? drawing - 1 : 2;
-        runtime_.write16(0x8e145c, queued);
+        runtime_.write16(0x8e145c, ring.shown);
         runtime_.write16(0x8e14a6, 0);
-        runtime_.write16(0x902342, next);
-        runtime_.write32(0x902344, runtime_.read32(0x902230 + 4 * next));
-        runtime_.write16(0x902340, queued ? queued - 1 : 2);
+        runtime_.write16(0x902342, ring.drawing);
+        runtime_.write32(0x902344, runtime_.read32(0x902230 + 4 * ring.drawing));
+        runtime_.write16(0x902340, ring.queued);
         cpu_.a[6] = 0xdff000;
         cpu_.pc = runtime_.pop32(cpu_);
     }
 
     void advance_race(u8 controls) {
-        constexpr u32 wait = 0x91cc2c;
         if (cpu_.pc == xtr::race_publish) finish_race_publication();
         const bool fire = controls & 16;
         if (!fire) awaiting_race_release_ = false;
@@ -1804,7 +1867,7 @@ private:
         cpu_ = foreground;
         for (unsigned limit = 1000000; cpu_.pc != xtr::race_publish; --limit) {
             if (!race_started_ && tick_boundary()) return;
-            if (cpu_.pc == wait && !runtime_.read16(0x8e14ae)) return;
+            if (cpu_.pc == xtr::race_field_wait && !runtime_.read16(0x8e14ae)) return;
             if (!limit) throw FatalError{"XTR Race did not reach a frame boundary", cpu_.pc};
             step();
         }
@@ -3960,7 +4023,15 @@ private:
         case 0x911f9e: cpu_.pc = 0x91d5a0; return true; // Resume's original palette/HUD state path.
         case 0x91aef6: cpu_.pc = 0x91aefe; return true;
         case 0x91af08: cpu_.pc = 0x91af0e; return true;
-        case 0x91cc5e: cpu_.pc = 0x91cc64; return true; // Disable legacy race display interrupt.
+        case xtr::race_field_wait:
+            start_race_render_field();
+            return true;
+        case 0x91cc54:
+            resume_after_race_publication();
+            return true;
+        case xtr::race_publish:
+            finish_race_publication();
+            return true;
         case 0x91cb78:
             enter_race_scene();
             return true;
@@ -4370,6 +4441,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     bool capture_sound_bank = std::getenv("XTR_TEST_COURSE_SOUND") != nullptr;
     const bool capture_projection = std::getenv("XTR_TEST_RACE_PROJECTION") != nullptr;
     const bool capture_setup = std::getenv("XTR_TEST_RACE_SETUP") != nullptr;
+    const bool capture_fields = std::getenv("XTR_TEST_RACE_FIELDS") != nullptr;
     unsigned audio_from{};
     if (const auto* value = std::getenv("XTR_TEST_AUDIO_FROM")) {
         audio_from = number(value);
@@ -4436,6 +4508,8 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                 }
                 if (capture_projection)
                     frontend.save_projection_witness(output / ("projection-" + std::to_string(field) + ".bin"));
+                if (capture_fields)
+                    frontend.save_race_field_witness(output / ("field-" + std::to_string(field) + ".bin"));
                 frontend.save_race_frame(output / ("road-" + std::to_string(field) + ".idx"));
                 frontend.save_race_telemetry(output / ("race-" + std::to_string(field) + ".json"));
             } else {

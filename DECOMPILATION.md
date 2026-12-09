@@ -502,6 +502,11 @@ The scene wrapper now hands control to the field loop from C and
 handles normal finish and quit. Results are exported before the draw
 banks are released in their original order and the course is detached.
 
+The foreground frame dispatcher now consumes the ready flag, applies
+pause actions, draws the indexed field and hands it to SDL from C.
+The original three-buffer rotation and the post-publication finish
+check are retained.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,
