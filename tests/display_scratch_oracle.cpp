@@ -1,6 +1,8 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
-#include "race_display_scratch_abi.hpp"
+#include "native_frame_oracle.hpp"
+#include "race_display_config.h"
+#include "race_display_scratch.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <array>
@@ -131,8 +133,11 @@ void run_pair(Fixture& original, Fixture& native, u32 entry, unsigned sample) {
     auto actual = native.initialize(entry, sample);
     for (unsigned i = 0; i < 80000 && expected.pc != stop; ++i) original.runtime.step_block(expected);
     check(expected.pc == stop, "Original display workspace builder did not return");
-    const bool ok = entry == xtr::build_display_scratch_entry ? xtr::build_display_scratch(actual, native.memory) :
-                                                              xtr::fill_gradient_scratch(actual, native.memory);
+    const auto result = run_native_frame(actual, [&](auto* frame) {
+        return entry == XTR_DISPLAY_BUILD_SCRATCH ? xtr_display_build_scratch(frame, native.memory) :
+                                                    xtr_display_fill_gradient(frame, native.memory);
+    });
+    const bool ok = !result.reason;
     check(ok, "C display workspace builder rejected a valid layout");
     actual.pc = native.runtime.pop32(actual);
     compare_cpu(expected, actual, entry, sample);
@@ -146,7 +151,7 @@ void verify_display(Fixture& original, Fixture& native) {
                 for (const bool compact : {false, true}) {
                     original.display_inputs(total, tall, profile, compact, sample);
                     native.display_inputs(total, tall, profile, compact, sample);
-                    run_pair(original, native, xtr::build_display_scratch_entry, sample);
+                    run_pair(original, native, XTR_DISPLAY_BUILD_SCRATCH, sample);
                     compare_bytes(original, native, display - 16, 0x7100, sample);
                     compare_bytes(original, native, sprites - 8, 0x10400, sample);
                     compare_bytes(original, native, strip1 - 8, 0x2800, sample);
@@ -166,7 +171,7 @@ void verify_gradients(Fixture& original, Fixture& native) {
                     for (const u16 road : {u16{0}, u16{1}, u16(height / 2), u16(height - 1)}) {
                         original.gradient_inputs(height, road, tall, ground, profile, sample);
                         native.gradient_inputs(height, road, tall, ground, profile, sample);
-                        run_pair(original, native, xtr::fill_gradient_scratch_entry, sample);
+                        run_pair(original, native, XTR_DISPLAY_FILL_GRADIENT, sample);
                         compare_bytes(original, native, display - 8, 0x8000, sample++);
                     }
     std::printf("%u original sky and ground gradient layouts matched\n", sample);

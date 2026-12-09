@@ -20,10 +20,6 @@ public:
         xtr_race_present_light_palette(&art_, rgb.data());
     }
 
-    static void start_palette(const abi::HostStorage& ram, Palette& palette) {
-        require(xtr_race_present_palette(&ram.native_data(), palette.data()));
-    }
-
     static std::size_t capture(const abi::HostStorage& ram, RacePixels& pixels) {
         std::size_t bytes = 0;
         require(xtr_race_present_capture(&ram.native_data(), pixels.data(), &bytes));

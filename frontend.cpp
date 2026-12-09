@@ -44,7 +44,7 @@
 #include "race_display.hpp"
 #include "race_pause.hpp"
 #include "race_pause_abi.hpp"
-#include "race_display_scratch_abi.hpp"
+#include "race_display_config.h"
 #include "menu_frontend_abi.hpp"
 #include "menu_text_abi.hpp"
 #include "menu_driver_abi.hpp"
@@ -1403,11 +1403,8 @@ private:
         call(0x918c9a);
         call(0x91ad0a);
         call(0x919334);
-        setup_race_viewport();
-        initialize_race_draw_workspace();
-        bind_race_raster();
-        rebuild_road_projection();
-        fill_gradient_scratch();
+        const auto display = display_config();
+        require_effect_tick(xtr_display_prepare(&cpu_, &display));
         call(0x917fde);
         call(xtr::race_hud_entry);
 
@@ -1868,87 +1865,6 @@ private:
         cpu_.set_ccr(flags);
     }
 
-    XtrRaceBufferLayout race_buffer_layout() {
-        return xtr_race_buffer_layout(runtime_.read16(0x8e144c) != 0,
-                                      (runtime_.read16(0x8e143e) & 0x8000u) != 0);
-    }
-
-    void setup_race_viewport() {
-        constexpr u32 heights = 0x8df34c, selectors = 0x8dfa68, stride = 14;
-        const auto local = runtime_.read16(0x8e141c);
-        const bool extra = runtime_.read16(0x8e1ecc) != 0;
-        const unsigned layout = local - !extra;
-        if (layout >= XTR_VIEW_LAYOUTS)
-            throw FatalError{"invalid XTR viewport layout", 0x8e141c};
-        const auto selector = selectors + 2u * layout;
-        const unsigned preset = runtime_.read16(selector);
-        if (preset >= XTR_VIEW_PROFILES)
-            throw FatalError{"invalid XTR viewport preset", selector};
-        const auto bank = runtime_.read16(0x8e143e) & 0x8000u ? 0x8df6e8u : 0x8df8a8u;
-        const auto row = bank + layout * XTR_VIEW_PROFILES * stride;
-        XtrViewProfile profiles[XTR_VIEW_PROFILES];
-        u16 rows[XTR_VIEW_PROFILES];
-        for (unsigned i = 0; i < XTR_VIEW_PROFILES; ++i) {
-            const auto p = row + stride * i;
-            profiles[i] = {runtime_.read16(p), runtime_.read16(p + 2), runtime_.read16(p + 4),
-                runtime_.read16(p + 6), runtime_.read16(p + 8), runtime_.read16(p + 10), runtime_.read16(p + 12)};
-            rows[i] = runtime_.read16(heights + i * 2u);
-        }
-        const auto view = xtr_race_viewport(profiles, rows, preset, local, extra, runtime_.read16(0x8e144c) != 0);
-        const auto profile = row + stride * view.preset;
-        if (view.reset_preset) {
-            runtime_.write16(selector, view.preset);
-            runtime_.write16(row + stride * preset + 10, 2);
-            runtime_.write16(profile + 10, view.profile.vertical_step);
-        }
-        runtime_.write32(0x8df6e4, profile);
-        runtime_.write16(0x8e1424, view.profile.horizontal_step);
-        runtime_.write16(0x8e1426, view.profile.vertical_step);
-        runtime_.write16(0x8e1428, view.width);
-        runtime_.write16(0x8e142a, view.height);
-        runtime_.write16(0x8e142c, view.buffer_height);
-        runtime_.write16(0x8e142e, view.total_height);
-        runtime_.write16(0x8e1430, view.double_width);
-        runtime_.write16(0x8e1432, view.double_height);
-        runtime_.write16(0x8e1434, view.quarter_width);
-        runtime_.write16(0x8e1436, view.profile.camera_height);
-        runtime_.write16(0x8e1438, view.horizon);
-        runtime_.write16(0x8e143a, view.profile.panorama);
-        runtime_.write16(0x8e14b4, view.profile.frame_cap);
-
-        // Keep the status and display geometry consumed by the remaining
-        // original raster callbacks. None of these writes touch hardware.
-        for (unsigned i = 0; i < 8; ++i)
-            runtime_.write8(0x91b6a0 + i * 16u, static_cast<u8>(view.display_top));
-        runtime_.write16(0x91b720, view.status_origin);
-        runtime_.write8(0x91b6a1, static_cast<u8>(view.left_inset));
-        runtime_.write8(0x91b6b1, static_cast<u8>(view.left_inset));
-        runtime_.write8(0x91b6c1, static_cast<u8>(view.right_inset));
-        runtime_.write16(0x91f77c, view.display_control);
-        runtime_.write16(0x91f790, view.row_modulo);
-        runtime_.write8(0x91f798, static_cast<u8>(view.display_top));
-        runtime_.write8(0x91f799, static_cast<u8>(view.display_left));
-        runtime_.write8(0x91f79c, static_cast<u8>(view.display_bottom));
-        runtime_.write8(0x91f79d, static_cast<u8>(view.display_right));
-        runtime_.write8(0x91f7a1, static_cast<u8>(view.window_left));
-        runtime_.write8(0x91f7a5, static_cast<u8>(view.window_right));
-        for (const u32 address : {0x91f7a6u, 0x91f7f6u, 0x91fa72u})
-            runtime_.write8(address, static_cast<u8>(view.window_bottom));
-        runtime_.write8(0x91f818, static_cast<u8>(view.strip_top));
-        runtime_.write8(0x91f81c, static_cast<u8>(view.strip_bottom));
-
-        // Preserve the scratch register widths at the translated return.
-        cpu_.a[0] = profile;
-        cpu_.a[1] = row;
-        cpu_.a[3] = heights;
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | (view.double_width ? view.width : view.strip_bottom);
-        cpu_.d[1] = view.display_rows;
-        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | view.right_inset;
-        cpu_.d[3] = (cpu_.d[3] & 0xffff0000u) | view.height;
-        cpu_.x = view.double_width ? (view.profile.width & 0x8000u) != 0 : view.strip_bottom < view.strip_top;
-        sem::logic_flags16(cpu_, view.double_width ? view.width : 0);
-    }
-
     void restore_race_heap_device_state() {
         // The original allocation wrapper drops and reacquires its
         // display ownership. SDL only carries its enabled marker.
@@ -2041,183 +1957,13 @@ private:
         return address;
     }
 
-    void exchange_race_draw_banks() {
-        constexpr u32 draw = 0x902230, spare = 0x90223c;
-        for (unsigned i = 0; i < 3; ++i) {
-            const u32 offset = i * 4u;
-            const auto active = runtime_.read32(draw + offset);
-            runtime_.write32(draw + offset, runtime_.read32(spare + offset));
-            runtime_.write32(spare + offset, active);
-            cpu_.d[i] = active;
-        }
-        sem::logic_flags32(cpu_, runtime_.read32(draw + 8));
-    }
-
-    void allocate_race_draw_banks() {
-        const auto layout = race_buffer_layout();
-        for (unsigned i = 0; i < layout.count; ++i) {
-            const auto request = layout.allocate[i];
-            const auto base = allocate_race_work_buffer(request.bytes, request.fast);
-            runtime_.write32(0x902224 + 4u * request.slot, base + request.prefix);
-        }
-        cpu_.x = false;
-        if (layout.swap_draw_banks) {
-            exchange_race_draw_banks();
-        } else if (runtime_.read16(0x8e144c)) {
-            sem::logic_flags16(cpu_, runtime_.read16(0x8e143e));
-        } else {
-            sem::logic_flags32(cpu_, runtime_.read32(0x902238));
-        }
-    }
-
-    void initialize_race_draw_workspace() {
-        runtime_.write32(0x8e1450, allocate_race_work_buffer(0x1f40, false));
-        runtime_.write32(0x90224c, allocate_race_work_buffer(0x8110, false));
-        allocate_race_draw_banks();
-        runtime_.write16(0x8e14a8, 0);
-        runtime_.write16(0x8e14aa, 0);
-        runtime_.write16(0x8e14ac, 0);
-        runtime_.write16(0x8e14ae, 1);
-        runtime_.write16(0x8e14b0, 0);
-        runtime_.write16(0x8e14b2, 1);
-        sem::logic_flags16(cpu_, 1);
-    }
-
-    void bind_race_raster() {
-        runtime_.write16(0x8e14a6, 1);
-        runtime_.write16(0x902340, 2);
-        runtime_.write16(0x902342, 2);
-        runtime_.write32(0x902344, runtime_.read32(0x902238));
-        runtime_.write16(0x8e145c, 0xffff);
-        runtime_.write16(0x8e145e, 0xffff);
-        cpu_.a[2] = runtime_.read32(0x8e1450);
-        cpu_.a[3] = runtime_.read32(0x902224);
-        build_display_scratch();
-
-        constexpr std::array<u32, 10> destinations{
-            0x910892, 0x91088e, 0x91089a, 0x910896, 0x91089e, 0x911a7a,
-            0x8e1440, 0x8e1444, 0x8e1460, 0x8e1448,
+    XtrDisplayConfig display_config() {
+        return {
+            render_memory(), &ram_.native_data(), race_palette_.data(),
+            [](void* context, u32 bytes, bool fast) {
+                return static_cast<Frontend*>(context)->allocate_race_work_buffer(bytes, fast);
+            },
         };
-        if (runtime_.read16(0x8e143e) & 0x8000u) {
-            const auto profile = runtime_.read32(0x8dfa80) + (runtime_.read16(0x8e1430) ? 0u : 0x28u);
-            for (unsigned i = 0; i < destinations.size(); ++i)
-                runtime_.write32(destinations[i], runtime_.read32(profile + 4u * i));
-            cpu_.a[0] = profile;
-        } else {
-            // The alternate profile leaves the $8e1440 resource alias unchanged.
-            constexpr std::array<u32, 10> legacy{
-                0x9101c6, 0x910556, 0x9108d8, 0x910c9e, 0x8dfb84, 0x8e0384,
-                0, 0x91ce7c, 4, 0x8dfb24,
-            };
-            for (unsigned i = 0; i < legacy.size(); ++i)
-                if (legacy[i]) runtime_.write32(destinations[i], legacy[i]);
-        }
-
-        const auto storage = xtr_viewport_storage(runtime_.read16(0x8e1428), runtime_.read16(0x8e142a));
-        runtime_.write32(0x8e1514, storage.chunky_bytes);
-        runtime_.write32(0x8e1518, storage.legacy_bytes);
-        xtr::LiveRaceDisplay::start_palette(ram_, race_palette_);
-
-        const auto reset_draw_words = [&](u32 car) {
-            runtime_.write16(car + 0x9e, 0xfff5);
-            runtime_.write16(car + 0x2e, 0xff38);
-            runtime_.write16(car + 0xa4, 0xffff);
-            runtime_.write16(car + 0xac, 0xffff);
-        };
-        const auto count = runtime_.read16(0x8e1422);
-        if (!count || count > 8)
-            throw FatalError{"invalid XTR car count for raster setup", 0x8e1422};
-        for (unsigned i = 0; i < count; ++i) {
-            const u32 car = 0x8e16da + i * 0xe2u;
-            reset_draw_words(car);
-            runtime_.write32(car + 0xd8, 0xffffffffu);
-            runtime_.write32(car + 0xdc, 0xffffffffu);
-        }
-        reset_draw_words(0x8e1dea);
-        runtime_.write16(0x8e1476, 1);
-
-        cpu_.d[0] = storage.chunky_bytes;
-        cpu_.d[1] = storage.legacy_bytes;
-        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | storage.legacy_row_bytes;
-        cpu_.d[7] |= 0xffffu;
-        cpu_.a[3] = 0x8e1dea;
-        cpu_.a[6] = 0xdff000;
-        cpu_.x = false;
-        sem::logic_flags16(cpu_, 1);
-    }
-
-    void clear_race_draw_banks() {
-        const auto layout = race_buffer_layout();
-        for (const unsigned slot : {0u, 1u, 2u, 9u, 3u, 4u, 5u}) {
-            const auto bytes = layout.clear_bytes[slot];
-            if (!bytes) continue;
-            const auto start = runtime_.read32(0x902224 + 4u * slot);
-            const auto buffer = render_bytes(start, bytes);
-            std::fill(buffer.begin(), buffer.end(), 0);
-            cpu_.a[0] = start + bytes;
-        }
-        cpu_.d[7] = 0xffff;
-        sem::logic_flags32(cpu_, 0);
-    }
-
-    void build_display_scratch() {
-        if (!xtr::build_display_scratch(cpu_, race_effect_memory()))
-            throw FatalError{"invalid XTR display workspace layout", xtr::build_display_scratch_entry};
-    }
-
-    void fill_gradient_scratch() {
-        if (!xtr::fill_gradient_scratch(cpu_, race_effect_memory()))
-            throw FatalError{"invalid XTR gradient workspace layout", xtr::fill_gradient_scratch_entry};
-    }
-
-    void refresh_race_viewport() {
-        setup_race_viewport();
-        clear_race_draw_banks();
-        bind_race_raster();
-        rebuild_road_projection();
-        fill_gradient_scratch();
-        require_effect_tick(xtr_effect_tick_palette(&cpu_, race_effect_memory(), race_palette_.data()));
-
-        runtime_.write16(0x8e1538, 0);
-        sem::logic_flags16(cpu_, 0);
-        cpu_.a[0] = 0x90f9a8;
-        const auto memory = race_effect_memory();
-        for (unsigned i = 0; i < 4; ++i) {
-            for (unsigned d = 4; d < 8; ++d) {
-                cpu_.d[d] = static_cast<u32>(static_cast<std::int16_t>(runtime_.read16(cpu_.a[0])));
-                cpu_.a[0] += 2;
-            }
-            const auto kind = static_cast<u16>(cpu_.d[4]);
-            sem::logic_flags16(cpu_, kind);
-            if (!xtr_publish_driver_notice(memory, static_cast<u16>(cpu_.d[7]), kind,
-                                           static_cast<u16>(cpu_.d[5]), static_cast<u16>(cpu_.d[6])))
-                throw FatalError{"invalid XTR viewport notice slot", cpu_.a[0] - 8};
-        }
-        const auto phase = runtime_.read16(0x90ecc4);
-        sem::cmp16(cpu_, phase, 5);
-        if (!cpu_.z) {
-            sem::cmp16(cpu_, phase, 0xfffe);
-            if (static_cast<std::int16_t>(phase) > -2) {
-                const auto signal = runtime_.read16(0x90d8c2);
-                cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | signal;
-                sem::logic_flags16(cpu_, signal);
-                cpu_.pc = XTR_MATCH_SHOW_SIGNAL;
-                if (!xtr_match_start_signal(&cpu_, memory))
-                    throw FatalError{"invalid refreshed XTR countdown signal", cpu_.pc};
-            }
-        }
-        const auto paused = runtime_.read16(0x8e151c);
-        sem::cmp16(cpu_, paused, 1);
-        if (paused == 1) {
-            // SDL reads the pause cells at composition time. There is no
-            // legacy sprite strip or raster interrupt to republish.
-            runtime_.write16(0x90cef6, 0);
-            sem::logic_flags16(cpu_, 0);
-        }
-        const auto previous_display = runtime_.read32(0x8e146a);
-        runtime_.write32(0x8dce92, previous_display);
-        sem::logic_flags32(cpu_, previous_display);
-        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     std::span<u8> render_bytes(u32 address, u64 size) {
@@ -2329,56 +2075,6 @@ private:
         cpu_.pc = target ? target : pop_data32(runtime_, cpu_);
     }
 
-    std::array<u32, 3> invalidate_race_background(u16 last_row) {
-        std::array<u32, 3> cursors{};
-        for (unsigned i = 0; i < cursors.size(); ++i) {
-            const auto buffer = runtime_.read32(0x902230 + i * 4);
-            cursors[i] = buffer - 8;
-            for (unsigned offset = 2; offset <= 8; offset += 2)
-                runtime_.write16(buffer - offset, last_row);
-        }
-        return cursors;
-    }
-
-    void rebuild_road_projection() {
-        constexpr u32 table = 0x8e4170;
-        const auto horizon = runtime_.read16(0x8e1438);
-        const auto width = runtime_.read16(0x8e1428);
-        const auto height = runtime_.read16(0x8e142a);
-        const auto tall = runtime_.read16(0x8e1432) != 0;
-        std::array<XtrProjectionRow, XTR_PROJECTION_MAX_HORIZON> rows;
-        XtrHorizonProjection projection;
-        if (!xtr_rebuild_road_projection(runtime_.read16(0x8e1436), horizon, tall, width,
-                                         height, rows.data(), &projection))
-            throw FatalError{"invalid XTR road projection dimensions", 0x918ba0};
-        for (unsigned i = 0; i < horizon - 1u; ++i) {
-            runtime_.write32(table + i * 8u, rows[i].distance);
-            runtime_.write32(table + i * 8u + 4u, rows[i].reciprocal);
-        }
-        const auto end = table + (horizon - 1u) * 8u;
-        runtime_.write32(end, XTR_PROJECTION_END);
-        runtime_.write16(0x8e14da, projection.road_rows);
-        runtime_.write16(0x8e14dc, projection.sky_rows);
-        runtime_.write32(0x8e14de, projection.cutoff_offset);
-        const auto cursors = invalidate_race_background(projection.last_row);
-
-        // Retain the original routine's scratch registers at translated call sites.
-        const auto cutoff = projection.road_rows == horizon - 1u ? u32(XTR_PROJECTION_END)
-                                                                  : rows[projection.road_rows].distance;
-        cpu_.a[0] = cursors[0];
-        cpu_.a[1] = cursors[1];
-        cpu_.a[2] = cursors[2];
-        cpu_.a[3] = table + (projection.road_rows + 1u) * 8u;
-        cpu_.d[0] = projection.road_rows;
-        cpu_.d[1] = (cutoff & 0xffff0000u) | projection.last_row;
-        cpu_.d[2] = width;
-        cpu_.d[3] = projection.cutoff_offset;
-        cpu_.d[4] = rows[horizon - 2u].distance;
-        cpu_.d[7] |= 0xffffu;
-        cpu_.x = false;
-        sem::logic_flags16(cpu_, projection.last_row);
-    }
-
     void dispatch_pause_option(u32 table) {
         const auto memory = race_effect_memory();
         u16 row;
@@ -2391,7 +2087,7 @@ private:
             return;
         }
         if (handler && xtr_change_pause_option(memory, handler) == XTR_PAUSE_REPROJECT)
-            rebuild_road_projection();
+            require_effect_tick(xtr_display_build_projection(&cpu_, memory));
         cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
@@ -3678,10 +3374,6 @@ private:
             release_registered_race_heap();
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x918ba0:
-            rebuild_road_projection();
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
         case 0x918c9a: import_race_settings(); return true;
         case xtr::race_defaults_entry:
             xtr::seed_race_defaults(cpu_, race_effect_memory());
@@ -3700,30 +3392,14 @@ private:
         case 0x91974c: setup_race_grid(); return true;
         case 0x919ace: setup_race_roster(); return true;
         case 0x919d54: stage_race_status_art(); break;
-        case 0x919f50:
-            setup_race_viewport();
+        case XTR_DISPLAY_CHOOSE_PROFILE: case XTR_DISPLAY_CREATE_WORKSPACE: case XTR_DISPLAY_ALLOCATE_BANKS:
+        case XTR_DISPLAY_CLEAR_BANKS: case XTR_DISPLAY_BIND_RASTER: case XTR_DISPLAY_SWAP_BANKS:
+        case XTR_DISPLAY_BUILD_SCRATCH: case XTR_DISPLAY_FILL_GRADIENT: case XTR_DISPLAY_BUILD_PROJECTION: {
+            const auto display = display_config();
+            require_effect_tick(xtr_display_config_action(&cpu_, &display, cpu_.pc));
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x91a1fa:
-            initialize_race_draw_workspace();
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x91a278:
-            allocate_race_draw_banks();
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x91a592:
-            clear_race_draw_banks();
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x91a764:
-            bind_race_raster();
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x91acda:
-            exchange_race_draw_banks();
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
+        }
         case 0x91fa90: prepare_race_sound(); break;
         case 0x91fcf0:
             sem::logic_flags16(cpu_, runtime_.read16(0x912c16));
@@ -4141,15 +3817,11 @@ private:
             sem::logic_flags16(cpu_, runtime_.read16(0x91f57c));
             cpu_.pc = xtr::pause_rebuild_entry;
             return true;
-        case xtr::pause_rebuild_entry: refresh_race_viewport(); return true;
-        case xtr::build_display_scratch_entry:
-            build_display_scratch();
-            cpu_.pc = pop_data32(runtime_, cpu_);
+        case xtr::pause_rebuild_entry: {
+            const auto display = display_config();
+            require_effect_tick(xtr_display_refresh(&cpu_, &display));
             return true;
-        case xtr::fill_gradient_scratch_entry:
-            fill_gradient_scratch();
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
+        }
         case XTR_RACE_RENDER_WAIT: {
             const auto loop = race_loop();
             xtr_race_begin_render(&loop);
