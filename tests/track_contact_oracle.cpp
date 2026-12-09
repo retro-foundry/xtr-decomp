@@ -1,6 +1,9 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
-#include "race_track_contact_abi.hpp"
+#include "native_frame_oracle.hpp"
+#include "race_hit_step.h"
+#include "race_weapon_step.h"
+#include "race_vehicle_contact.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <algorithm>
@@ -139,9 +142,9 @@ struct Fixture {
         cpu.a[4] = car;
         cpu.a[7] = stack;
         cpu.set_ccr(static_cast<u8>(sample));
-        cpu.pc = xtr::track_contact_start;
+        cpu.pc = XTR_HIT_PROP_SCAN;
         if (kind == resume_contact || kind == resume_end) {
-            cpu.pc = xtr::track_contact_resume;
+            cpu.pc = XTR_HIT_PROP_RESUME;
             cpu.d[2] = (cpu.d[0] << 16) | 400;
             cpu.d[3] = (cpu.d[1] << 16) | 520;
             cpu.d[4] = (cpu.d[4] & 0xffff0000u) | 77;
@@ -155,7 +158,7 @@ struct Fixture {
 
     M68kState initialize_response(ResponseTest kind, unsigned sample) {
         auto cpu = initialize(level, sample);
-        cpu.pc = xtr::track_contact_response;
+        cpu.pc = XTR_HIT_PROP_RESPONSE;
         cpu.a[1] = objects;
         cpu.a[2] = definitions;
         cpu.a[6] = kind == hold_position ? 0xffffffffu : 0x34000;
@@ -190,7 +193,7 @@ struct Fixture {
     unsigned run_original(M68kState& cpu) {
         unsigned glances = 0;
         for (unsigned i = 0; i < 1024; ++i) {
-            if (cpu.pc == stop || cpu.pc == xtr::track_contact_response || cpu.pc == xtr::track_contact_finished)
+            if (cpu.pc == stop || cpu.pc == XTR_HIT_PROP_RESPONSE || cpu.pc == XTR_HIT_PRIMARY_BEGIN)
                 return glances;
             glances += cpu.pc == 0x9142e6;
             runtime.step_block(cpu);
@@ -200,8 +203,8 @@ struct Fixture {
 
     void run_original_response(M68kState& cpu) {
         for (unsigned i = 0; i < 4096; ++i) {
-            if (cpu.pc == xtr::track_contact_resume || cpu.pc == xtr::track_wall_retry ||
-                cpu.pc == xtr::track_hold_position || cpu.pc == xtr::track_wreck || cpu.pc == xtr::track_return)
+            if (cpu.pc == XTR_HIT_PROP_RESUME || cpu.pc == XTR_VEHICLE_SWEEP ||
+                cpu.pc == XTR_VEHICLE_RESTORE || cpu.pc == XTR_PROJECTILE_WRECK || cpu.pc == XTR_HIT_CONTACT_END)
                 return;
             runtime.step_block(cpu);
         }
@@ -215,8 +218,7 @@ void compare(Fixture& original, Fixture& native, Test kind, unsigned sample, uns
     auto actual = native.initialize(kind, sample);
     const auto expected_glances = original.run_original(expect);
     unsigned actual_glances = 0;
-    if (xtr::scan_track_contact(actual, native.memory, &actual_glances) == XTR_TRACK_UNDERSIDE_CRASH)
-        actual.pc = native.runtime.pop32(actual);
+    run_native_frame(actual, [&](auto* frame) { return xtr_hit_scan_props(frame, native.memory, &actual_glances); });
     if (expect.pc != actual.pc || expect.ccr() != actual.ccr() || expected_glances != actual_glances)
         std::fprintf(stderr, "Route/CCR/glances case %d/%u: %06x/%u/%u != %06x/%u/%u\n", kind, sample,
                      expect.pc, expect.ccr(), expected_glances, actual.pc, actual.ccr(), actual_glances);
@@ -232,7 +234,7 @@ void compare(Fixture& original, Fixture& native, Test kind, unsigned sample, uns
           std::equal(original.ram.host_ptr(objects), original.ram.host_ptr(objects) + 0x500, native.ram.host_ptr(objects)) &&
           original.ram.read32(seed) == native.ram.read32(seed) && original.ram.read8(cue) == native.ram.read8(cue),
           "Track contact car, course, random seed or audio mismatch");
-    contacts += expect.pc == xtr::track_contact_response;
+    contacts += expect.pc == XTR_HIT_PROP_RESPONSE;
     glances += expected_glances;
     wrecks += expect.pc == stop;
 }
@@ -241,7 +243,8 @@ void compare_response(Fixture& original, Fixture& native, ResponseTest kind, uns
     auto expect = original.initialize_response(kind, sample);
     auto actual = native.initialize_response(kind, sample);
     original.run_original_response(expect);
-    check(xtr::respond_to_track_contact(actual, native.memory), "Native course response rejected a valid layout");
+    check(run_native_frame(actual, [&](auto* frame) { return xtr_hit_prop_response(frame, native.memory, nullptr); }),
+          "Native course response rejected a valid layout");
     if (expect.pc != actual.pc || expect.ccr() != actual.ccr())
         std::fprintf(stderr, "Response route/CCR %d/%u: %06x/%u != %06x/%u\n", kind, sample,
                      expect.pc, expect.ccr(), actual.pc, actual.ccr());
@@ -262,9 +265,9 @@ void compare_response(Fixture& original, Fixture& native, ResponseTest kind, uns
                          address + static_cast<u32>(diff.first - src), *diff.first, *diff.second);
         check(diff.first == src + size, "Course response RAM mismatch");
     }
-    const u32 expected_pc = kind == rebound ? xtr::track_wall_retry : kind == hold_position ? xtr::track_hold_position :
-                            kind == fade ? xtr::track_wreck : kind == spin || kind == shielded_spin ?
-                            xtr::track_return : xtr::track_contact_resume;
+    const u32 expected_pc = kind == rebound ? u32{XTR_VEHICLE_SWEEP} : kind == hold_position ? u32{XTR_VEHICLE_RESTORE} :
+                            kind == fade ? u32{XTR_PROJECTILE_WRECK} : kind == spin || kind == shielded_spin ?
+                            XTR_HIT_CONTACT_END : XTR_HIT_PROP_RESUME;
     check(expected_pc == expect.pc, "Course response fixture did not reach its intended branch");
 }
 }

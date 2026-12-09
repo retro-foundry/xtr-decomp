@@ -22,14 +22,12 @@
 #include "race_palette.h"
 #include "race_object_motion.h"
 #include "race_effects.h"
-#include "race_projectile_abi.hpp"
 #include "race_weapon_step.h"
-#include "race_item_contact_abi.hpp"
-#include "race_track_contact_abi.hpp"
+#include "race_hit_step.h"
 #include "race_car_tick.h"
 #include "race_recovery_update.h"
 #include "race_hud_abi.hpp"
-#include "race_arena_abi.hpp"
+#include "race_sfx.h"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -1286,7 +1284,7 @@ private:
     }
 
     void queue_race_music_notice() {
-        xtr::queue_race_notice(cpu_, race_effect_memory());
+        xtr_hit_queue_notice(&cpu_, race_effect_memory());
         if (race_music_.playing)
             xtr_music_seek(&race_music_, runtime_.read8(0x9202b1));
     }
@@ -2616,6 +2614,19 @@ private:
                 return static_cast<Frontend*>(context)->track_memory(address, bytes);
             },
             0x8e2d7c, runtime_.read32(0x8e154a), 0x8e38bc,
+        };
+    }
+
+    XtrHitHooks race_hit_hooks() {
+        return {
+            this,
+            [](void* context, XtrCallbackState*, u32 entry, u32 continuation) {
+                static_cast<Frontend*>(context)->race_phase(entry, continuation);
+                return true;
+            },
+            [](void* context, XtrCallbackState*, XtrEffectMemory) {
+                static_cast<Frontend*>(context)->queue_race_music_notice();
+            },
         };
     }
 
@@ -4276,35 +4287,34 @@ private:
             if (!xtr_weapon_step(&cpu_, race_effect_memory(), cpu_.pc))
                 throw FatalError{"invalid XTR weapon state", cpu_.pc};
             return true;
-        case xtr::track_contact_start: case xtr::track_contact_resume: {
+        case XTR_HIT_PROP_SCAN: case XTR_HIT_PROP_RESUME: {
             unsigned glances;
-            const auto result = xtr::scan_track_contact(cpu_, race_effect_memory(), trace_contacts_ ? &glances : nullptr);
-            if (result == XTR_TRACK_UNDERSIDE_CRASH) {
-                if (trace_contacts_) ++track_underside_crashes_;
-                cpu_.pc = pop_data32(runtime_, cpu_);
+            const auto result = xtr_hit_scan_props(&cpu_, race_effect_memory(), trace_contacts_ ? &glances : nullptr);
+            if (trace_contacts_) {
+                track_underside_crashes_ += result == XTR_TRACK_UNDERSIDE_CRASH;
+                track_glances_ += glances;
             }
-            if (trace_contacts_) track_glances_ += glances;
             return true;
         }
-        case xtr::track_contact_response: {
+        case XTR_HIT_PROP_RESPONSE: {
             XtrTrackResponseKind observed;
-            if (!xtr::respond_to_track_contact(cpu_, race_effect_memory(), trace_contacts_ ? &observed : nullptr))
+            if (!xtr_hit_prop_response(&cpu_, race_effect_memory(), trace_contacts_ ? &observed : nullptr))
                 throw FatalError{"invalid XTR course object response", cpu_.pc};
             if (trace_contacts_) ++track_contacts_[observed];
             return true;
         }
-        case 0x9145c4: case 0x9145ce: case 0x914618:
-            if (!xtr::primary_item_contact(cpu_, race_effect_memory(), cpu_.pc))
+        case XTR_HIT_PRIMARY_BEGIN: case XTR_HIT_PRIMARY_SCAN: case XTR_HIT_PRIMARY_RESUME:
+            if (!xtr_hit_scan_primary(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR primary contact list", cpu_.pc};
             return true;
-        case 0x914666: case 0x914702: case 0x91479e: case 0x9147e8: case 0x91486a: case 0x914906:
-            if (!xtr::primary_item_response(cpu_, race_effect_memory(), cpu_.pc,
-                                           [&](u32 entry, u32 continuation) { race_phase(entry, continuation); },
-                                           [&](auto&, auto) { queue_race_music_notice(); }))
+        case 0x914666: case 0x914702: case 0x91479e: case 0x9147e8: case 0x91486a: case 0x914906: {
+            const auto hooks = race_hit_hooks();
+            if (xtr_hit_primary_response(&cpu_, race_effect_memory(), &hooks) != XTR_HIT_OK)
                 throw FatalError{"invalid XTR primary item response", cpu_.pc};
             return true;
-        case 0x914a1e:
-            if (!xtr::raise_primary_debris(cpu_, race_effect_memory()))
+        }
+        case XTR_HIT_PRIMARY_DEBRIS:
+            if (!xtr_hit_raise_debris(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR primary debris list", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
@@ -4312,29 +4322,27 @@ private:
             queue_race_music_notice();
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x9134a0: {
+        case XTR_HIT_ARENA_FINISH: {
             bool completed;
-            if (!xtr::finish_arena(cpu_, race_effect_memory(), completed))
+            if (!xtr_hit_finish_arena(&cpu_, race_effect_memory(), &completed))
                 throw FatalError{"invalid XTR arena finish layout", cpu_.pc};
             if (completed && trace_standings_) ++progress_stats_.standings;
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         }
-        case 0x913e20: case 0x913f36: {
-            const bool self_higher = cpu_.pc == 0x913f36;
-            xtr::credit_arena_car_contact(cpu_, race_effect_memory(), self_higher,
-                                          [&](u32 entry, u32 continuation) { race_phase(entry, continuation); },
-                                          [&](auto&, auto) { queue_race_music_notice(); });
-            cpu_.pc = self_higher ? 0x9141a4 : pop_data32(runtime_, cpu_);
+        case XTR_HIT_PEER_CREDIT: case XTR_HIT_SELF_CREDIT: {
+            const auto hooks = race_hit_hooks();
+            if (xtr_hit_airborne_credit(&cpu_, race_effect_memory(), &hooks) != XTR_HIT_OK)
+                throw FatalError{"invalid XTR arena collision credit", cpu_.pc};
             return true;
         }
         case 0x91cb38:
-            if (!xtr::clear_race_notice_strip(cpu_, race_effect_memory()))
+            if (!xtr_hit_clear_notice(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR notice strip", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91b634:
-            if (!xtr::update_race_edge_markers(cpu_, race_effect_memory()))
+            if (!xtr_hit_update_edge(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR race edge markers", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;

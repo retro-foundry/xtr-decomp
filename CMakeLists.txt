@@ -39,7 +39,7 @@ add_library(xtr_race_rules STATIC
     src/race_sprite_view.c src/race_sprite_art.c src/race_standings.c src/race_checkpoints.c
     src/race_results.c src/race_progress.c src/race_export.c src/race_setup.c src/race_heap.c src/race_lifecycle.c src/race_field.c src/race_loop.c
     src/race_palette.c src/race_object_motion.c src/race_effects.c src/race_projectile_pool.c
-    src/race_items.c src/race_weapon_step.c src/race_item_contact.c src/race_arena.c src/race_track_contact.c)
+    src/race_items.c src/race_weapon_step.c src/race_item_contact.c src/race_hit_step.c src/race_arena.c src/race_track_contact.c)
 target_compile_features(xtr_race_rules PUBLIC c_std_11)
 target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c

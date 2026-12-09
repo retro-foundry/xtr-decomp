@@ -1,6 +1,10 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
-#include "race_arena_abi.hpp"
+#include "native_frame_oracle.hpp"
+#include "race_arena.h"
+#include "race_standings.h"
+#include "race_hit_step.h"
+#include "race_ram.h"
 #include "race_results.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
@@ -155,7 +159,9 @@ void check_finish(Fixture& original, Fixture& native) {
                         auto actual = fixture_cpu(0x9134a0, sample), expect = actual;
                         original.run_original(expect);
                         bool completed;
-                        check(xtr::finish_arena(actual, native.memory, completed), "Native finish rejected a valid arena");
+                        check(run_native_frame(actual, [&](auto* frame) {
+                            return xtr_hit_finish_arena(frame, native.memory, &completed);
+                        }), "Native finish rejected a valid arena");
                         compare_memory(original, native, sample);
                         compare_abi(expect, actual, 0x9134a0, sample++);
                         check(completed == !finish_state, "Arena finish was accepted twice or refused prematurely");
@@ -192,7 +198,7 @@ void check_helpers(Fixture& original, Fixture& native) {
                         for (auto* fixture : {&original, &native})
                             fixture->ram.write16(interval, refresh == 0 ? 0 : 1);
                         auto actual = fixture_cpu(entry, sample);
-                        xtr::effect_word(actual.d[7], static_cast<u16>(sample % count));
+                        xtr_callback_word(&actual.d[7], static_cast<u16>(sample % count));
                         auto expect = actual;
                         original.run_original(expect);
                         if (entry == 0x917c0c) {
@@ -205,10 +211,14 @@ void check_helpers(Fixture& original, Fixture& native) {
                                 ++published;
                             }
                         } else if (entry == 0x91b634) {
-                            check(xtr::update_race_edge_markers(actual, native.memory), "Native edge marker refused a valid view");
+                            check(run_native_frame(actual, [&](auto* frame) {
+                                return xtr_hit_update_edge(frame, native.memory);
+                            }), "Native edge marker refused a valid view");
                             compare_abi(expect, actual, entry, sample);
                         } else {
-                            check(xtr::clear_race_notice_strip(actual, native.memory), "Native strip clear refused a valid view");
+                            check(run_native_frame(actual, [&](auto* frame) {
+                                return xtr_hit_clear_notice(frame, native.memory);
+                            }), "Native strip clear refused a valid view");
                             compare_abi(expect, actual, entry, sample);
                         }
                         compare_memory(original, native, sample++);
@@ -252,15 +262,26 @@ void check_car_credit(Fixture& original, Fixture& native) {
                     original.run_original(expect, !self_higher, end);
 
                     if (!self_higher) native.runtime.push32(actual, end);
-                    xtr::credit_arena_car_contact(actual, native.memory, self_higher, [&](u32 function, u32 ret) {
-                        check(function == 0x9134a0, "Unexpected arena credit callback");
-                        native.runtime.push32(actual, ret);
-                        bool complete;
-                        check(xtr::finish_arena(actual, native.memory, complete), "Native credit finish rejected a valid arena");
-                        check(complete == (scenario == win), "Native credit finish accepted the wrong hit");
-                        actual.pc = native.runtime.pop32(actual);
-                    });
-                    actual.pc = self_higher ? end : native.runtime.pop32(actual);
+                    struct CreditProbe { XtrEffectMemory memory; bool win; } probe{native.memory, scenario == win};
+                    const XtrHitHooks hooks{
+                        &probe,
+                        [](void* context, XtrCallbackState* frame, u32 function, u32 ret) {
+                            const auto& p = *static_cast<CreditProbe*>(context);
+                            check(function == XTR_HIT_ARENA_FINISH, "Unexpected arena credit callback");
+                            frame->a[7] -= 4;
+                            xtr_ram_write32(p.memory, frame->a[7], ret);
+                            bool complete;
+                            check(xtr_hit_finish_arena(frame, p.memory, &complete), "Native credit finish rejected a valid arena");
+                            check(complete == p.win, "Native credit finish accepted the wrong hit");
+                            frame->pc = xtr_ram_read32(p.memory, frame->a[7]);
+                            frame->a[7] += 4;
+                            return true;
+                        },
+                        nullptr,
+                    };
+                    check(run_native_frame(actual, [&](auto* frame) {
+                        return xtr_hit_airborne_credit(frame, native.memory, &hooks);
+                    }) == XTR_HIT_OK, "Native credit did not finish");
                     check(actual.pc == expect.pc, "Arena contact continued to the wrong address");
                     compare_memory(original, native, sample);
                     compare_abi(expect, actual, entry, sample++);

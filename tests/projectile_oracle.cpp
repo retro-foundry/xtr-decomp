@@ -5,7 +5,8 @@
 #include "race_effects.h"
 #include "race_weapon_step.h"
 #include "race_vehicle_contact.h"
-#include "race_item_contact_abi.hpp"
+#include "race_hit_step.h"
+#include "race_projectile_pool.h"
 #include "amiga_recomp/fragment_68020.hpp"
 #include "amiga_recomp/runtime.hpp"
 
@@ -81,7 +82,11 @@ struct Fixture {
                 return frame->pc == 0x11200;
             });
         case 0x91fd88:
-            xtr::queue_race_notice(cpu, memory);
+            {
+                auto frame = to_native_frame(cpu);
+                xtr_hit_queue_notice(&frame, memory);
+                from_native_frame(cpu, frame);
+            }
             return true;
         case moving_impact:
             return run_native_frame(cpu, [&](auto* frame) { return xtr_projectile_land(frame, memory); });

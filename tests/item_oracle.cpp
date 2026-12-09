@@ -3,7 +3,7 @@
 #include "race_driving.h"
 #include "program_image.hpp"
 #include "race_weapon_step.h"
-#include "race_item_contact_abi.hpp"
+#include "race_hit_step.h"
 #include "race_random.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
@@ -116,7 +116,7 @@ void compare(Fixture& original, Fixture& native, u32 entry, unsigned sample, u16
     expected.a[4] = car;
     expected.a[5] = primary;
     expected.a[7] = stack;
-    xtr::effect_word(expected.d[3], item);
+    xtr_callback_word(&expected.d[3], item);
     expected.d[6] = (expected.d[6] & 0xffffff00u) | input;
     expected.set_ccr(static_cast<u8>(sample & 31u));
     M68kState actual = expected;
@@ -432,14 +432,15 @@ void check_primary_contact(Fixture& original, Fixture& native) {
                     actual.a[3] = sample % 2 ? 12 : 15;
                     actual.a[4] = car;
                     actual.a[7] = stack;
-                    xtr::effect_word(actual.d[2], car_x);
-                    xtr::effect_word(actual.d[3], car_z);
-                    xtr::effect_word(actual.d[4], 25);
-                    xtr::effect_word(actual.d[7], setup == 7 ? 1 : 0);
+                    xtr_callback_word(&actual.d[2], car_x);
+                    xtr_callback_word(&actual.d[3], car_z);
+                    xtr_callback_word(&actual.d[4], 25);
+                    xtr_callback_word(&actual.d[7], setup == 7 ? 1 : 0);
                     actual.set_ccr(static_cast<u8>(sample & 31u));
                     M68kState expect = actual;
                     run_original_contact(original, expect);
-                    check(xtr::primary_item_contact(actual, native.memory, entry), "Native scan rejected a valid fixture");
+                    check(run_native_frame(actual, [&](auto* frame) { return xtr_hit_scan_primary(frame, native.memory); }),
+                          "Native scan rejected a valid fixture");
                     if (expect.pc != actual.pc || expect.ccr() != actual.ccr()) {
                         std::fprintf(stderr, "Primary scan %06x setup %u art %u PC/CCR %06x/%02x, expected %06x/%02x\n",
                                      entry, setup, width, actual.pc, actual.ccr(), expect.pc, expect.ccr());
@@ -452,7 +453,7 @@ void check_primary_contact(Fixture& original, Fixture& native) {
                         throw std::runtime_error("Primary scan registers differ");
                     }
                     ++sample;
-                    if (expect.pc == xtr::item_contact_end) ++miss;
+                    if (expect.pc == XTR_HIT_CONTACT_END) ++miss;
                     else {
                         ++hit;
                         resumed += entry == 0x914618;
@@ -472,7 +473,6 @@ enum HitScenario {
     WIN_LOCKED, WIN_OPEN, WRAP_TOTAL, HIT_SCENARIOS,
 };
 
-struct OpenArenaFinish {};
 
 void initialize_item_response(Fixture& fixture, u32 entry, unsigned sample, HitScenario scenario, bool full) {
     fixture.initialize(sample, 1);
@@ -512,7 +512,7 @@ void initialize_item_response(Fixture& fixture, u32 entry, unsigned sample, HitS
 
 bool run_original_item_response(Fixture& fixture, M68kState& cpu, bool open) {
     for (unsigned i = 0; i < 1536; ++i) {
-        if (cpu.pc == xtr::item_contact_end || cpu.pc == 0x914618) return false;
+        if (cpu.pc == XTR_HIT_CONTACT_END || cpu.pc == 0x914618) return false;
         if (open && cpu.pc == 0x9134a0) return true;
         fixture.runtime.step_block(cpu);
     }
@@ -540,23 +540,31 @@ void check_item_responses(Fixture& original, Fixture& native) {
                 M68kState expect = actual;
                 const bool open = scenario == WIN_OPEN;
                 const bool expected_finish = run_original_item_response(original, expect, open);
-                bool actual_finish = false;
-                try {
-                    const bool valid = xtr::primary_item_response(actual, native.memory, entry, [&](u32 function, u32 ret) {
-                        native.runtime.push32(actual, ret);
-                        actual.pc = function;
-                        if (open && function == 0x9134a0) throw OpenArenaFinish{};
-                        for (unsigned i = 0; i < 64 && actual.pc != ret; ++i) native.runtime.step_block(actual);
-                        check(actual.pc == ret, "Native item response callback did not return");
-                    });
-                    if (!valid) {
-                        std::fprintf(stderr, "Item response %06x scenario %u rejected full=%u\n", entry, s, full ? 1u : 0u);
-                        throw std::runtime_error("Native item response rejected a valid fixture");
-                    }
-                } catch (const OpenArenaFinish&) {
-                    actual_finish = true;
-                }
-                check(expected_finish == actual_finish, "Open arena finish handoff differed");
+                struct FinishProbe { Fixture& fixture; bool open; } probe{native, open};
+                const XtrHitHooks hooks{
+                    &probe,
+                    [](void* context, XtrCallbackState* frame, u32 function, u32 ret) {
+                        const auto& p = *static_cast<FinishProbe*>(context);
+                        auto active = M68kState{};
+                        from_native_frame(active, *frame);
+                        p.fixture.runtime.push32(active, ret);
+                        active.pc = function;
+                        const bool entered = p.open && function == XTR_HIT_ARENA_FINISH;
+                        if (!entered) {
+                            for (unsigned i = 0; i < 64 && active.pc != ret; ++i)
+                                p.fixture.runtime.step_block(active);
+                            check(active.pc == ret, "Native item response callback did not return");
+                        }
+                        *frame = to_native_frame(active);
+                        return !entered;
+                    },
+                    nullptr,
+                };
+                const auto result = run_native_frame(actual, [&](auto* frame) {
+                    return xtr_hit_primary_response(frame, native.memory, &hooks);
+                });
+                check(result != XTR_HIT_INVALID, "Native item response rejected a valid fixture");
+                check(expected_finish == (result == XTR_HIT_HANDOFF), "Open arena finish handoff differed");
                 const std::array regions{
                     std::pair{primary, transient_last + 2 - primary}, std::pair{car, 4u * 0xe2},
                     std::pair{seed, 4u}, std::pair{cue, 2u}, std::pair{notice_address, 12u},
@@ -580,7 +588,7 @@ void check_item_responses(Fixture& original, Fixture& native) {
                                  entry, s, actual.pc, actual.ccr(), expect.pc, expect.ccr());
                     throw std::runtime_error("Item response continuation differs");
                 }
-                if (actual_finish)
+                if (result == XTR_HIT_HANDOFF)
                     check(original.ram.read32(expect.a[7]) == native.ram.read32(actual.a[7]),
                           "Arena finish return address differs");
                 ++sample;
