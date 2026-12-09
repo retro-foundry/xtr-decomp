@@ -86,6 +86,57 @@ inline bool fire_item_volley(M68kState& cpu, XtrEffectMemory memory, unsigned it
     return true;
 }
 
+inline bool fire_single_item(M68kState& cpu, XtrEffectMemory memory, unsigned item) {
+    XtrSingleItem shot{};
+    if (!xtr_fire_single_item(memory, cpu.a[4], item, &shot)) return false;
+    effect_word(cpu.d[6], static_cast<u16>(item));
+    apply_projectile_launch(cpu, memory, shot.launch);
+    cpu.pc = item_steering;
+    if (shot.launch.full) return true;
+
+    if (shot.allocation.slot) apply_projectile_allocation(cpu, memory, shot.allocation);
+    switch (item) {
+    case 9:
+        cpu.x = 1; // Two item-ID negations, with no projectile allocation after them.
+        [[fallthrough]];
+    case 17:
+        sem::logic_flags<32>(cpu, shot.art);
+        break;
+    case 4: case 15: {
+        effect_word(cpu.d[5], shot.shot_speed);
+        const auto turned = sem::sub<16>(cpu, shot.launch.heading, 360);
+        if (turned & 0x8000u) sem::add<16>(cpu, turned, 720);
+        break;
+    }
+    case 13:
+        effect_word(cpu.d[5], shot.shot_speed);
+        sem::add<16>(cpu, static_cast<u16>(shot.shot_speed - 25), 25);
+        sem::logic_flags16(cpu, shot.shot_speed);
+        break;
+    case 2: case 12:
+        if (shot.race_mode & 0x8000u) {
+            cpu.d[0] = shot.waypoint;
+            cpu.d[4] = arecomp::sign_extend_16(cpu.d[4]);
+            cpu.d[5] = arecomp::sign_extend_16(cpu.d[5]);
+            cpu.x = shot.draw_range != 1;
+        } else {
+            effect_word(cpu.d[2], shot.waypoint);
+        }
+        if (item == 12) {
+            sem::logic_flags16(cpu, shot.waypoint);
+            break;
+        }
+        [[fallthrough]];
+    case 1:
+        if (shot.race_mode & 0x8000u) sem::sub<16>(cpu, shot.speed, 3040);
+        else sem::logic_flags16(cpu, shot.race_mode);
+        break;
+    default:
+        return false;
+    }
+    return true;
+}
+
 inline bool start_timed_item(M68kState& cpu, XtrEffectMemory memory, unsigned item) {
     XtrTimedItem effect{};
     effect_word(cpu.d[6], static_cast<u16>(item));

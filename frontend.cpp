@@ -4357,6 +4357,11 @@ private:
                 throw FatalError{"invalid XTR item volley", cpu_.pc};
             return true;
         }
+        case 0x91597a: case 0x915ae6: case 0x9156e6: case 0x915b86:
+        case 0x915bc0: case 0x91576a: case 0x9158f6: case 0x915df8:
+            if (!xtr::fire_single_item(cpu_, race_effect_memory(), static_cast<u16>(cpu_.d[3])))
+                throw FatalError{"invalid XTR single item launch", cpu_.pc};
+            return true;
         case 0x9160c0: case 0x916082: case 0x916130: {
             const unsigned item = cpu_.pc == 0x9160c0 ? 5 : cpu_.pc == 0x916082 ? 6 : 8;
             if (!xtr::start_timed_item(cpu_, race_effect_memory(), item))

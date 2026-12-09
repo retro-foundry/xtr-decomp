@@ -35,6 +35,16 @@ typedef struct {
 bool xtr_fire_item_volley(XtrEffectMemory memory, uint32_t car, unsigned item, XtrItemVolley *volley);
 
 typedef struct {
+    XtrProjectileLaunch launch;
+    XtrProjectileAllocation allocation;
+    uint32_t art;
+    uint16_t speed, shot_speed, race_mode, waypoint, draw_range;
+} XtrSingleItem;
+
+/* Launch or place one object. Kind 9 owns a sprite but no projectile slot. */
+bool xtr_fire_single_item(XtrEffectMemory memory, uint32_t car, unsigned item, XtrSingleItem *shot);
+
+typedef struct {
     XtrProjectileAllocation allocation;
     uint32_t field;
     uint16_t speed;

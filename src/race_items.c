@@ -4,13 +4,15 @@
 enum {
     CAR_MODE = 4, CAR_MODE_HEIGHT = 6, CAR_Y_VELOCITY = 8, CAR_BOUNCE = 10,
     CAR_STATE = 0x20, CAR_TIMER = 0x22, CAR_ROLLS = 0x24, CAR_FINAL_ROLL = 0x26,
-    CAR_ITEM = 0x2c, CAR_ID = 0x32, CAR_HANDLING = 0x40, CAR_SPEED = 0x64, CAR_CUE = 0xb4,
+    CAR_LINKED_ITEM = 0x28, CAR_ITEM = 0x2c, CAR_ID = 0x32, CAR_HANDLING = 0x40,
+    CAR_SPEED = 0x64, CAR_WAYPOINT = 0xae, CAR_CUE = 0xb4,
     CAR_DECK = 0xba, CAR_BYTES = 0xbe, CAR_BASE = 0x8e16da, CAR_STRIDE = 0xe2,
     ROLL_TABLE = 0x903afa, ITEM_DISPATCH = 0x9161e2, DECK_SIZE = 39, ITEM_STATES = 25,
-    GAME_RNG = 0x91cd88, GLOBAL_CUE = 0x9202b0, FIELD = 0x8e14b6,
+    GAME_RNG = 0x91cd88, GLOBAL_CUE = 0x9202b0, FIELD = 0x8e14b6, RACE_MODE = 0x8e1540,
     MARKER_OWNER = 0x903b1a, MARKER_CLOCK = 0x903b1c,
     ITEM_ROLLING = 22, ITEM_BLINKING = 24,
-    SHOT_SPEED = 8, SHOT_HEADING = 10, SHOT_Y_VELOCITY = 12, SHOT_Y = 24, SHOT_LIFE = 28,
+    SHOT_SPEED = 8, SHOT_HEADING = 10, SHOT_Y_VELOCITY = 12, SHOT_WAYPOINT = 12,
+    SHOT_Y = 24, SHOT_CLOSEST = 24, SHOT_LIFE = 28,
     SPRITE_KIND = 0, SPRITE_HEIGHT = 6, SPRITE_ART = 8, SPRITE_PROJECTILE = 12,
 };
 
@@ -139,6 +141,19 @@ static void consume_item(uint8_t *car, unsigned item)
     set_word(car + CAR_ITEM, (uint16_t)(0u - item));
 }
 
+static uint16_t scaled_shot_speed(uint16_t speed, bool absolute)
+{
+    uint16_t scaled = (uint16_t)((speed >> 6) | ((speed & 0x8000u) ? 0xfc00u : 0));
+    if (absolute && (scaled & 0x8000u)) scaled = (uint16_t)(0u - scaled);
+    return (uint16_t)(scaled + 25u);
+}
+
+static uint16_t offset_heading(uint16_t heading, uint16_t offset)
+{
+    const uint16_t turned = (uint16_t)(heading - offset);
+    return turned & 0x8000u ? (uint16_t)(turned + 720u) : turned;
+}
+
 bool xtr_fire_item_volley(XtrEffectMemory memory, uint32_t address, unsigned item, XtrItemVolley *volley)
 {
     /* The 4-way and wide volleys stop on the first refusal, keeping shots
@@ -182,9 +197,7 @@ bool xtr_fire_item_volley(XtrEffectMemory memory, uint32_t address, unsigned ite
         set_word(sprite + SPRITE_HEIGHT, ballistic ? 20 : 18);
         set_long(sprite + SPRITE_ART, ballistic ? 0x9053c2 : 0x90756a);
         if (ballistic) {
-            const uint16_t speed = word(car + CAR_SPEED);
-            const uint16_t scaled = (uint16_t)((speed >> 6) | ((speed & 0x8000u) ? 0xfc00u : 0));
-            volley->shot_speed = (uint16_t)(scaled + 25u);
+            volley->shot_speed = scaled_shot_speed(word(car + CAR_SPEED), false);
             set_word(shot + SHOT_Y_VELOCITY, 560);
             set_word(shot + SHOT_Y, 2560);
             set_word(shot + SHOT_SPEED, volley->shot_speed);
@@ -193,9 +206,91 @@ bool xtr_fire_item_volley(XtrEffectMemory memory, uint32_t address, unsigned ite
         volley->heading_offset = item == 7 ? quadrant[i] : spread[i];
         const uint16_t turned = (uint16_t)(volley->heading_before - volley->heading_offset);
         volley->wrapped = (turned & 0x8000u) != 0;
-        volley->heading_after = volley->wrapped ? (uint16_t)(turned + 720u) : turned;
+        volley->heading_after = offset_heading(volley->heading_before, volley->heading_offset);
         if (volley->heading_offset) set_word(shot + SHOT_HEADING, volley->heading_after);
         ++volley->fired;
+    }
+    return true;
+}
+
+bool xtr_fire_single_item(XtrEffectMemory memory, uint32_t address, unsigned item, XtrSingleItem *result)
+{
+    /* Per-item initial records from the Fire handlers. Some placed
+     * objects hold the owner in their sprite link instead of a slot. */
+    static const struct {
+        uint16_t life, height, rise;
+        uint32_t art;
+        uint8_t cue;
+        bool forward, car_link, global_cue;
+    } types[18] = {
+        [1]  = {400,   18,   0, 0x906b52, 15, true,  false, true},
+        [2]  = {32000, 18,   0, 0x906b52, 15, true,  false, true},
+        [4]  = {30000, 20, 910, 0x90551e, 19, false, true,  true},
+        [9]  = {0,      0,   0, 0x9075fa,  5, false, true,  false},
+        [12] = {32000,  0,   0, 0x905602,  8, true,  false, true},
+        [13] = {30000, 20, 560, 0x9053c2, 16, true,  false, true},
+        [15] = {30000, 20, 560, 0x905470, 16, false, false, true},
+        [17] = {32000,  0,   0, 0x9076b4,  5, false, false, false},
+    };
+    if (item >= sizeof types / sizeof *types || !types[item].art) return false;
+    *result = (XtrSingleItem){.art = types[item].art};
+    if (!xtr_launch_projectile_sprite(memory, address, types[item].forward, &result->launch))
+        return false;
+    if (result->launch.full) return true;
+
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    if (item == 17) set_word(car + CAR_ITEM, 0xffef);
+    else consume_item(car, item);
+    if (types[item].life &&
+        !xtr_allocate_projectile(memory, address, result->launch.sprite, (uint16_t)item,
+                                 result->launch.heading, &result->allocation))
+        return false;
+
+    car[CAR_CUE] = types[item].cue;
+    if (types[item].global_cue)
+        *span(memory, GLOBAL_CUE, 1) = types[item].cue;
+    uint8_t *sprite = span(memory, result->launch.sprite, XTR_EFFECT_OBJECT_BYTES);
+    set_word(sprite + SPRITE_KIND, (uint16_t)item);
+    set_long(sprite + SPRITE_PROJECTILE, types[item].car_link ? address : result->allocation.slot);
+    set_long(sprite + SPRITE_ART, result->art);
+    if (item == 9) return true;
+
+    uint8_t *shot = span(memory, result->allocation.slot, XTR_PROJECTILE_BYTES);
+    set_word(sprite + SPRITE_HEIGHT, types[item].height);
+    set_word(shot + SHOT_LIFE, types[item].life);
+    if (types[item].rise) {
+        set_word(shot + SHOT_Y_VELOCITY, types[item].rise);
+        set_word(shot + SHOT_Y, 2560);
+        result->shot_speed = scaled_shot_speed(word(car + CAR_SPEED), item != 13);
+        set_word(shot + SHOT_SPEED, result->shot_speed);
+        if (item != 13)
+            set_word(shot + SHOT_HEADING, offset_heading(result->launch.heading, 360));
+    }
+    result->race_mode = word(span(memory, RACE_MODE, 2));
+    if (item == 2 || item == 12) {
+        /* The closest approach starts at -1, not the sentinel used
+         * after crossing the first waypoint. */
+        set_long(shot + SHOT_CLOSEST, UINT32_MAX);
+        if (result->race_mode & 0x8000u) {
+            uint8_t *seed = span(memory, GAME_RNG, 4);
+            uint32_t state = longword(seed);
+            result->draw_range = (uint16_t)(word(span(memory, 0x8e1f9e, 2)) - 1u);
+            result->waypoint = xtr_race_random(&state, result->draw_range);
+            set_long(seed, state);
+        } else {
+            result->waypoint = word(car + CAR_WAYPOINT);
+        }
+        set_word(shot + SHOT_WAYPOINT, result->waypoint);
+    }
+    if (item == 1 || item == 2) {
+        result->speed = word(car + CAR_SPEED);
+        if (result->race_mode & 0x8000u)
+            set_word(car + CAR_SPEED, (uint16_t)(result->speed - 3040u));
+    }
+    if (item == 17) {
+        set_word(car + CAR_STATE, 18);
+        set_long(car + CAR_TIMER, longword(span(memory, FIELD, 4)));
+        set_long(car + CAR_LINKED_ITEM, result->allocation.slot);
     }
     return true;
 }

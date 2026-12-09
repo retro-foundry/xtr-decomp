@@ -37,20 +37,23 @@ The held slot selects the icon while rolling and when ready. After use,
 the original field phase controls the activated icon's blink.
 
 The pickup roll, Fire dispatch and several activation arms use C in
-`src/race_items.c`. These include timed effects 5, 6 and 8, the jump
-and held marker, and the 4-way, 3-shot and ballistic volleys. A volley
-retains shots already fired if the next primary sprite reservation fails.
-The other activation arms and collision responses still run statically
-translated. The arena impact route can call the existing native standings
-sort.
+`src/race_items.c`. These include timed effects, jump and held marker,
+straight and ballistic launches, waypoint initialization, placed
+objects and volleys. A volley retains shots already fired if the next
+primary sprite reservation fails. The homing launch, planted object's
+detonation and collision responses still run statically translated.
+The arena impact route can call the existing native standings sort.
 Verification matched the held icon's visible
 pixels against the original and exercised pickups on Road Circuit,
 Tropical Islands and Floating City, and a Season Race boost.
 
-The original-code item test matched 2,640 selection steps and 720
-activation steps, including repeated draws, partial volleys and
-capacity refusals. Road pickup, Season boost and Cup protection
-windows matched 5,057, 3,609 and 1,849 artifacts with PCM.
+The original-code item test matched 2,640 selections and 1,296
+activations, including repeated draws, partial volleys, capacity
+refusals, waypoint launches and placements. Road pickup, Season
+boost and Cup protection windows matched 5,057, 3,609 and 1,849
+artifacts with PCM. The Tropical Islands waypoint and Floating City
+planted-object replays matched another 2,929 and 1,689 artifacts
+with live projectiles required.
 
 Projectile scheduling, sprite and slot allocation, movement, expiry
 and moving ballistic landings also use C. The guided and ballistic

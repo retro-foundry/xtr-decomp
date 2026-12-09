@@ -385,6 +385,13 @@ entries = [0x915646, 0x9157da, 0x915c3e, 0x915d36, 0x91601c, 0x91603e, 0x916082,
            0x9160c0, 0x9160f0, 0x916130, 0x916162, 0x9161be, 0x916246]
 
 [[lift]]
+name = "single-shot, waypoint and placed-item activation"
+source = "src/race_items.c"
+spans = [{start = 0x9156e6, end = 0x9157da}, {start = 0x9158f6, end = 0x9159dc},
+         {start = 0x915ae6, end = 0x915c3e}, {start = 0x915df8, end = 0x915e44}]
+entries = [0x9156e6, 0x91576a, 0x9158f6, 0x91597a, 0x915ae6, 0x915b86, 0x915bc0, 0x915df8]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

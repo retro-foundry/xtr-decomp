@@ -57,6 +57,9 @@ struct Fixture {
         ram.write16(car + 0x7e, 37);
         write_ram16_68020(runtime, car + 0x5d, static_cast<u16>((sample * 143 % 720) * 4));
         ram.write32(field, 2000);
+        ram.write16(0x8e1540, sample % 2 ? 0x8000 : 0);
+        ram.write16(0x8e1f9e, static_cast<u16>(sample % 9 + 1));
+        ram.write16(car + 0xae, static_cast<u16>(sample % 11));
         ram.write32(seed, 0x4b62b32au + 11121u * sample);
         ram.write8(cue, 0xa8);
         ram.write32(scratch, 0x10940018);
@@ -96,6 +99,9 @@ struct Fixture {
         case 0x915d36: return xtr::fire_item_volley(cpu, memory, 16);
         case 0x9157da: return xtr::fire_item_volley(cpu, memory, 19);
         case 0x916162: return xtr::fire_item_volley(cpu, memory, 20);
+        case 0x91597a: case 0x915ae6: case 0x9156e6: case 0x915b86:
+        case 0x915bc0: case 0x91576a: case 0x9158f6: case 0x915df8:
+            return xtr::fire_single_item(cpu, memory, static_cast<u16>(cpu.d[3]));
         case 0x9160c0: return xtr::start_timed_item(cpu, memory, 5);
         case 0x916082: return xtr::start_timed_item(cpu, memory, 6);
         case 0x916130: return xtr::start_timed_item(cpu, memory, 8);
@@ -179,8 +185,8 @@ void check_selection(Fixture& original, Fixture& native) {
 }
 
 void check_activation(Fixture& original, Fixture& native) {
-    unsigned sample = 0, partial = 0, refused = 0, shots_fired = 0;
-    for (const unsigned item : {5, 6, 7, 8, 10, 14, 16, 19, 20, 23})
+    unsigned sample = 0, partial = 0, refused = 0, shots_fired = 0, placed = 0, waypoint = 0;
+    for (const unsigned item : {1, 2, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 19, 20, 23})
         for (const unsigned sprites : {0, 36, 37, 38, 39, 40})
             for (const u32 old_clock : {1949u, 1950u, 1951u, 1999u, 2000u, 0xffffffffu})
                 for (const u16 mode : {0, 12}) {
@@ -198,10 +204,22 @@ void check_activation(Fixture& original, Fixture& native) {
                         partial += count && count < (item == 7 ? 4 : 3);
                         shots_fired += count;
                     }
+                    if (sprites < 40 && (item == 2 || item == 12)) {
+                        check(original.ram.read32(shots + sprites * XTR_PROJECTILE_BYTES + 24) == 0xffffffffu,
+                              "Waypoint launch missed its initial distance");
+                        ++waypoint;
+                    }
+                    if (sprites < 40 && (item == 9 || item == 17)) {
+                        check(original.ram.read16(primary + sprites * XTR_EFFECT_OBJECT_BYTES) == item,
+                              "Placed item was not initialized");
+                        ++placed;
+                    }
                 }
     check(shots_fired && refused && partial, "Volley cases missed a successful, partial or refused shot");
     std::printf("%u activation steps matched (%u volley shots, %u partial, %u refused)\n",
                 sample, shots_fired, partial, refused);
+    check(placed && waypoint, "Single-item cases missed placement or waypoint initialization");
+    std::printf("%u waypoint launches and %u placements matched\n", waypoint, placed);
 }
 }
 
