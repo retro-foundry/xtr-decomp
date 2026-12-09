@@ -51,6 +51,57 @@ static int32_t signed_word(uint16_t value)
     return value & 0x8000u ? (int32_t)value - 65536 : value;
 }
 
+static uint32_t option_text(uint32_t base, uint16_t value)
+{
+    const int32_t mode = signed_word(value);
+    return mode < 0 ? base - 32 : mode > 0 ? base + 32 : base;
+}
+
+void xtr_pause_display_cells(XtrPauseDisplay display, XtrPauseTextByte read, const void *context,
+                             uint8_t out[XTR_PAUSE_ROWS][XTR_PAUSE_COLUMNS])
+{
+    memset(out, 0, XTR_PAUSE_ROWS * XTR_PAUSE_COLUMNS);
+    if (!display.text) return;
+    for (unsigned row = 0; row < XTR_PAUSE_ROWS; ++row) {
+        uint32_t line = display.text + row * XTR_PAUSE_COLUMNS;
+        const char *replacement = NULL;
+        if (display.page == 1 && row == 6) replacement = "       SCREEN MODE : SDL3";
+        if (display.page == 2 && row >= 3 && row <= 6) {
+            static const char *const lines[] = {"     INTEGER PIXEL SCALING",
+                                               "     RESIZE THE SDL WINDOW", " ", " "};
+            replacement = lines[row - 3];
+        }
+        if (display.page == 3) {
+            switch (row) {
+            case 3: line = 0x91d814u + ((display.panorama & 0x8000u) ? 32u : 0u); break;
+            case 4: line = option_text(0x91d8b4, display.dust); break;
+            case 5:
+                if (display.race_type & 0x8000u) replacement = "     KILL DISPLAY UNAVAILABLE";
+                else line = option_text(0x91d914, display.laps);
+                break;
+            case 6: replacement = "      DITHERING: AMIGA ONLY"; break;
+            }
+        }
+        if (display.page == 4 && row >= 3 && row <= 6)
+            replacement = row == 3 ? "   SECOND CAMERA UNAVAILABLE" : " ";
+
+        for (unsigned col = 0; col < XTR_PAUSE_COLUMNS; ++col) {
+            uint8_t ch = replacement ? (uint8_t)(*replacement ? *replacement++ : ' ') : read(context, line + col);
+            if (display.page == 1 && row == 5) {
+                if (col == 19 || col == 20) {
+                    const unsigned fps = display.fps > 99 ? 99 : display.fps;
+                    ch = (uint8_t)('0' + (col == 19 ? fps / 10 : fps % 10));
+                } else if (col == 25 || col == 26) {
+                    const unsigned cap = display.frame_cap < 1 ? 1 : display.frame_cap > 5 ? 5 : display.frame_cap;
+                    ch = read(context, 0x91d808u + 2 * cap + col - 25);
+                }
+            }
+            if (!ch) return;
+            out[row][col] = ch;
+        }
+    }
+}
+
 uint8_t xtr_pause_stick(uint16_t joystick)
 {
     const bool right = (joystick & 2u) != 0;

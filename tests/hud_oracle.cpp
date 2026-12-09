@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "program_image.hpp"
 #include "race_hud_abi.hpp"
+#include "race_setup_abi.hpp"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <array>
@@ -147,6 +148,106 @@ void compare(Fixture& original, Fixture& native, const Example& e, unsigned seed
     compare_bytes(original, native, e, 0x8e1400, 0x160);
     compare_bytes(original, native, e, car_base, 9 * car_size + 2);
 }
+
+void compare_cpu(const M68kState& a, const M68kState& b, const char* name) {
+    if (a.pc != b.pc || a.ccr() != b.ccr()) {
+        std::fprintf(stderr, "%s PC/CCR expected %06x/%02x, got %06x/%02x\n", name, a.pc, a.ccr(), b.pc, b.ccr());
+        throw std::runtime_error("Race setup or summary condition code differs");
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        if (a.d[i] == b.d[i] && a.a[i] == b.a[i]) continue;
+        std::fprintf(stderr, "%s D/A%u expected %08x/%08x, got %08x/%08x\n", name, i, a.d[i], a.a[i], b.d[i], b.a[i]);
+        throw std::runtime_error("Race setup or summary register differs");
+    }
+}
+
+void verify_best_lap(Fixture& original, Fixture& native) {
+    constexpr u32 bytes = 6 * 1600;
+    unsigned count = 0;
+    for (const u16 mode : {0, 1, 0x8000, 0xffff})
+        for (const u16 ticks : {0, 1, 99, 100, 5999, 6000, 13337, 32767, 65535}) {
+            const Example sample{bool(mode & 0x8000u), false, false, mode, ticks, 1, 1, 0, 68, count};
+            for (auto* f : {&original, &native}) {
+                f->ram.write16(0x8e1540, mode);
+                f->ram.write16(0x8e1520, ticks);
+                f->ram.write16(0x8e150a, 0xcc55);
+                f->ram.write32(0x8e146e, 0xccaa55aa);
+                f->ram.write32(0x901f38, summary + 7);
+                for (u32 i = 0; i < bytes; ++i)
+                    f->ram.write8(summary + i, static_cast<u8>(i * 13 + count * 5));
+            }
+            auto a = original.initialize_cpu(count);
+            auto b = native.initialize_cpu(count);
+            a.pc = b.pc = xtr::race_best_lap_strip_entry;
+            for (unsigned i = 0; i < 2400 && a.pc != stop; ++i) original.runtime.step_block(a);
+            check(a.pc == stop, "Original best lap did not return");
+            check(xtr::update_best_lap_strip(b, native.memory), "Best lap rejected a valid strip");
+            b.pc = native.runtime.pop32(b);
+            compare_cpu(a, b, "Best lap");
+            compare_bytes(original, native, sample, summary, bytes);
+            compare_bytes(original, native, sample, 0x8e146e, 5);
+            compare_bytes(original, native, sample, 0x8e150a, 2);
+            ++count;
+        }
+    std::printf("%u best-lap strips matched, including arena placeholders\n", count);
+}
+
+void verify_cold_setup(Fixture& original, Fixture& native) {
+    constexpr u32 exec = 0x86a000;
+    const auto fill = [](Fixture& f, u32 address, u32 size, unsigned seed) {
+        for (u32 i = 0; i < size; ++i) f.ram.write8(address + i, static_cast<u8>(0x55 + i * 19 + seed));
+    };
+    unsigned count = 0;
+    for (const u32 free : {0u, 0x2edffu, 0x2ee00u, 0x2ee01u, 0x158212u, 0xff321232u}) {
+        for (auto* f : {&original, &native}) {
+            f->ram.write32(4, exec);
+            f->ram.write16(0, static_cast<u16>(0xbc21u + count));
+            for (const auto [address, size] : {std::pair{0x8df35cu, 0x388u}, {0x8df6e8u, 0x394u},
+                      {0x8e1400u, 0xbecu}, {0x90cee0u, 8u}, {0x912c2au, 8u}, {0x900f34u, 96u}})
+                fill(*f, address, size, count);
+        }
+        auto a = original.initialize_cpu(count);
+        auto b = native.initialize_cpu(count);
+        a.pc = b.pc = xtr::race_defaults_entry;
+        for (unsigned i = 0; i < 1900 && a.pc != stop; ++i) original.runtime.step_block(a);
+        check(a.pc == stop, "Original Race defaults did not return");
+        xtr::seed_race_defaults(b, native.memory);
+        b.pc = native.runtime.pop32(b);
+        compare_cpu(a, b, "Race defaults");
+        const Example sample{false, false, false, 0, 0, 1, 8, 0, 68, count};
+        for (const auto [address, size] : {std::pair{0x8e1400u, 0xbecu}, {0x8df6e8u, 0x394u},
+                  {0x90cee0u, 8u}, {0x912c2au, 8u}, {0x90fb20u, 4u}, {0x90d72eu, 2u}, {0x90fa18u, 2u}})
+            compare_bytes(original, native, sample, address, size);
+
+        a = original.initialize_cpu(count);
+        b = native.initialize_cpu(count);
+        a.pc = b.pc = xtr::race_art_setup_entry;
+        std::vector<u32> old_calls, new_calls;
+        const auto service = [free](M68kState& cpu, u32 call, std::vector<u32>& seen) {
+            seen.push_back(call);
+            if (call == exec - 0xd8) {
+                check(cpu.a[6] == exec && cpu.d[1] == 0x20004, "Wrong fast-memory query");
+                cpu.d[0] = free;
+                sem::logic_flags32(cpu, free);
+            }
+        };
+        for (unsigned i = 0; i < 512 && a.pc != stop; ++i) {
+            if (a.pc == 0x8dda60 || a.pc == 0x8ddb00 || a.pc == exec - 0xd8) {
+                service(a, a.pc, old_calls);
+                a.pc = original.runtime.pop32(a);
+            } else original.runtime.step_block(a);
+        }
+        check(a.pc == stop, "Original Race art setup did not return");
+        xtr::bind_race_art(b, native.memory, exec, [&](u32 pc) { service(b, pc, new_calls); });
+        b.pc = native.runtime.pop32(b);
+        check(old_calls == new_calls, "Race art service order differs");
+        compare_cpu(a, b, "Race art");
+        for (const auto [address, size] : {std::pair{0x8e1400u, 0x2dau}, {0x900f34u, 96u}, {0x905370u, 40u}})
+            compare_bytes(original, native, sample, address, size);
+        ++count;
+    }
+    std::printf("%u cold defaults and art setups matched, including the memory profile boundary\n", count);
+}
 }
 
 int main(int argc, char** argv) {
@@ -177,6 +278,8 @@ int main(int argc, char** argv) {
                         }
         std::printf("%u ranked and arena HUD fields matched (%u extra-view and %u offset-roster fields)\n",
                     fields, overlays, links);
+        verify_best_lap(original, native);
+        verify_cold_setup(original, native);
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

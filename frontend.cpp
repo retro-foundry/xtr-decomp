@@ -22,6 +22,7 @@
 #include "race_backdrop.h"
 #include "race_projection.h"
 #include "race_setup.h"
+#include "race_setup_abi.hpp"
 #include "race_heap.h"
 #include "race_lifecycle.h"
 #include "race_field.h"
@@ -1868,10 +1869,10 @@ private:
         const auto paused = runtime_.read16(0x8e151c);
         sem::cmp16(cpu_, paused, 1);
         if (paused == 1) {
-            // The original paused display-mode hotkeys can still enter here.
-            runtime_.write16(0x90cef6, 1);
-            sem::logic_flags16(cpu_, 1);
-            call(0x91d522);
+            // SDL reads the pause cells at composition time. There is no
+            // legacy sprite strip or raster interrupt to republish.
+            runtime_.write16(0x90cef6, 0);
+            sem::logic_flags16(cpu_, 0);
         }
         const auto previous_display = runtime_.read32(0x8e146a);
         runtime_.write32(0x8dce92, previous_display);
@@ -4597,6 +4598,15 @@ private:
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x918c9a: import_race_settings(); return true;
+        case xtr::race_defaults_entry:
+            xtr::seed_race_defaults(cpu_, race_effect_memory());
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case xtr::race_art_setup_entry:
+            xtr::bind_race_art(cpu_, race_effect_memory(), runtime_.read32(4),
+                               [&](u32 entry) { call(entry); });
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x919334: setup_race_course(); return true;
         case 0x91974c: setup_race_grid(); return true;
         case 0x919ace: setup_race_roster(); return true;
@@ -4682,6 +4692,11 @@ private:
         case 0x917d8e:
             if (!xtr::allocate_projectile(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR projectile allocation", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case xtr::race_best_lap_strip_entry:
+            if (!xtr::update_best_lap_strip(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR best-lap summary strip", cpu_.pc};
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x918b6e:

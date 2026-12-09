@@ -35,6 +35,17 @@ typedef struct {
     uint16_t edge, active;
 } XtrPauseToggle;
 
+enum { XTR_PAUSE_COLUMNS = 32, XTR_PAUSE_ROWS = 8 };
+
+typedef struct {
+    uint32_t text;
+    uint16_t page, fps, frame_cap, panorama, dust, laps, race_type;
+} XtrPauseDisplay;
+
+typedef uint8_t (*XtrPauseTextByte)(const void *context, uint32_t address);
+
+void xtr_pause_display_cells(XtrPauseDisplay display, XtrPauseTextByte read, const void *context,
+                             uint8_t out[XTR_PAUSE_ROWS][XTR_PAUSE_COLUMNS]);
 uint8_t xtr_pause_stick(uint16_t joystick);
 XtrRaceKey xtr_poll_race_key(XtrEffectMemory memory, uint16_t joystick, bool fire);
 XtrPauseToggle xtr_toggle_pause(XtrEffectMemory memory);

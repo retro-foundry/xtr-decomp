@@ -1,5 +1,96 @@
 #include "race_setup.h"
 
+#include <string.h>
+
+static uint8_t *at(XtrEffectMemory m, uint32_t address, uint32_t bytes)
+{
+    return m.memory(m.context, address, bytes);
+}
+
+static void set_word(XtrEffectMemory m, uint32_t address, uint16_t value)
+{
+    uint8_t *p = at(m, address, 2);
+    p[0] = (uint8_t)(value >> 8);
+    p[1] = (uint8_t)value;
+}
+
+static void set_long(XtrEffectMemory m, uint32_t address, uint32_t value)
+{
+    set_word(m, address, (uint16_t)(value >> 16));
+    set_word(m, address + 2, (uint16_t)value);
+}
+
+static void copy_bytes(XtrEffectMemory m, uint32_t to, uint32_t from, uint32_t count)
+{
+    memcpy(at(m, to, count), at(m, from, count), count);
+}
+
+void xtr_seed_race_defaults(XtrEffectMemory m)
+{
+    enum {
+        STEERING_SOCKET = 0x912c2e, SECOND_SOCKET = 0x912c30, LINK_VIEW = 0x8e1416,
+        FIRST_VISITOR = 0x8e1418, LINK_CURSOR = 0x8e141a, LINK_ENABLED = 0x8e1414,
+        START_FLAGS = 0x8e1420, PAUSE_LAST_ROW = 0x90cee4, PAUSE_GAP_ROW = 0x90cee2,
+        DEMO_ENABLED = 0x8e1410, MODE = 0x8e1540, SPECIAL_MODE = 0x8e1542,
+        DUST_MODE = 0x8dfa70, ASSISTS = 0x90fb20, ARENA_SCORE_TO_WIN = 0x90fa18,
+        ITEMS_DISABLED = 0x90d72e, LAP_LIMIT = 0x8e1522, RECORD_TICKS = 0x8e1520,
+        LAP_DISPLAY = 0x8e143c, PLAYER_RECORD = 0x8e14d2,
+        CONTROL_CONFIG = 0x912c2a, CAR_TUNING = 0x8e157a, CAR_PROFILE = 0x2c,
+        CAR_FIRST = 0x8e16da, CAR_BYTES = 0xe2, DRIVERS = 8,
+    };
+    static const struct { uint32_t address; uint16_t value; } words[] = {
+        {STEERING_SOCKET, UINT16_MAX}, {SECOND_SOCKET, UINT16_MAX}, {LINK_VIEW, 0},
+        {FIRST_VISITOR, 1}, {LINK_CURSOR, 0}, {LINK_ENABLED, 0}, {START_FLAGS, 0},
+        {PAUSE_LAST_ROW, 4}, {PAUSE_GAP_ROW, 2}, {DEMO_ENABLED, 0}, {MODE, 1},
+        {SPECIAL_MODE, 0}, {DUST_MODE, 0}, {ASSISTS, 0}, {ASSISTS + 2, 0},
+        {0x8e1412, 0}, {ITEMS_DISABLED, 0}, {LAP_LIMIT, 5},
+        {ARENA_SCORE_TO_WIN, 1}, {RECORD_TICKS, 6000}, {LAP_DISPLAY, 1}, {PLAYER_RECORD, UINT16_MAX},
+    };
+    for (unsigned i = 0; i < sizeof words / sizeof words[0]; ++i)
+        set_word(m, words[i].address, words[i].value);
+    copy_bytes(m, 0x8e140e, 0, 2);
+    set_long(m, CONTROL_CONFIG, 0);
+    copy_bytes(m, 0x8dfa68, 0x8df35c, 8); // Saved profile selection for each viewport layout.
+    copy_bytes(m, 0x8df6e8, 0x8df364, 0x380);
+    copy_bytes(m, 0x8e1eda, 0x8e1eea, 16); // Initial grid order.
+
+    for (uint16_t i = 0; i < DRIVERS; ++i) {
+        const uint32_t car = CAR_FIRST + (uint32_t)i * CAR_BYTES;
+        const uint32_t tuning = CAR_TUNING + (uint32_t)i * CAR_PROFILE;
+        set_word(m, car + 0x30, i);
+        set_word(m, car + 0x32, i);
+        set_long(m, car + 0xa6, 0);
+        copy_bytes(m, car + 0x40, tuning + 0x18, 2);
+        copy_bytes(m, car + 0x38, tuning + 0x1a, 4);
+        copy_bytes(m, car + 0x42, tuning + 0x1e, 4);
+        copy_bytes(m, car + 0x4c, tuning + 0x22, 6);
+        copy_bytes(m, car + 0xc6, tuning + 0x28, 2);
+    }
+}
+
+void xtr_bind_race_sprite_banks(XtrEffectMemory m)
+{
+    static const uint32_t drivers[] = {
+        0x8e641c, 0x8e87d6, 0x8eab8e, 0x8ed1cc, 0x8efed4, 0x8f1f1e, 0x8f4586, 0x8f724a,
+    };
+    for (unsigned i = 0; i < sizeof drivers / sizeof drivers[0]; ++i)
+        set_long(m, 0x8e158e + 0x2cu * i, drivers[i]);
+    set_long(m, 0x8e1546, 0x8f9b6a);
+    set_long(m, 0x8e154a, 0x8fb192);
+    for (unsigned i = 0; i < 24; ++i)
+        set_long(m, 0x900f34 + 4u * i, 0x900f94 + 0x82u * i);
+    set_long(m, 0x905370, 0x9047f2);
+    set_long(m, 0x905394, 0x904da4);
+}
+
+bool xtr_select_race_memory_profile(XtrEffectMemory m, uint32_t largest_fast_block)
+{
+    const bool wide = !(largest_fast_block & UINT32_C(0x80000000)) && largest_fast_block >= 0x2ee00u;
+    set_word(m, 0x8e144c, wide ? 1 : 0);
+    set_word(m, 0x8e143e, wide ? UINT16_MAX : 0);
+    return wide;
+}
+
 static int32_t signed_word(uint16_t value)
 {
     return value < 0x8000u ? (int32_t)value : (int32_t)value - 65536;

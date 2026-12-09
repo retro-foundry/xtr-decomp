@@ -577,6 +577,29 @@ source = "src/race_sfx.c"
 spans = [{start = 0x91fd88, end = 0x91fdb6}]
 
 [[lift]]
+name = "race best-lap summary time and authored strip"
+source = "src/race_hud.c"
+spans = [{start = 0x917fde, end = 0x918122}]
+
+[[lift]]
+name = "race defaults, authored sprite banks and fast-memory profile"
+source = "src/race_setup.c"
+spans = [{start = 0x91ad0a, end = 0x91ae02}, {start = 0x91af10, end = 0x91b082}]
+
+[[lift]]
+name = "SDL pause text in place of the legacy sprite compositor"
+source = "src/race_pause.c"
+spans = [{start = 0x91d522, end = 0x91d5a0}, {start = 0x91d5c4, end = 0x91d808},
+         {start = 0x91da66, end = 0x91dbf6}]
+entries = []
+
+[[lift]]
+name = "race notice display slots instead of hardware strips"
+source = "src/race_driver_notice.c"
+spans = [{start = 0x91ca64, end = 0x91cb38}]
+entries = [0x91ca64, 0x91cad0]
+
+[[lift]]
 name = "arena finish, final standings publication and race notice strips"
 source = "src/race_arena.c"
 spans = [{start = 0x9134a0, end = 0x913548}, {start = 0x917c0c, end = 0x917c66},

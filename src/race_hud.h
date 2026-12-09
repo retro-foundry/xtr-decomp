@@ -13,7 +13,14 @@ typedef struct {
     bool arena;
 } XtrHudUpdate;
 
+typedef struct {
+    uint32_t end, last_source, last_destination;
+    uint8_t last_glyph, last_pixel;
+    bool arena;
+} XtrBestLapStrip;
+
 bool xtr_update_race_hud(XtrEffectMemory memory, XtrHudUpdate *update);
+bool xtr_update_best_lap_strip(XtrEffectMemory memory, XtrBestLapStrip *strip);
 
 #ifdef __cplusplus
 }

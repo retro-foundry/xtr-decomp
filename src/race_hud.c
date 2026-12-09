@@ -127,6 +127,47 @@ static const uint8_t *decimal(const HudView *v, uint32_t dest, uint16_t value)
     return digits;
 }
 
+bool xtr_update_best_lap_strip(XtrEffectMemory memory, XtrBestLapStrip *strip)
+{
+    enum {
+        BEST_TICKS = 0x8e1520, BEST_STRIP = 0x901f38, BEST_FONT = 0x901f3c,
+        GLYPHS = 8, GLYPH_ROWS = 6, COLOUR_LANES = 8, FONT_LANE_BYTES = 12,
+        FONT_ROW_BYTES = 96, SCREEN_ROW_BYTES = 1600, SCREEN_LANE_BYTES = 40,
+    };
+    const HudView view = {.memory = memory};
+    const uint32_t right = read_long(&view, BEST_STRIP);
+    if (right < GLYPHS) return false;
+    const bool arena = signed_word(read_word(&view, RACE_TYPE)) < 0;
+    uint8_t symbols[GLYPHS] = {11, 11, 10, 11, 11, 10, 11, 11};
+    if (!arena) {
+        const uint16_t time = read_word(&view, BEST_TICKS);
+        const uint16_t seconds = (uint16_t)(time / 100u);
+        const uint16_t minutes = (uint16_t)(seconds / 60u);
+        const uint16_t parts[] = {(uint16_t)(time % 100u), (uint16_t)(seconds % 60u), minutes};
+        for (unsigned part = 0; part < 3; ++part) {
+            write_word(&view, TIME_PART, part == 0 ? seconds : minutes);
+            const uint8_t *digits = decimal(&view, DECIMAL, parts[part]);
+            symbols[part * 3] = (uint8_t)(digits[4] - '0');
+            symbols[part * 3 + 1] = (uint8_t)(digits[3] - '0');
+        }
+    }
+
+    /* Keep the authored strip bytes shared with the old Race workspace.
+     * This is a copy of the encoded glyph atlas, not a device render. */
+    uint8_t last = 0;
+    for (unsigned col = 0; col < GLYPHS; ++col)
+        for (unsigned row = 0; row < GLYPH_ROWS; ++row)
+            for (unsigned lane = 0; lane < COLOUR_LANES; ++lane) {
+                last = *span(&view, BEST_FONT + symbols[col] + FONT_ROW_BYTES * row + FONT_LANE_BYTES * lane, 1);
+                *span(&view, right - col + SCREEN_ROW_BYTES * row + SCREEN_LANE_BYTES * lane, 1) = last;
+            }
+    *strip = (XtrBestLapStrip){right - GLYPHS,
+                              BEST_FONT + symbols[GLYPHS - 1] + FONT_ROW_BYTES * GLYPH_ROWS,
+                              right - (GLYPHS - 1) + SCREEN_ROW_BYTES * GLYPH_ROWS,
+                              symbols[GLYPHS - 1], last, arena};
+    return true;
+}
+
 static void draw_digits(const HudView *v, uint32_t dest, uint32_t font, const uint8_t *digits, unsigned count)
 {
     while (count--) glyph(v, dest--, font, (unsigned)(*--digits - '0'));

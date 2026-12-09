@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "race_effects.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -42,6 +43,10 @@ typedef struct {
     int16_t mode;
     bool special;
 } XtrRaceMode;
+
+void xtr_seed_race_defaults(XtrEffectMemory memory);
+void xtr_bind_race_sprite_banks(XtrEffectMemory memory);
+bool xtr_select_race_memory_profile(XtrEffectMemory memory, uint32_t largest_fast_block);
 
 typedef struct {
     uint32_t initial_mask;

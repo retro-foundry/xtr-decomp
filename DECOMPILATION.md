@@ -954,15 +954,40 @@ vertical cycles in C. The original sprite frame delays and indices
 advance in the same order. C now advances the transient sprite
 controllers for debris and animated scenery. Wheel and surface
 particles and the two shared pickup sprite clocks also advance in C.
-Projectile scheduling, expiry, straight-shot movement and timed car
-effect cleanup now use C. The guided and ballistic variants still
-call their translated rules.
+Projectile scheduling, expiry, straight, guided and ballistic movement
+and timed car effect cleanup now use C. The original-code tests exercise
+the guided and ballistic paths separately from the supported live pickups.
+
+## Cold race defaults and display strips
+
+`src/race_setup.c` replaces the cold defaults at `$91af10` and the
+authored driver art and effect-bank setup at `$91ad0a`. It seeds each
+driver from the original tuning table, copies the viewport presets,
+and keeps the original available-memory threshold for the wide profile.
+The adapter retains the existing workspace service calls in order.
+
+`src/race_hud.c` now formats and copies the best-lap strip at `$917fde`,
+including the arena placeholders. The retained strip is written from
+authored glyph bytes. The pause overlay fills its text cells in
+`src/race_pause.c` and draws straight to the SDL framebuffer. The old
+pause sprite compositor and the superseded message sprite code are
+excluded from the game fragment.
+
+The original-code oracle matched the whole strip, registers and flags in
+36 best-lap cases. Six cold-start fixtures matched defaults, art pointers,
+service ordering and both memory profiles. All 55 tests passed. Road
+Circuit and Kiwi first publications matched all 81,920 original indices
+each. The Turbo Nutter pause traversal matched 2,686 consecutive fields,
+with projection, live state and PCM, and the Tortoise Cup matched 1,161
+artifacts. The countdown resume, both Season routes and three known
+race recovery regressions also passed. The main fragment fell from
+7,891 to 7,396 translated entries.
 
 ## Still translated
 
-Most of the FrontEnd, the rest of race initialization and car simulation,
-obstacle and special crash effects, Championship progression, and music logic
-still use original recompiled blocks. Each can move independently as its
-data and call boundaries are established. The source port is complete
+Most of the FrontEnd and some Race services, legacy display paths,
+Championship progression, and music logic still use original recompiled
+blocks. Each can move independently as its data and call boundaries
+are established. The source port is complete
 only when the game no longer needs generated gameplay code to build or run
 and the original modes have coverage.
