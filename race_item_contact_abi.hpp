@@ -2,6 +2,7 @@
 
 #include "race_item_contact.h"
 #include "race_projectile_abi.hpp"
+#include "race_sfx.h"
 
 namespace xtr {
 constexpr u32 item_contact_end = 0x914a16;
@@ -60,19 +61,24 @@ inline bool raise_primary_debris(M68kState& cpu, XtrEffectMemory memory) {
 
 struct ItemHitRoute {
     XtrItemHitKind kind;
-    u32 warning_return, finish_return;
+    u32 finish_return;
 };
 
 inline ItemHitRoute item_hit_route(u32 entry) {
     switch (entry) {
-    case 0x914666: return {XTR_HIT_BURST, 0x9146dc, 0x9146e8};
-    case 0x914702: return {XTR_HIT_SHORT_BURST, 0x914778, 0x914784};
-    case 0x91479e: return {XTR_HIT_GROUNDED, 0, 0};
-    case 0x9147e8: return {XTR_HIT_CAR_LINK, 0x914844, 0x914850};
-    case 0x91486a: return {XTR_HIT_BURST, 0x9148e0, 0x9148ec};
-    case 0x914906: return {XTR_HIT_PLANTED, 0x914984, 0x914990};
-    default: return {XTR_HIT_BURST, 0, 0};
+    case 0x914666: return {XTR_HIT_BURST, 0x9146e8};
+    case 0x914702: return {XTR_HIT_SHORT_BURST, 0x914784};
+    case 0x91479e: return {XTR_HIT_GROUNDED, 0};
+    case 0x9147e8: return {XTR_HIT_CAR_LINK, 0x914850};
+    case 0x91486a: return {XTR_HIT_BURST, 0x9148ec};
+    case 0x914906: return {XTR_HIT_PLANTED, 0x914990};
+    default: return {XTR_HIT_BURST, 0};
     }
+}
+
+inline void queue_race_notice(M68kState& cpu, XtrEffectMemory memory) {
+    if (xtr_queue_race_notice(memory)) sem::logic_flags32(cpu, 0);
+    else cpu.z = 1; // Disabled BTST changes only Z.
 }
 
 template<class Call>
@@ -126,14 +132,7 @@ bool primary_item_response(M68kState& cpu, XtrEffectMemory memory, u32 entry, Ca
         } else {
             effect_word(cpu.d[2], static_cast<u16>(sem::add<16>(cpu, hit.total, 1)));
             sem::cmp16(cpu, cpu.d[2], hit.target);
-            if (hit.credit == XTR_CREDIT_MATCH_POINT) {
-                const auto saved = cpu;
-                call(0x91fd88, route.warning_return);
-                for (unsigned i = 0; i < 8; ++i) {
-                    cpu.d[i] = saved.d[i];
-                    cpu.a[i] = saved.a[i];
-                }
-            }
+            if (hit.credit == XTR_CREDIT_MATCH_POINT) queue_race_notice(cpu, memory);
         }
     }
     if (!spawn_projectile_effect(cpu, memory, route.kind == XTR_HIT_SHORT_BURST ? 0x914dda : 0x914cfc))

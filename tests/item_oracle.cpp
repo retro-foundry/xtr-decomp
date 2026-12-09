@@ -526,7 +526,7 @@ int main(int argc, char** argv) {
         const xtr::ProgramImage image(bytes);
         Fixture original(image), native(image);
         generated::install_blocks(original.runtime.blocks());
-        generated::install_blocks(native.runtime.blocks()); // Only the remaining original notice callbacks.
+        generated::install_blocks(native.runtime.blocks()); // Only the original arena finish callback.
         check_selection(original, native);
         check_activation(original, native);
         check_homing_launch(original, native);

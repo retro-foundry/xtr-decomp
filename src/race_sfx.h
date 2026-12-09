@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "race_effects.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -49,6 +50,9 @@ typedef struct {
 typedef bool (*XtrSfxReadSample)(void *context, uint32_t address, XtrSfxSample *sample);
 
 bool xtr_sfx_field(XtrSfxFrame *frame, XtrSfxReadSample read_sample, void *context);
+/* False means the original notice-enable bit was clear. A missing
+ * sample leaves the pending notice unchanged. */
+bool xtr_queue_race_notice(XtrEffectMemory memory);
 
 #ifdef __cplusplus
 }

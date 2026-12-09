@@ -2,6 +2,7 @@
 #include "program_image.hpp"
 #include "race_effects.h"
 #include "race_projectile_abi.hpp"
+#include "race_item_contact_abi.hpp"
 #include "amiga_recomp/fragment_68020.hpp"
 #include "amiga_recomp/runtime.hpp"
 
@@ -22,6 +23,7 @@ constexpr u32 step_end = 0x91891a, burst = 0x91844a, moving_impact = 0x918892;
 constexpr u32 primary = 0x9032d4, primary_last = 0x9047e4, transient = 0x903b1e, transient_last = 0x9047e6;
 constexpr u32 controllers = 0x904484, controller_last = 0x904482, launch_x = 0x917d82, decay_bank = 0x908000;
 constexpr u32 trail = 0x15000, field_clock = 0x8e14b6, trail_height = 0x902356;
+constexpr u32 prop = 0x16300, track_last = 0x9047e8, music_notice = 0x9217c9;
 
 void check(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
@@ -82,6 +84,11 @@ struct Fixture {
             return true;
         case 0x915210:
             xtr::clear_car_collision_motion(cpu, memory);
+            return true;
+        case 0x914af6: case 0x914c04:
+            return xtr::break_track_sprite(cpu, memory, entry == 0x914c04);
+        case 0x91fd88:
+            xtr::queue_race_notice(cpu, memory);
             return true;
         case moving_impact:
             return xtr::land_moving_projectile(cpu, memory);
@@ -228,8 +235,9 @@ u32 make_pool_state(Fixture& fixture, unsigned primary_state, unsigned transient
 void compare_pool_state(Fixture& original, Fixture& native, u32 entry, unsigned sample,
                         const M68kState& expected, const M68kState& actual) {
     const std::array regions{
-        std::pair{primary, transient_last + 2 - primary}, std::pair{car, 0xe2u}, std::pair{launch_x, 12u},
+        std::pair{primary, track_last + 2 - primary}, std::pair{car, 0xe2u}, std::pair{launch_x, 12u},
         std::pair{global_cue, 1u}, std::pair{trail, static_cast<u32>(XTR_DUST_BANK_BYTES)},
+        std::pair{object, static_cast<u32>(XTR_EFFECT_OBJECT_BYTES)}, std::pair{music_notice, 16u},
     };
     for (const auto [address, bytes] : regions)
         for (u32 i = 0; i < bytes; ++i)
@@ -353,6 +361,81 @@ void check_trail(Fixture& original, Fixture& native) {
     std::printf("%u trail cases matched (%u positioned, %u side markers, %u full banks)\n",
                 sample, positioned, side_only, full);
 }
+
+void check_track_break(Fixture& original, Fixture& native) {
+    unsigned sample = 0, capped_heights = 0, fallback_art = 0, resets = 0;
+    for (const u32 entry : {0x914af6u, 0x914c04u})
+        for (unsigned occupancy = 0; occupancy < 3; ++occupancy)
+            for (const u16 height : {0, 130, 32767, 0x8000, 0xffeb})
+                for (const bool has_broken : {false, true}) {
+                    for (auto* fixture : {&original, &native}) {
+                        make_pool_state(*fixture, 2, occupancy, 0, sample, entry);
+                        auto& ram = fixture->ram;
+                        std::fill_n(ram.host_ptr(object), XTR_EFFECT_OBJECT_BYTES, 0x37);
+                        std::fill_n(ram.host_ptr(prop), 0x22, 0x46);
+                        ram.write16(object, 0xfffc);
+                        ram.write16(object + 2, 415);
+                        ram.write16(object + 4, 610);
+                        ram.write16(object + 6, 124);
+                        ram.write16(prop, sample & 1u ? 0xeee1 : 0x810);
+                        ram.write16(prop + 8, sample & 2u ? 0xf000 : 0x110);
+                        ram.write16(prop + 0x10, height);
+                        ram.write32(prop + 0x1a, 0x907000);
+                        ram.write32(prop + 0x1e, has_broken ? 0x906600 : 0);
+                        ram.write16(car + 0x5a, 550);
+                        ram.write16(car + 0x64, sample % 2 ? 0xccd8 : 0x0454);
+                        ram.write16(track_last, 2);
+                    }
+                    M68kState expect{}, actual{};
+                    for (unsigned i = 0; i < 8; ++i) {
+                        expect.d[i] = actual.d[i] = 0x519e1100u + 0x10001u * i + sample;
+                        expect.a[i] = actual.a[i] = 0x931a00u + 4u * i;
+                    }
+                    expect.a[1] = actual.a[1] = object;
+                    expect.a[2] = actual.a[2] = prop;
+                    expect.a[4] = actual.a[4] = car;
+                    expect.a[7] = actual.a[7] = stack;
+                    expect.set_ccr(static_cast<u8>(sample & 31u));
+                    actual.set_ccr(expect.ccr());
+                    original.original_pool_operation(entry, expect);
+                    check(native.native_pool_operation(entry, actual), "Native track debris rejected a valid fixture");
+                    compare_pool_state(original, native, entry, sample++, expect, actual);
+                    check(!original.ram.read16(object + 2) && original.ram.read16(track_last) == 1,
+                          "Track debris did not release the track object");
+                    capped_heights += ((height & 0x8000u) != 0);
+                    fallback_art += entry == 0x914af6 && !has_broken;
+                    resets += occupancy == 2 && !original.ram.read16(transient_last);
+                }
+    check(capped_heights && fallback_art && resets, "Track debris cases missed a height cap, fallback art or pool reset");
+    std::printf("%u track debris cases matched (%u below floor, %u fallback art, %u pool resets)\n",
+                sample, capped_heights, fallback_art, resets);
+}
+
+void check_race_notice(Fixture& original, Fixture& native) {
+    constexpr u32 entry = 0x91fd88;
+    unsigned sample = 0, queued = 0;
+    for (const u8 enabled : {0, 1, 2, 3})
+        for (const u32 value : {0u, 0x13500u, 0x80000000u})
+            for (const u8 flags : {0, 15, 31}) {
+                for (auto* fixture : {&original, &native}) {
+                    auto& ram = fixture->ram;
+                    ram.write8(0x920300, enabled);
+                    ram.write8(global_cue + 1, 0x74);
+                    ram.write32(0x9217de, value);
+                    std::fill_n(ram.host_ptr(music_notice), 16, 0x26);
+                }
+                M68kState expect{}, actual{};
+                expect.a[7] = actual.a[7] = stack;
+                expect.set_ccr(flags);
+                actual.set_ccr(flags);
+                original.original_pool_operation(entry, expect);
+                check(native.native_pool_operation(entry, actual), "Native tune notice rejected a valid fixture");
+                compare_pool_state(original, native, entry, sample++, expect, actual);
+                queued += original.ram.read8(music_notice + 1) == 0x74;
+            }
+    check(queued && queued < sample, "Race notice cases missed queued or suppressed notices");
+    std::printf("%u race tune notice cases matched (%u queued)\n", sample, queued);
+}
 }
 
 int main(int argc, char** argv) {
@@ -430,6 +513,8 @@ int main(int argc, char** argv) {
                     homing, escapes, warnings, waypoint, advanced, wrapped, cue, arcs, impacts, retired);
         check_pool(original, native);
         check_trail(original, native);
+        check_track_break(original, native);
+        check_race_notice(original, native);
         return 0;
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "%s\n", problem.what());

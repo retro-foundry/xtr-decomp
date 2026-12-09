@@ -5,7 +5,7 @@
 enum {
     PRIMARY_BASE = 0x9032d4, PRIMARY_LAST = 0x9047e4,
     PROJECTILE_BASE = 0x90355a, PROJECTILE_LAST = 0x903558,
-    TRANSIENT_BASE = 0x903b1e, TRANSIENT_LAST = 0x9047e6,
+    TRANSIENT_BASE = 0x903b1e, TRANSIENT_LAST = 0x9047e6, TRACK_LAST = 0x9047e8,
     CONTROLLER_BASE = 0x904484, CONTROLLER_LAST = 0x904482,
     LAUNCH_X = 0x917d82, LAUNCH_Z = 0x917d86, LAND_XZ = 0x917d8a,
     SPRITE_KIND = 0, SPRITE_X = 2, SPRITE_Z = 4, SPRITE_HEIGHT = 6,
@@ -45,6 +45,13 @@ static void set_long(uint8_t *p, uint32_t value)
 static int32_t signed_word(uint16_t value)
 {
     return value & 0x8000u ? (int32_t)value - 65536 : value;
+}
+
+static uint16_t shift_signed_word(uint16_t value, unsigned bits)
+{
+    const int32_t signed_value = signed_word(value);
+    const int32_t unit = (int32_t)(1u << bits);
+    return (uint16_t)(signed_value >= 0 ? signed_value / unit : (signed_value - (unit - 1)) / unit);
 }
 
 static uint8_t *span(XtrEffectMemory memory, uint32_t address, uint32_t bytes)
@@ -270,6 +277,18 @@ static bool start_transient_animation(XtrEffectMemory memory, XtrEffectSpawn *sp
     return true;
 }
 
+static bool start_rising_debris(XtrEffectMemory memory, uint32_t car_address, XtrEffectSpawn *spawn, uint16_t *speed)
+{
+    uint8_t *animation = begin_transient_animation(memory, spawn, 1);
+    if (!animation) return false;
+    const uint8_t *car = span(memory, car_address, CAR_DIRECTION + 2);
+    set_word(animation + EFFECT_HEADING, word(car + CAR_BODY_HEADING));
+    *speed = word(car + CAR_DIRECTION);
+    set_word(animation + EFFECT_SPEED, shift_signed_word(*speed, 4));
+    set_word(animation + EFFECT_PASSES, 0);
+    return true;
+}
+
 bool xtr_raise_primary_debris(XtrEffectMemory memory, uint32_t address, uint32_t car_address,
                               XtrEffectSpawn *spawn, uint16_t *speed)
 {
@@ -285,16 +304,43 @@ bool xtr_raise_primary_debris(XtrEffectMemory memory, uint32_t address, uint32_t
     set_word(old + SPRITE_X, 0);
     uint8_t *last = span(memory, PRIMARY_LAST, 2);
     set_word(last, (uint16_t)(word(last) - 1u));
-    uint8_t *animation = begin_transient_animation(memory, spawn, 1);
-    if (!animation) return false;
-    const uint8_t *car = span(memory, car_address, CAR_DIRECTION + 2);
-    set_word(animation + EFFECT_HEADING, word(car + CAR_BODY_HEADING));
-    *speed = word(car + CAR_DIRECTION);
-    const int32_t velocity = signed_word(*speed);
-    const int32_t scaled = velocity >= 0 ? velocity / 16 : (velocity - 15) / 16;
-    set_word(animation + EFFECT_SPEED, (uint16_t)scaled);
-    set_word(animation + EFFECT_PASSES, 0);
-    return true;
+    return start_rising_debris(memory, car_address, spawn, speed);
+}
+
+bool xtr_break_track_sprite(XtrEffectMemory memory, uint32_t address, uint32_t prototype_address,
+                             uint32_t car, bool fade, XtrTrackDebris *debris)
+{
+    /* $914af6/$914c04 move track objects to the transient bank. Both
+     * apply the prototype's signed offsets but only the rising arm
+     * adds the sprite's previous height and uses its broken art. */
+    *debris = (XtrTrackDebris){0};
+    if (!allocate_transient_sprite(memory, &debris->spawn)) return false;
+    const uint8_t *prototype = span(memory, prototype_address, 0x22);
+    uint8_t *old = span(memory, address, XTR_EFFECT_OBJECT_BYTES);
+    uint8_t *sprite = span(memory, debris->spawn.sprite, XTR_EFFECT_OBJECT_BYTES);
+    const uint16_t z_offset = shift_signed_word(word(prototype + 8), 7);
+    const uint16_t prototype_height = word(prototype + 0x10);
+    debris->below_floor = (prototype_height & 0x8000u) != 0;
+    const uint16_t height = debris->below_floor ? 0 : prototype_height >> 5;
+    debris->vertical_or_offset = fade ? height : z_offset;
+    set_word(sprite + SPRITE_X, (uint16_t)(word(old + SPRITE_X) + shift_signed_word(word(prototype), 7)));
+    set_word(sprite + SPRITE_Z, (uint16_t)(word(old + SPRITE_Z) + z_offset));
+    set_word(sprite + SPRITE_HEIGHT, fade ? height : (uint16_t)(height + word(old + SPRITE_HEIGHT)));
+    set_word(old + SPRITE_X, 0);
+    uint8_t *last = span(memory, TRACK_LAST, 2);
+    set_word(last, (uint16_t)(word(last) - 1u));
+
+    if (fade) {
+        set_word(sprite + SPRITE_KIND, word(old + SPRITE_KIND));
+        set_long(sprite + SPRITE_ART, memory.decay_sprite_bank + 0x40u);
+        set_word(sprite + SPRITE_SUBFRAME, 0xfc18);
+        return start_transient_animation(memory, &debris->spawn, UINT16_MAX, 3, 10, false);
+    }
+    const uint32_t broken = longword(prototype + 0x1e);
+    set_word(sprite + SPRITE_KIND, broken ? 5 : 0);
+    set_long(sprite + SPRITE_ART, broken ? broken : longword(prototype + 0x1a));
+    set_word(sprite + SPRITE_SUBFRAME, broken ? 1 : UINT16_MAX);
+    return start_rising_debris(memory, car, &debris->spawn, &debris->speed);
 }
 
 bool xtr_replace_projectile_sprite(XtrEffectMemory memory, uint32_t address, bool short_animation,

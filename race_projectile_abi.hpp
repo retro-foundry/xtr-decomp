@@ -106,6 +106,29 @@ inline bool spawn_projectile_effect(M68kState& cpu, XtrEffectMemory memory, u32 
     return true;
 }
 
+inline bool break_track_sprite(M68kState& cpu, XtrEffectMemory memory, bool fade) {
+    XtrTrackDebris debris{};
+    if (!xtr_break_track_sprite(memory, cpu.a[1], cpu.a[2], cpu.a[4], fade, &debris)) return false;
+    cpu.a[1] = debris.spawn.controller;
+    cpu.a[5] = debris.spawn.sprite;
+    if (fade) {
+        if (debris.below_floor) cpu.d[0] = 0;
+        effect_word(cpu.d[0], debris.vertical_or_offset);
+        effect_word(cpu.d[2], debris.spawn.original_sprite_last == XTR_TRANSIENT_SPRITES - 1 ?
+                                 0xffff : debris.spawn.original_sprite_last);
+        sem::add<16>(cpu, debris.spawn.previous_controller_last, 1);
+        sem::logic_flags16(cpu, 10);
+    } else {
+        effect_word(cpu.d[0], debris.vertical_or_offset);
+        if (debris.below_floor) cpu.d[2] = 0;
+        const auto speed = debris.speed;
+        effect_word(cpu.d[2], static_cast<u16>((speed >> 4) | ((speed & 0x8000u) ? 0xf000u : 0u)));
+        cpu.x = (speed & 8u) != 0;
+        sem::logic_flags16(cpu, 0);
+    }
+    return true;
+}
+
 inline bool emit_car_trail(M68kState& cpu, XtrEffectMemory memory) {
     XtrTrailEmission emission{};
     if (!xtr_emit_car_trail(memory, cpu.a[4], cpu.d[0], cpu.d[1], &emission))

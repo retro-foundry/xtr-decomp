@@ -11,6 +11,22 @@ enum {
     SAMPLE_RECORD_SIZE = 12
 };
 
+bool xtr_queue_race_notice(XtrEffectMemory memory)
+{
+    /* $91fd88 re-arms the existing short tune only when it is loaded. */
+    if (!(*memory.memory(memory.context, 0x920300, 1) & 1u))
+        return false;
+    const uint8_t *sample = memory.memory(memory.context, 0x9217de, 4);
+    if (!(sample[0] | sample[1] | sample[2] | sample[3]))
+        return true;
+    const uint8_t tune = *memory.memory(memory.context, 0x9202b1, 1);
+    *memory.memory(memory.context, 0x9217ca, 1) = tune;
+    *memory.memory(memory.context, 0x9217c9, 1) = 0;
+    uint8_t *elapsed = memory.memory(memory.context, 0x9217d2, 2);
+    elapsed[0] = elapsed[1] = 0;
+    return true;
+}
+
 static bool tick_voice(XtrSfxVoice *voice, XtrSfxCar *car, XtrSfxReadSample read_sample, void *context)
 {
     if (voice->flags & RESERVED)

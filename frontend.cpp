@@ -4385,6 +4385,15 @@ private:
                 throw FatalError{"invalid XTR primary debris list", cpu_.pc};
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
+        case 0x914af6: case 0x914c04:
+            if (!xtr::break_track_sprite(cpu_, race_effect_memory(), cpu_.pc == 0x914c04))
+                throw FatalError{"invalid XTR trackside debris list", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x91fd88:
+            xtr::queue_race_notice(cpu_, race_effect_memory());
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x9160c0: case 0x916082: case 0x916130: {
             const unsigned item = cpu_.pc == 0x9160c0 ? 5 : cpu_.pc == 0x916082 ? 6 : 8;
             if (!xtr::start_timed_item(cpu_, race_effect_memory(), item))

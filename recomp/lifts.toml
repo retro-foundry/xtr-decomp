@@ -421,6 +421,17 @@ source = "src/race_projectile_pool.c"
 spans = [{start = 0x914a1e, end = 0x914af6}]
 
 [[lift]]
+name = "trackside destruction, rising props and fading wreck debris"
+source = "src/race_projectile_pool.c"
+spans = [{start = 0x914af6, end = 0x914cfc}]
+entries = [0x914af6, 0x914c04]
+
+[[lift]]
+name = "race tune notice latch"
+source = "src/race_sfx.c"
+spans = [{start = 0x91fd88, end = 0x91fdb6}]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

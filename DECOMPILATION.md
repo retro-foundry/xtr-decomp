@@ -72,6 +72,11 @@ match-point cues and denied wins. They also compare the register
 handoff and guest return to an accepted arena finish. The arena fixture
 does not validate a full live arena match.
 
+The short race tune notice latch also uses C in `src/race_sfx.c`.
+It leaves the pending notice unchanged when disabled or when its
+sample has not loaded. The main and per-car sound effects continue
+to use the native mixer.
+
 Projectile scheduling, sprite and slot allocation, movement, expiry
 and moving ballistic landings also use C. The guided and ballistic
 paths in `src/race_effects.c` use the authored
@@ -109,6 +114,11 @@ positions and starts its sprite using the same original transient lists.
 `src/race_effects.c` owns trail emission as well as the existing
 particle clocks. It stores the original side-only and positioned birth
 markers and preserves their two emission phases.
+
+The two trackside destruction handlers in `src/race_projectile_pool.c`
+apply the prototype's signed offsets. A rising prop uses the broken
+art or its original fallback, while a fading prop uses the decay bank.
+The old Floating City impact route now calls the C fading handler.
 
 Original-code comparisons added 72 car entry/reset cases and 64 trail
 cases, including each art path, protection, sparse records and a full
