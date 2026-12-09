@@ -9,6 +9,29 @@ from the canonical Road Circuit layout.
 The builder also checks direct branches into lifted ranges against their
 declared entries. Indirect entries remain covered by playback.
 
+## FrontEnd startup catalogues
+
+`src/startup_catalog.c` replaces the original loader at `$884428`. It reads
+the bundled Cup and Season schedules, all 80 vehicle presets, and the module
+names and start patterns. It retains the big-endian table layout expected
+by the remaining callers. File reads use the host filesystem without the
+original stream handles, scanner or temporary guest RAM. This loads the
+music catalogue but does not implement music playback.
+
+Both the bundled files and edited catalogue inputs matched all 31,156
+bytes of live table memory against the original code. The bundled result
+also matched the separate cold Amiga snapshot at `$86c468`. Six malformed
+inputs were rejected in C. All 58 native tests passed, as did the original
+Road and Kiwi menu comparisons, both Season openings, the 104-track picker
+and the three recorded race recovery cases.
+
+Paired checks matched 650 fields each in the cold menu and the complete
+Tortoise Cup through its trophy. A diagnostic with the existing bonus
+course moved to the front of the Cup matched another 650 fields and 1,775
+artifacts through the intro, preview and Turbo Nutter launch. The ordinary
+menu tape executed 22,661 translated blocks instead of 1,146,385. The
+linked table fell from 6,439 to 4,565 entries.
+
 ## FrontEnd menu state and input
 
 `src/menu_frontend.c` owns the shared menu dispatcher, input priority,

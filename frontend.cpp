@@ -66,6 +66,7 @@
 #include "menu_preview.h"
 #include "season_flow.h"
 #include "finish_screen.h"
+#include "startup_catalog.h"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -613,6 +614,27 @@ private:
         return {this, [](void* context, u32 address, u32 bytes) {
             return static_cast<Frontend*>(context)->track_memory(address, bytes);
         }};
+    }
+
+    void load_frontend_catalog() {
+        auto* table = track_memory(XTR_CATALOG_BASE, XTR_CATALOG_BYTES);
+        const auto season = services_->read_data_asset("Misc/Season", cpu_.pc);
+        if (!xtr_catalog_season(table, {season.data(), season.size()}))
+            throw FatalError{"invalid XTR Cup and Season catalogue (Misc/Season)", cpu_.pc};
+        const auto cars = services_->read_data_asset("Misc/CarTypes", cpu_.pc);
+        if (!xtr_catalog_cars(table, {cars.data(), cars.size()}))
+            throw FatalError{"invalid XTR car presets (Misc/CarTypes)", cpu_.pc};
+        const auto modules = services_->read_data_asset("Misc/Modules", cpu_.pc);
+        xtr_catalog_modules(table, {modules.data(), modules.size()});
+
+        cpu_.a[0] = XTR_CATALOG_BASE + XTR_CATALOG_SOUND_SETS;
+        cpu_.a[1] = XTR_CATALOG_BASE + 0x44; // Original Sounds/#?.Sfx filter.
+        cpu_.d[0] = 32;
+        call(0x9fb25a);
+        runtime_.write16(XTR_CATALOG_BASE + XTR_CATALOG_SOUND_COUNT, static_cast<u16>(cpu_.d[0]));
+        cpu_.d[0] = 1;
+        sem::logic_flags32(cpu_, 1);
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
     void dispatch_menu_input() {
@@ -2784,7 +2806,7 @@ private:
             },
             [](void* context, const char* name, XtrTrackAsset* asset) {
                 auto& bridge = *static_cast<TrackChunkBridge*>(context);
-                bridge.named_asset = bridge.frontend.services_->read_track_asset(name, true);
+                bridge.named_asset = bridge.frontend.services_->read_data_asset(name, 0x9fbe10, true);
                 *asset = {bridge.named_asset.data(), bridge.named_asset.size()};
                 return !bridge.named_asset.empty();
             },
@@ -2795,7 +2817,7 @@ private:
     }
 
     XtrCourseError decode_course_asset(const std::string& path, XtrTrackDecode& decode, bool sound) {
-        const auto bytes = services_->read_track_asset(path, true);
+        const auto bytes = services_->read_data_asset(path, 0x9fbe10, true);
         if (bytes.empty()) return sound ? XTR_COURSE_RESOURCE_MISSING : XTR_COURSE_MISSING;
 
         // Keep the original temporary file allocation footprint while
@@ -5300,6 +5322,7 @@ private:
         case xtr::FrontendServices::racing_library - 0x24: // Release the selected course's resources.
             library_service(0x9fbb36);
             return true;
+        case 0x884428: load_frontend_catalog(); return true;
         case 0x86c674: // Leaving a modal routine resets the input buffer.
             runtime_.write8(0x8785f1, 0);
             cpu_.a[6] = 0xdff000;

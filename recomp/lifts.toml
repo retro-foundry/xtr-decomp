@@ -2,6 +2,14 @@
 # immutable canonical Road Circuit layout checked by baseline.json.
 
 [[lift]]
+name = "Cold Cup, Season, vehicle and module catalogue loader"
+source = "src/startup_catalog.c"
+spans = [{start = 0x86db24, end = 0x86dc16}, {start = 0x884428, end = 0x8844de},
+         {start = 0x8845f8, end = 0x8856c8}, {start = 0x88593a, end = 0x885940},
+         {start = 0x886468, end = 0x886d08}]
+entries = [0x884428]
+
+[[lift]]
 name = "FrontEnd dispatcher, menu activation, navigation and confirmation"
 source = "src/menu_frontend.c"
 spans = [

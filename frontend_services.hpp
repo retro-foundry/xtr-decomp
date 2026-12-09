@@ -173,8 +173,8 @@ public:
         return address ? name_at(address, true) : std::string{};
     }
 
-    std::vector<Byte> read_track_asset(std::string_view name, bool optional = false) const {
-        const auto path = relative_asset_path(name, 0x9fbe10);
+    std::vector<Byte> read_data_asset(std::string_view name, Word caller, bool optional = false) const {
+        const auto path = relative_asset_path(name, caller);
         const auto member = member_path(assets_, path);
         if (optional && !std::filesystem::exists(member)) return {};
         return asset_bytes(member, name, true);
