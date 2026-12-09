@@ -304,6 +304,29 @@ void verify_status_art(Fixture& original, Fixture& native) {
         }
     std::printf("%u status art layouts matched before release\n", cases);
 }
+
+void verify_decimal(Fixture& original, Fixture& native) {
+    constexpr u32 digits = 0x38500;
+    unsigned cases = 0;
+    for (unsigned sample = 0; sample <= 257; ++sample) {
+        // Sample across the 16-bit range, including zero and 65535, with
+        // adjacent byte guards and nonzero high bits in the source register.
+        const auto value = static_cast<u16>(sample * 255u);
+        for (auto* f : {&original, &native})
+            for (u32 i = 0; i < 7; ++i) f->ram.write8(digits - 1 + i, 0xbc);
+        auto cpu = original.initialize_cpu(sample);
+        cpu.pc = 0x8ddbe6;
+        cpu.a[0] = digits;
+        cpu.d[0] = 0x90a70000u | value;
+        for (unsigned i = 0; cpu.pc != stop && i < 128; ++i) original.runtime.step_block(cpu);
+        check(cpu.pc == stop && cpu.a[0] == digits + 5, "Original decimal formatter did not return");
+        xtr_write_race_decimal5(native.ram.host_ptr(digits), value);
+        const Example e{false, false, false, 0, 0, 1, 8, 0, 68, sample};
+        compare_bytes(original, native, e, digits - 1, 7);
+        ++cases;
+    }
+    std::printf("%u five-digit race captions matched\n", cases);
+}
 }
 
 int main(int argc, char** argv) {
@@ -337,6 +360,7 @@ int main(int argc, char** argv) {
         verify_best_lap(original, native);
         verify_cold_setup(original, native);
         verify_status_art(original, native);
+        verify_decimal(original, native);
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

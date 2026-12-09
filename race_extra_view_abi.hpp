@@ -5,6 +5,7 @@
 
 namespace xtr {
 constexpr u32 extra_view_entry = 0x917120, car_frame_progress = 0x91710e, race_progress = 0x91758a;
+constexpr u32 extra_view_setup = 0x919a3e, race_roster_setup = 0x919ace;
 
 inline bool update_extra_view(M68kState& cpu, XtrEffectMemory memory) {
     XtrExtraView view{};
@@ -51,6 +52,18 @@ inline bool update_extra_view(M68kState& cpu, XtrEffectMemory memory) {
         cpu.x = (fixed.z & 0x8000u) != 0;
         sem::logic_flags16(cpu, cpu.d[1]);
     }
+    return true;
+}
+
+inline bool prepare_extra_view(M68kState& cpu, XtrEffectMemory memory) {
+    const auto views = xtr_prepare_extra_view(memory);
+    cpu.a[4] = XTR_EXTRA_VIEW_CONFIG;
+    sem::cmp<16>(cpu, views, XTR_RACE_MAX_LOCAL_VIEWS);
+    if (views != XTR_RACE_MAX_LOCAL_VIEWS) {
+        cpu.a[3] = XTR_PRIMARY_CAR;
+        if (!update_extra_view(cpu, memory)) return false;
+    }
+    cpu.pc = race_roster_setup;
     return true;
 }
 

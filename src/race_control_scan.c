@@ -1,7 +1,8 @@
 #include "race_control_scan.h"
 
 enum {
-    KEY_LATCHES = 0x8dd8d8, KEY_BINDINGS = 0x912e14, CONTROL_WORD = 0x912c26, INITIAL_CONTROLS = 0x912c2a,
+    RAW_COMMAND = 0x8dd8d6, KEY_LATCHES = 0x8dd8d8, KEY_SLOTS = 6,
+    KEY_BINDINGS = 0x912e14, CONTROL_WORD = 0x912c26, INITIAL_CONTROLS = 0x912c2a,
     DEVICE_MODES = 0x912c2e, ADAPTER_ENABLED = 0x912c32, AXIS_BINDINGS = 0x912c34, AXIS_STRIDE = 0x2c,
     BUTTON_BINDINGS = 0x912ce4, BUTTON_STRIDE = 0x18, COMMAND_LATCH = 0x912c1a,
 };
@@ -95,11 +96,23 @@ static uint16_t parallel_axis(uint8_t active_low)
                       (!(active_low & 2u) ? 8 : !(active_low & 1u) ? 4 : 0));
 }
 
+void xtr_publish_race_keyboard(XtrEffectMemory memory, const uint8_t *held, unsigned key_count, bool escape)
+{
+    /* The host samples a whole SDL field. Keep the authored raw-key
+     * consumer and six held slots without the CIA keyboard IRQ. */
+    *span(memory, RAW_COMMAND, 1) = escape ? 0x45 : 0;
+    uint8_t *keys = span(memory, KEY_LATCHES, KEY_SLOTS);
+    unsigned count = 0;
+    for (unsigned key = 1; key < key_count && count < KEY_SLOTS; ++key)
+        if (held[key]) keys[count++] = (uint8_t)key;
+    while (count < KEY_SLOTS) keys[count++] = 0;
+}
+
 XtrControlSample xtr_sample_race_controls(XtrEffectMemory memory, const XtrControlSignals *signals)
 {
     XtrControlSample sample = {.packed = longword(span(memory, INITIAL_CONTROLS, 4))};
-    const uint8_t *keys = span(memory, KEY_LATCHES, 6);
-    for (unsigned i = 0; i < 6; ++i)
+    const uint8_t *keys = span(memory, KEY_LATCHES, KEY_SLOTS);
+    for (unsigned i = 0; i < KEY_SLOTS; ++i)
         if (keys[i]) sample.packed |= longword(span(memory, KEY_BINDINGS + 4u * keys[i], 4));
 
     sample_joystick(memory, 1, signals->joystick[1], &sample);

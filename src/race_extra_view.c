@@ -142,6 +142,36 @@ bool xtr_update_extra_view(XtrEffectMemory memory, XtrExtraView *view)
     return true;
 }
 
+uint16_t xtr_prepare_extra_view(XtrEffectMemory memory)
+{
+    /* $919a3e: four local views leave no room for the optional camera.
+     * At smaller layouts prepare the dormant camera to follow car zero. */
+    uint8_t *config = span(memory, XTR_EXTRA_VIEW_CONFIG, VIEW_YAW_OFFSET + 2);
+    set_word(config, 0);
+    const uint16_t views = word(span(memory, XTR_RACE_LOCAL_VIEWS, 2));
+    if (views == XTR_RACE_MAX_LOCAL_VIEWS) return views;
+
+    set_long(config + VIEW_SOURCE, XTR_PRIMARY_CAR);
+    set_word(config + VIEW_MODE, UINT16_MAX);
+    set_word(config + VIEW_PAN, 0);
+    set_word(config + VIEW_DISTANCE, 0);
+    set_word(config + VIEW_YAW_OFFSET, 0);
+    const uint8_t *driver = span(memory, XTR_PRIMARY_CAR, CAR_RANK + 2);
+    uint8_t *camera = span(memory, XTR_EXTRA_VIEW_RECORD, CAR_RANK + 2);
+    set_long(camera + 0x16, 0x9032b2);
+    set_long(camera + 0x82, XTR_PRIMARY_CAR);
+    set_word(camera + CAR_RANK, word(driver + CAR_RANK));
+    set_word(camera + CAR_CAMERA_PAN, word(driver + CAR_CAMERA_PAN));
+    set_word(camera + CAR_CAMERA_DISTANCE, word(driver + CAR_CAMERA_DISTANCE));
+    set_long(camera + CAR_CAMERA_YAW, longword(driver + CAR_CAMERA_YAW));
+    set_long(camera + CAR_REAR_X, longword(driver + CAR_REAR_X));
+    set_long(camera + CAR_REAR_Z, longword(driver + CAR_REAR_Z));
+    set_word(camera + CAR_STEERING, word(driver + CAR_STEERING));
+    set_long(camera + CAR_HEADING, longword(driver + CAR_HEADING));
+    set_long(camera + CAR_TRAVEL, longword(driver + CAR_TRAVEL));
+    return views;
+}
+
 bool xtr_extra_view_enabled(XtrEffectMemory memory)
 {
     return word(span(memory, XTR_EXTRA_VIEW_CONFIG, 2)) != 0;

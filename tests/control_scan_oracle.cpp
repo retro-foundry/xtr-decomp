@@ -173,6 +173,25 @@ void run_cases(Fixture& original, Fixture& native) {
     std::printf("%u race controller samples matched (%u serial-pad, %u parallel, %u pause, %u neutral)\n",
                 sample, serial, parallel, pause, empty);
 }
+void check_sdl_keyboard(Fixture& native) {
+    std::array<u8, 128> held{};
+    for (unsigned raw : {0, 12, 39, 40, 71, 86, 102, 110}) held[raw] = 1;
+    native.ram.write8(keys - 1, 0xa9);
+    native.ram.write8(keys + 6, 0xc8);
+    xtr_publish_race_keyboard(native.memory, held.data(), held.size(), true);
+    constexpr u8 expected[] = {12, 39, 40, 71, 86, 102};
+    for (unsigned i = 0; i < 6; ++i)
+        check(native.ram.read8(keys + i) == expected[i], "The keyboard must publish the first six held codes");
+    check(native.ram.read8(keys - 2) == 0x45, "SDL Escape did not reach Race");
+    held.fill(0);
+    held[4] = 1;
+    xtr_publish_race_keyboard(native.memory, held.data(), held.size(), false);
+    check(native.ram.read8(keys - 2) == 0 && native.ram.read8(keys) == 4, "Keyboard release did not update Race");
+    for (unsigned i = 1; i < 6; ++i)
+        check(native.ram.read8(keys + i) == 0, "An unheld slot retained a stale key");
+    check(native.ram.read8(keys - 1) == 0xa9 && native.ram.read8(keys + 6) == 0xc8,
+          "The SDL input sample touched a neighboring Race latch");
+}
 }
 
 int main(int argc, char** argv) {
@@ -183,6 +202,7 @@ int main(int argc, char** argv) {
         const xtr::ProgramImage image(bytes);
         Fixture original(image, true), native(image, false);
         run_cases(original, native);
+        check_sdl_keyboard(native);
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

@@ -286,7 +286,7 @@ spans = [{start = 0x916ef6, end = 0x91703a}]
 [[lift]]
 name = "extra follow and trackside camera and frame-end handoff"
 source = "src/race_extra_view.c"
-spans = [{start = 0x917100, end = 0x917294}]
+spans = [{start = 0x917100, end = 0x917294}, {start = 0x919a3e, end = 0x919ace}]
 entries = [0x917100, 0x91710e, 0x917120]
 
 [[lift]]
@@ -345,6 +345,13 @@ entries = [0x91c762, 0x91c8ae, 0x91c926, 0x91c98a, 0x91c9aa, 0x91ca12]
 name = "keyboard, joystick and optional pad control sampling"
 source = "src/race_control_scan.c"
 spans = [{start = 0x911a8a, end = 0x911dcc}]
+
+[[lift]]
+name = "Race input latch from SDL and retirement of CIA and raster interrupt wrappers"
+source = "src/race_control_scan.c"
+spans = [{start = 0x8dd740, end = 0x8dd844}, {start = 0x91d0a4, end = 0x91d144},
+         {start = 0x91d43c, end = 0x91d450}]
+entries = []
 
 [[lift]]
 name = "race keyboard dispatch, SDL pause navigation and pause state transitions"
@@ -472,7 +479,7 @@ spans = [{start = 0x91ddb6, end = 0x91ddf2}]
 [[lift]]
 name = "ranked and arena race HUD, timings, scores and status artwork"
 source = "src/race_hud.c"
-spans = [{start = 0x91ddf2, end = 0x91e83e}]
+spans = [{start = 0x8ddbe6, end = 0x8ddc18}, {start = 0x91ddf2, end = 0x91e83e}]
 entries = [0x91ddf2]
 
 [[lift]]
@@ -728,7 +735,7 @@ name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},
          {start = 0x91d450, end = 0x91d480}, {start = 0x91dcee, end = 0x91ddb6}]
-entries = [0x91d144]
+entries = []
 
 [[lift]]
 name = "Race allocation registry, marker checks and release"

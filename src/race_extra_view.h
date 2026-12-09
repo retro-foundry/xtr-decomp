@@ -8,7 +8,8 @@
 extern "C" {
 #endif
 
-enum { XTR_EXTRA_VIEW_RECORD = 0x8e1dea, XTR_EXTRA_VIEW_CONFIG = 0x8e1ecc };
+enum { XTR_PRIMARY_CAR = 0x8e16da, XTR_EXTRA_VIEW_RECORD = 0x8e1dea, XTR_EXTRA_VIEW_CONFIG = 0x8e1ecc,
+       XTR_RACE_LOCAL_VIEWS = 0x8e141c, XTR_RACE_MAX_LOCAL_VIEWS = 4 };
 
 typedef struct {
     uint32_t rear_x, rear_z, x_vector, z_vector, travel_heading;
@@ -30,6 +31,7 @@ typedef struct {
 } XtrExtraView;
 
 bool xtr_update_extra_view(XtrEffectMemory memory, XtrExtraView *view);
+uint16_t xtr_prepare_extra_view(XtrEffectMemory memory);
 bool xtr_extra_view_enabled(XtrEffectMemory memory);
 uint16_t xtr_race_checkpoint_count(XtrEffectMemory memory);
 

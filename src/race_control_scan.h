@@ -23,6 +23,7 @@ typedef struct {
 } XtrControlSample;
 
 XtrControlSample xtr_sample_race_controls(XtrEffectMemory memory, const XtrControlSignals *signals);
+void xtr_publish_race_keyboard(XtrEffectMemory memory, const uint8_t *held, unsigned key_count, bool escape);
 
 #ifdef __cplusplus
 }

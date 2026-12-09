@@ -162,17 +162,22 @@ static void glyph(const HudView *v, uint32_t dest, uint32_t font, unsigned symbo
     stripe(v, dest, 0, 8, 1, font + symbol, FONT_ROW, 26, false);
 }
 
-static const uint8_t *decimal(const HudView *v, uint32_t dest, uint16_t value)
+void xtr_write_race_decimal5(uint8_t digits[5], uint16_t value)
 {
     /* The original staged decimal divisor table is at $8ddc48. */
     static const unsigned places[4] = {10000, 1000, 100, 10};
     unsigned remaining = value;
-    uint8_t *digits = span(v, dest, 5);
     for (unsigned i = 0; i < 4; ++i) {
         digits[i] = (uint8_t)('0' + remaining / places[i]);
         remaining %= places[i];
     }
     digits[4] = (uint8_t)('0' + remaining);
+}
+
+static const uint8_t *decimal(const HudView *v, uint32_t dest, uint16_t value)
+{
+    uint8_t *digits = span(v, dest, 5);
+    xtr_write_race_decimal5(digits, value);
     return digits;
 }
 

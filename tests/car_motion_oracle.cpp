@@ -670,6 +670,23 @@ void check_extra_view(Fixture& original, Fixture& native) {
     std::printf("%u extra camera updates (%u follow, %u full scans, %u neighbor scans) and %u frame ends matched\n",
                 calls, following, complete, neighbors, frames);
 }
+
+void check_camera_start(Fixture& original, Fixture& native) {
+    unsigned cases = 0;
+    for (u16 views = 1; views <= XTR_RACE_MAX_LOCAL_VIEWS; ++views)
+        for (unsigned sample = 0; sample < 32; ++sample) {
+            auto expected = original.initialize(xtr::extra_view_setup, sample);
+            auto actual = native.initialize(xtr::extra_view_setup, sample);
+            for (auto* f : {&original, &native}) {
+                f->ram.write16(XTR_RACE_LOCAL_VIEWS, views);
+                initialize_extra(*f, sample * 2 + 1, 2, 0xf001, sample % 4);
+            }
+            original.run_to(expected, {xtr::race_roster_setup});
+            check(xtr::prepare_extra_view(actual, native.memory), "Native rejected the opening camera");
+            compare_view(original, native, expected, actual, xtr::extra_view_setup, cases++);
+        }
+    std::printf("%u opening camera setups matched across all local layouts\n", cases);
+}
 }
 
 int main(int argc, char** argv) {
@@ -691,6 +708,7 @@ int main(int argc, char** argv) {
         Fixture view_original(image), view_native(image);
         generated::install_blocks(view_original.runtime.blocks());
         check_extra_view(view_original, view_native);
+        check_camera_start(view_original, view_native);
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

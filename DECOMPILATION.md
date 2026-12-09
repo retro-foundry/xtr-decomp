@@ -1299,6 +1299,27 @@ with 284 exact values. The Setup save/reload verifier matched 11,016
 save bytes and passed all four autosave combinations. The main
 fragment fell from 400 to 314 translated entries.
 
+## Opening camera and SDL race input
+
+C prepares the dormant follow camera before the roster setup. At
+one to three local players it seeds the original car-zero source,
+copies the initial drawing state and runs the native follow update.
+At four it clears the enable word and leaves the other slots alone.
+The roster still gets the same camera register state for its initial
+computer-driver lookup. This change does not add a camera toggle.
+
+C now publishes the Escape code and six held-key slots from the SDL
+field sample. The original keyboard IRQ and raster interrupt wrappers
+are no longer linked. The HUD's existing five-digit writer also
+replaces its remaining redundant translated helper.
+
+All 65 tests passed, including comparisons against 128 original
+camera initializations and 258 five-digit strings. The Cup, four-way
+split-screen, Turbo Nutter pause and Season windows matched 2,373
+fields with no pixel, PCM or sampled-state differences. Road Circuit 1
+and Kiwi Space Port 1 again matched all 81,920 original indices on
+the first published race frame. There are now 191 translated entries.
+
 ## Still translated
 
 Parts of the FrontEnd, Race services, and legacy display paths

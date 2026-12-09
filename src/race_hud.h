@@ -26,6 +26,7 @@ typedef struct {
 } XtrStatusArt;
 
 bool xtr_update_race_hud(XtrEffectMemory memory, XtrHudUpdate *update);
+void xtr_write_race_decimal5(uint8_t digits[5], uint16_t value);
 bool xtr_update_best_lap_strip(XtrEffectMemory memory, XtrBestLapStrip *strip);
 bool xtr_stage_race_status_art(XtrEffectMemory memory, uint32_t scratch, XtrStatusArt *art);
 

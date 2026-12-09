@@ -1777,7 +1777,8 @@ private:
         if (runtime_.read16(0x8e1540) & 0x8000u)
             for (unsigned i = 0; i < count; ++i)
                 write_start_pose(cars + stride * i, xtr_start_pose(authored_pose(i)));
-        cpu_.pc = 0x919a3e;
+        if (!xtr::prepare_extra_view(cpu_, race_effect_memory()))
+            throw FatalError{"invalid XTR opening camera", xtr::extra_view_setup};
     }
 
     void clear_race_dust() {
@@ -2983,7 +2984,6 @@ private:
         }
         for (unsigned i = 1; i < 8; ++i) cpu_.d[i] = pop_ram32_68020(runtime_, cpu_);
         for (unsigned i = 0; i < 6; ++i) cpu_.a[i] = pop_ram32_68020(runtime_, cpu_);
-        cpu_.pc = playing ? 0x91d43c : 0x91d480;
     }
 
     void advance_race(u8 controls) {
@@ -2992,13 +2992,7 @@ private:
         if (!fire) awaiting_race_release_ = false;
         race_input_.set(controls & 4, controls & 8, controls & 1, controls & 2,
                         fire && !awaiting_race_release_);
-        // Supply the original raw key after its hardware keyboard handshake.
-        runtime_.write8(0x8dd8d6, controls & escape_key ? 0x45 : 0);
-        unsigned held_count = 0;
-        auto* keys = track_memory(0x8dd8d8, 6);
-        for (unsigned key = 1; key < XTR_CONTROL_KEYS && held_count < 6; ++key)
-            if (input_.key[key]) keys[held_count++] = static_cast<u8>(key);
-        std::fill(keys + held_count, keys + 6, 0);
+        xtr_publish_race_keyboard(race_effect_memory(), input_.key, XTR_CONTROL_KEYS, (controls & escape_key) != 0);
         const auto foreground = cpu_;
         cpu_.pc = 0x91d144;
         cpu_.a[6] = 0xdff000;
@@ -5652,7 +5646,6 @@ private:
         case 0x91758a: update_race_progress(); return true;
         case 0x917a04: return_from_standings(false); return true;
         case 0x91923e: export_race_results(); return true;
-        case 0x91d144: update_race_simulation(); return true;
         case 0x8861f8: load_cup_opponent_presets(); return true;
         case 0x886402: reverse_cup_grid(); return true;
         case 0x87309a: order_cup_points(); return true;
