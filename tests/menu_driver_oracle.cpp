@@ -78,7 +78,7 @@ struct Fixture {
 
     template<class End>
     void run_original(M68kState& cpu, End end) {
-        for (unsigned i = 0; i < 2048; ++i) {
+        for (unsigned i = 0; i < 8192; ++i) {
             switch (cpu.pc) {
             // The SDL baseline already replaces only these hardware operations.
             case 0x86fbd6: case 0x87b148: cpu.pc = runtime.pop32(cpu); break;
@@ -248,6 +248,55 @@ void verify_modal(Fixture& original, Fixture& native) {
                 }
     std::printf("%u modal routes matched to the input, link or cleanup boundary\n", sample);
 }
+
+void verify_start_grid(Fixture& original, Fixture& native) {
+    unsigned cases = 0;
+    constexpr u32 mode_entry[] = {0x873a2a, 0x873d1c, 0x873f54, 0x873f92};
+    for (u16 mode = 1; mode <= 4; ++mode)
+        for (u16 local = 0; local <= 4; ++local)
+            for (u16 linked = 0; linked <= 4; ++linked)
+                for (u16 opponents : {0, 1, 7, 12, 0xffff})
+                    for (unsigned tuning = 0; tuning < 4; ++tuning) {
+                        for (auto* f : {&original, &native}) {
+                            f->seed(cases, local, linked, linked ? 1 : 0, linked != 0);
+                            auto& ram = f->ram;
+                            ram.write16(settings, mode);
+                            ram.write16(settings + 2, static_cast<u16>(cases % 3));
+                            ram.write8(settings + 9, tuning & 1 ? 0x80 : 0);
+                            ram.write16(settings + 10, local);
+                            ram.write16(settings + 12, linked);
+                            ram.write16(settings + 14, opponents);
+                            ram.write8(settings + 0x67, tuning & 2 ? 0x80 : 0);
+                            for (unsigned i = 0; i < XTR_DRIVER_COUNT * XTR_DRIVER_ROSTER_BYTES; ++i)
+                                ram.write8(XTR_DRIVER_ROSTER + i, static_cast<u8>(cases * 7u + i));
+                            for (unsigned i = 0; i < XTR_DRIVER_COUNT * XTR_DRIVER_TUNING_BYTES; ++i) {
+                                ram.write8(XTR_DRIVER_TUNING + i, static_cast<u8>(cases + i * 17u));
+                                ram.write8(XTR_DRIVER_PRESETS + i, static_cast<u8>(cases + i * 59u));
+                            }
+                            for (unsigned i = 0; i < XTR_DRIVER_COUNT * 2u; ++i)
+                                ram.write8(XTR_DRIVER_GRID + i, 0xdd);
+                        }
+                        auto a = original.start(xtr::driver_start_grid_entry, cases);
+                        auto b = native.start(xtr::driver_start_grid_entry, cases);
+                        const u32 target = mode_entry[mode - 1];
+                        original.run_original(a, [target](u32 pc) { return pc == target; });
+                        check(xtr::start_driver_grid(native.runtime, b, native.memory), "C rejected an original grid fixture");
+                        compare(original, native, a, b, cases);
+                        const auto same = [&](u32 address, unsigned bytes) {
+                            for (unsigned i = 0; i < bytes; ++i) {
+                                if (original.ram.peek8(address + i) == native.ram.peek8(address + i)) continue;
+                                std::fprintf(stderr, "Grid fixture %u RAM differs at %06x\n", cases, address + i);
+                                throw std::runtime_error("Opening grid writes differ");
+                            }
+                        };
+                        same(settings, 0x6a);
+                        same(XTR_DRIVER_ROSTER, XTR_DRIVER_COUNT * XTR_DRIVER_ROSTER_BYTES);
+                        same(XTR_DRIVER_TUNING, XTR_DRIVER_COUNT * XTR_DRIVER_TUNING_BYTES);
+                        same(XTR_DRIVER_GRID, 2 * XTR_DRIVER_COUNT);
+                        ++cases;
+                    }
+    std::printf("%u opening grids matched roster, tuning and dispatch state\n", cases);
+}
 }
 
 int main(int argc, char** argv) {
@@ -260,6 +309,7 @@ int main(int argc, char** argv) {
         verify_setup(original, native);
         verify_polls(original, native);
         verify_modal(original, native);
+        verify_start_grid(original, native);
         return 0;
     } catch (const FatalError& error) {
         std::fprintf(stderr, "%s at %06x\n", error.reason, error.address);

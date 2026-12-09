@@ -1155,6 +1155,23 @@ PCM and sampled race state. The Road DNF and restart also passed the
 retained original gameplay and image comparisons. The main fragment
 fell from 2,041 to 1,613 translated entries.
 
+## Opening roster and race grid
+
+`xtr_seed_starting_grid` in `src/menu_driver.c` builds all eight driver
+records after driver selection. It copies tuning by character, applies
+the Season and engine-override defaults, and places the selected computer
+drivers ahead of the local and linked player groups. The adapter retains
+the original mode dispatch call and return.
+
+The original-code oracle matched all roster, tuning and grid bytes and
+the mode-entry registers and flags in 2,000 fixtures. Road Circuit and
+Kiwi Space Port first publications each matched 81,920 original indices.
+Single Race, Silltunna Season and Tortoise Cup opening replays matched
+1,903 fields and 14,024 artifacts, including race setup, indices, state
+and PCM. All 63 tests passed. The main fragment fell from 1,613 to 1,271
+translated entries. Linked-player layout is fixture coverage, not
+end-to-end multiplayer verification.
+
 ## Still translated
 
 Parts of the FrontEnd, Race services, and legacy display paths

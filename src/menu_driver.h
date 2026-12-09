@@ -15,6 +15,9 @@ enum {
     XTR_DRIVER_SELECTED = 0x877af4, XTR_DRIVER_TAKEN = 0x877b04,
     XTR_DRIVER_CONFIRMED = 0x877b0c, XTR_DRIVER_LINK_FAILED = 0x87856a,
     XTR_DRIVER_LINK_ROLE = 0x87863a, XTR_DRIVER_LINK = 0x87863c,
+    XTR_DRIVER_SETTINGS = 0x8785f2, XTR_DRIVER_ROSTER = 0x882d6c, XTR_DRIVER_ROSTER_BYTES = 34,
+    XTR_DRIVER_PRESETS = 0x882e7c, XTR_DRIVER_TUNING = 0x883c3c, XTR_DRIVER_TUNING_BYTES = 44,
+    XTR_DRIVER_GRID = 0x883d9c,
 };
 
 typedef enum {
@@ -41,10 +44,17 @@ typedef struct {
     uint32_t last_marker;
 } XtrDriverSetup;
 
+typedef struct {
+    uint16_t mode, engine_class, local, linked, requested_opponents, opponents;
+    uint8_t engine_override;
+    uint32_t begin_mode;
+} XtrStartingGrid;
+
 bool xtr_driver_setup(XtrMenuMemory memory, XtrDriverSetup *setup);
 bool xtr_poll_drivers(XtrMenuMemory memory, XtrDriverPoll *poll);
 uint32_t xtr_fill_computer_drivers(XtrMenuMemory memory);
 void xtr_leave_driver_menu(XtrMenuMemory memory);
+bool xtr_seed_starting_grid(XtrMenuMemory memory, XtrStartingGrid *grid);
 
 #ifdef __cplusplus
 }

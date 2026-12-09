@@ -10,6 +10,30 @@ constexpr arecomp::u32 driver_leave_entry = 0x870186;
 constexpr arecomp::u32 driver_modal_entry = 0x8701ca;
 constexpr arecomp::u32 driver_poll_entry = 0x870260;
 constexpr arecomp::u32 driver_computer_entry = 0x8706d2;
+constexpr arecomp::u32 driver_start_grid_entry = 0x8738b8, driver_start_grid_return = 0x873928;
+
+inline bool start_driver_grid(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMenuMemory memory) {
+    using namespace arecomp;
+    XtrStartingGrid grid;
+    if (!xtr_seed_starting_grid(memory, &grid)) return false;
+    const auto set_word = [&](unsigned reg, u16 value) {
+        cpu.d[reg] = (cpu.d[reg] & 0xffff0000u) | value;
+    };
+    const auto humans = static_cast<u16>(grid.local + grid.linked);
+    cpu.d[0] = sem::sub<16>(cpu, grid.mode, 1);
+    // The linked-player pass leaves D1 at its last appended byte offset if
+    // seat seven is linked, or at the linked type tag on its final mismatch.
+    cpu.d[1] = grid.linked && humans == XTR_DRIVER_COUNT ? 2u * (XTR_DRIVER_COUNT - 1) : 2;
+    set_word(2, grid.opponents);
+    set_word(3, grid.requested_opponents ? humans : grid.mode);
+    set_word(4, grid.requested_opponents ? XTR_DRIVER_COUNT - humans : grid.engine_class);
+    cpu.d[5] = (cpu.d[5] & 0xffffff00u) | grid.engine_override;
+    cpu.a[0] = XTR_DRIVER_SETTINGS;
+    cpu.a[1] = grid.begin_mode;
+    push_ram32_68020(rt, cpu, driver_start_grid_return);
+    cpu.pc = cpu.a[1];
+    return true;
+}
 
 inline bool set_up_driver_menu(arecomp::M68kState& cpu, XtrMenuMemory memory) {
     using namespace arecomp;

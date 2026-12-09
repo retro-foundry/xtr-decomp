@@ -5588,6 +5588,11 @@ private:
         case 0x886402: reverse_cup_grid(); return true;
         case 0x87309a: order_cup_points(); return true;
         case 0x873042: score_frontend_results(); return true;
+        case xtr::driver_start_grid_entry:
+            if (!xtr::start_driver_grid(runtime_, cpu_, menu_memory()))
+                throw FatalError{"invalid XTR race roster selection", XTR_DRIVER_SELECTED};
+            return true;
+        case xtr::driver_start_grid_return: cpu_.pc = pop_ram32_68020(runtime_, cpu_); return true;
         case 0x8729b2: open_post_race(); return true;
         case 0x8730ea: poll_post_race(); return true;
         case 0x873284: poll_record_initials(); return true;

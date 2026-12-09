@@ -1,9 +1,12 @@
 #include "menu_driver.h"
 
+#include <string.h>
+
 enum {
     MENU_STATE = 0x876894, TRANSITION_REQUEST = 0x8768c7, PREVIEW_ACTIVE = 0x87645a,
     INPUT_COOLDOWN = 0x878b30, PAD_BYTES = 0x878b36,
-    SETTINGS = 0x8785f2, FIRST_GROUP = SETTINGS + 0xa, SECOND_GROUP = SETTINGS + 0xc,
+    SETTINGS = XTR_DRIVER_SETTINGS, FIRST_GROUP = SETTINGS + 0xa, SECOND_GROUP = SETTINGS + 0xc,
+    COMPUTER_COUNT = SETTINGS + 0xe, START_MODE_TABLE = 0x87393a,
     LEFT = 4, RIGHT = 8, FIRE = 16,
 };
 
@@ -162,4 +165,63 @@ void xtr_leave_driver_menu(XtrMenuMemory m)
     set_word(m, MENU_STATE, 3);
     set_long(m, XTR_DRIVER_DISPLAY, 0xa918);
     set_long(m, PREVIEW_ACTIVE, 0);
+}
+
+bool xtr_seed_starting_grid(XtrMenuMemory m, XtrStartingGrid *grid)
+{
+    enum { COMPUTER = 0, LOCAL = 1, LINKED = 2 };
+    const uint16_t mode = word(m, SETTINGS);
+    const uint16_t local = word(m, FIRST_GROUP), linked = word(m, SECOND_GROUP);
+    const unsigned humans = (unsigned)local + linked;
+    if (mode < 1 || mode > 4 || humans > XTR_DRIVER_COUNT) return false;
+
+    uint16_t selected[XTR_DRIVER_COUNT];
+    for (unsigned seat = 0; seat < XTR_DRIVER_COUNT; ++seat) {
+        selected[seat] = word(m, XTR_DRIVER_SELECTED + 2u * seat);
+        if (seat < humans && selected[seat] >= XTR_DRIVER_COUNT) return false;
+    }
+
+    const bool stock_tuning = *at(m, SETTINGS + 9, 1) != 0;
+    const uint8_t engine_override = *at(m, SETTINGS + 0x67, 1);
+    for (unsigned seat = 0; seat < XTR_DRIVER_COUNT; ++seat) {
+        const uint32_t driver = XTR_DRIVER_ROSTER + seat * XTR_DRIVER_ROSTER_BYTES;
+        const uint16_t type = seat < local ? LOCAL : seat < humans ? LINKED : COMPUTER;
+        memset(at(m, driver, XTR_DRIVER_ROSTER_BYTES), 0, XTR_DRIVER_ROSTER_BYTES);
+        set_word(m, driver, type);
+        set_word(m, driver + 2, selected[seat]);
+        if (type == COMPUTER) continue;
+
+        // Working tuning is indexed by character, not the seat's roster index.
+        const unsigned offset = selected[seat] * XTR_DRIVER_TUNING_BYTES;
+        const uint32_t tuning = XTR_DRIVER_TUNING + offset;
+        const uint32_t preset = XTR_DRIVER_PRESETS + (stock_tuning ? 0 : offset);
+        memcpy(at(m, tuning, XTR_DRIVER_TUNING_BYTES),
+               at(m, preset, XTR_DRIVER_TUNING_BYTES), XTR_DRIVER_TUNING_BYTES);
+        const uint16_t upgrades = mode == 2 ? 0 : 2;
+        set_word(m, tuning + 0x18, engine_override ? 4 : upgrades);
+        set_word(m, tuning + 0x1e, upgrades);
+        set_word(m, tuning + 0x20, upgrades);
+    }
+
+    const uint16_t requested = word(m, COMPUTER_COUNT);
+    const uint16_t slots = (uint16_t)(XTR_DRIVER_COUNT - humans);
+    uint16_t opponents = requested;
+    // The FrontEnd uses a signed clamp, followed by the grid's unsigned limit.
+    if ((requested ^ 0x8000u) > (slots ^ 0x8000u)) {
+        opponents = slots;
+        set_word(m, COMPUTER_COUNT, opponents);
+    }
+    memset(at(m, XTR_DRIVER_GRID, 2 * XTR_DRIVER_COUNT), 0, 2 * XTR_DRIVER_COUNT);
+    unsigned place = 0;
+    for (unsigned seat = humans; seat < XTR_DRIVER_COUNT && place < opponents; ++seat)
+        set_word(m, XTR_DRIVER_GRID + 2u * place++, (uint16_t)seat);
+    for (unsigned seat = 0; seat < humans; ++seat)
+        set_word(m, XTR_DRIVER_GRID + 2u * place++, (uint16_t)seat);
+
+    *grid = (XtrStartingGrid){
+        .mode = mode, .engine_class = word(m, SETTINGS + 2),
+        .local = local, .linked = linked, .requested_opponents = requested, .opponents = opponents,
+        .engine_override = engine_override, .begin_mode = longword(m, START_MODE_TABLE + 4u * (mode - 1)),
+    };
+    return true;
 }

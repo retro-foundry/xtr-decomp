@@ -148,6 +148,12 @@ entries = [0x873042, 0x87394a, 0x873a2a, 0x873a50, 0x873a98, 0x873a9c,
            0x873ab8, 0x873ad2, 0x873ad6, 0x873ae8, 0x873b28, 0x873b4a]
 
 [[lift]]
+name = "Selected driver roster, tuning and opening grid"
+source = "src/menu_driver.c"
+spans = [{start = 0x8738b8, end = 0x87392a}, {start = 0x8859e4, end = 0x885f62}]
+entries = [0x8738b8, 0x873928]
+
+[[lift]]
 name = "Race and arena results and lap-record initials"
 source = "src/post_race.c"
 spans = [{start = 0x8729b2, end = 0x872f08}, {start = 0x8730de, end = 0x8734e0}]
