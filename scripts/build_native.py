@@ -49,12 +49,12 @@ def verify_lifts(generated):
 
 def build_race_rules_oracle(arecomp, build, contract):
     # Compile the original effect and item routines from the checked Race bank.
-    ranges = ((0x9134a0, 0x9134aa), (0x913546, 0x913548), (0x9145c4, 0x9149aa), (0x914a1e, 0x91520c),
+    ranges = ((0x9134a0, 0x913548), (0x9145c4, 0x9149aa), (0x914a1e, 0x91520c),
               (0x915210, 0x915224),
               (0x915646, 0x9161e2), (0x916246, 0x9162d8),
-              (0x917c66, 0x917d82), (0x917d8e, 0x917ddc),
+              (0x917a04, 0x917b24), (0x917b48, 0x917d82), (0x917d8e, 0x917ddc),
               (0x9184b6, 0x9186b8), (0x9187d0, 0x918918), (0x918ac8, 0x918ba0),
-              (0x91cd50, 0x91cd88), (0x91fd88, 0x91fdb6))
+              (0x91b634, 0x91b6a0), (0x91cb38, 0x91cb78), (0x91cd50, 0x91cd88), (0x91fd88, 0x91fdb6))
     source = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
     code = tomllib.loads(source)['code']
     entries = [pc for pc in code['entry_points'] if in_lifts(pc, ranges)]
@@ -137,7 +137,8 @@ def build_native(args):
              'xtr_race_checkpoints_test', 'xtr_race_results_test', 'xtr_race_export_test',
              'xtr_race_setup_test', 'xtr_race_heap_test', 'xtr_race_lifecycle_test',
              'xtr_race_field_test', 'xtr_race_palette_test', 'xtr_race_object_motion_test',
-             'xtr_race_effects_test', 'xtr_projectile_oracle_test', 'xtr_item_oracle_test'] if args.test else []
+             'xtr_race_effects_test', 'xtr_projectile_oracle_test', 'xtr_item_oracle_test',
+             'xtr_arena_oracle_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

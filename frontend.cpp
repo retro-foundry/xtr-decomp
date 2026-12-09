@@ -31,12 +31,12 @@
 #include "race_projectile_abi.hpp"
 #include "race_items_abi.hpp"
 #include "race_item_contact_abi.hpp"
+#include "race_arena_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
 #include "race_sprite_art.h"
 #include "race_sprite_view.h"
-#include "race_standings.h"
 #include "race_checkpoints.h"
 #include "race_results.h"
 #include "race_export.h"
@@ -2832,31 +2832,7 @@ private:
     }
 
     void assign_race_standings() {
-        constexpr u32 standings = 0x8e1efa, distances = 0x8e1f1a, rank_addresses = 0x917b24;
-        constexpr u32 car_base = 0x8e16da, car_stride = 0xe2, car_count = 8;
-        XtrRacePlace order[car_count];
-        for (u32 i = 0; i < car_count; ++i) {
-            const auto car = runtime_.read16(standings + i * 4u);
-            order[i] = {car, runtime_.read16(standings + i * 4u + 2u),
-                        runtime_.read32(distances + 4u * sign_extend_16(car))};
-        }
-        xtr_sort_standings(order, car_count);
-        for (u32 i = 0; i < car_count; ++i) {
-            runtime_.write16(standings + i * 4u, order[i].car);
-            runtime_.write16(standings + i * 4u + 2u, order[i].progress);
-            const auto rank = runtime_.read32(rank_addresses + 4u * sign_extend_16(order[i].car));
-            runtime_.write16(rank, static_cast<u16>(i + 1u));
-        }
-        u16 positions[car_count];
-        unsigned humans = 0;
-        for (u32 i = 0; i < car_count; ++i) {
-            const auto car = car_base + i * car_stride;
-            positions[i] = runtime_.read16(car + 0xaa);
-            if (runtime_.read16(car + 2)) humans |= 1u << i;
-        }
-        const auto leader = xtr_leading_human(positions, car_count, humans);
-        runtime_.write16(0x8e1408, xtr_standings_power_shift(leader, runtime_.read16(0x8e1404),
-                                                           runtime_.read16(0x8e1406)));
+        xtr_assign_race_places(race_effect_memory());
     }
 
     void return_from_standings(bool single_check) {
@@ -3031,25 +3007,20 @@ private:
         constexpr u32 car_base = 0x8e16da, car_stride = 0xe2, interval_address = 0x8e1536;
         const bool arena = (runtime_.read16(0x8e1540) & 0x8000u) != 0;
         const auto cars = runtime_.read16(0x8e1422);
-        if (arena && runtime_.read16(0x90fa10)) {
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
-            return;
+        if (arena) {
+            switch (xtr_update_arena_progress(race_effect_memory())) {
+            case XTR_ARENA_PROGRESS_PUBLISH:
+                return_from_standings(false);
+                return;
+            case XTR_ARENA_PROGRESS_LOCKED: case XTR_ARENA_PROGRESS_WAIT:
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                return;
+            case XTR_ARENA_PROGRESS_INVALID:
+                throw FatalError{"invalid XTR arena standings", car_base};
+            }
         }
         const auto interval = static_cast<u16>(runtime_.read16(interval_address) - 1u);
         runtime_.write16(interval_address, interval);
-        if (arena) {
-            if (!(interval & 0x8000u)) {
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
-                return;
-            }
-            runtime_.write16(interval_address, 4);
-            for (u16 i = 0; i < cars; ++i) {
-                const auto car = car_base + u32(i) * car_stride;
-                write_car_progress(car, static_cast<u16>(i + 1u), xtr_arena_progress(runtime_.read16(car + 0xe0)));
-            }
-            return_from_standings(false);
-            return;
-        }
         const auto count = runtime_.read16(0x8e1f9e);
         bool due = (interval & 0x8000u) != 0;
         if (!due) {
@@ -4392,6 +4363,24 @@ private:
             return true;
         case 0x91fd88:
             xtr::queue_race_notice(cpu_, race_effect_memory());
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x9134a0: {
+            bool completed;
+            if (!xtr::finish_arena(cpu_, race_effect_memory(), completed))
+                throw FatalError{"invalid XTR arena finish layout", cpu_.pc};
+            if (completed && trace_standings_) ++standings_updates_;
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        }
+        case 0x91cb38:
+            if (!xtr::clear_race_notice_strip(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR notice strip", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x91b634:
+            if (!xtr::update_race_edge_markers(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR race edge markers", cpu_.pc};
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x9160c0: case 0x916082: case 0x916130: {

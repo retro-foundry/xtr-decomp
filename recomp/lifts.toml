@@ -432,6 +432,13 @@ source = "src/race_sfx.c"
 spans = [{start = 0x91fd88, end = 0x91fdb6}]
 
 [[lift]]
+name = "arena finish, final standings publication and race notice strips"
+source = "src/race_arena.c"
+spans = [{start = 0x9134a0, end = 0x913548}, {start = 0x917c0c, end = 0x917c66},
+         {start = 0x91b634, end = 0x91b6a0}, {start = 0x91cb38, end = 0x91cb78}]
+entries = [0x9134a0, 0x91b634, 0x91cb38]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

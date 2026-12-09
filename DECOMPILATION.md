@@ -44,8 +44,8 @@ retains shots already fired if the next primary sprite reservation
 fails. Homing selects the car ahead by rank or the nearest other
 car in the arena. Continuing to hold Fire does not detonate a planted
 item. The primary-item contact scan and all six response paths are
-C in `src/race_item_contact.c`. The arena finish callback remains
-translated and still uses the native standings sort.
+C in `src/race_item_contact.c`. The arena finish callback and final
+standings publication are C in `src/race_arena.c`.
 Verification matched the held icon's visible
 pixels against the original and exercised pickups on Road Circuit,
 Tropical Islands and Floating City, and a Season Race boost.
@@ -71,6 +71,13 @@ state for arming, protection, debris, wrecks, capped arena hit credit,
 match-point cues and denied wins. They also compare the register
 handoff and guest return to an accepted arena finish. The arena fixture
 does not validate a full live arena match.
+
+The finish oracle now also exercises the entire accepted and locked
+finish sequence, from score publication through standings, notices,
+edge markers, and entry to the existing results delay. It compares
+96 finish cases and 162 helper cases with the original routines.
+The notice draw uses the same chunky notice boundary as the playable
+baseline. Both the ranked order and the winner notice are checked.
 
 The short race tune notice latch also uses C in `src/race_sfx.c`.
 It leaves the pending notice unchanged when disabled or when its
