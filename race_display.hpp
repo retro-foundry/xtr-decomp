@@ -65,7 +65,8 @@ public:
         compose_hud(screen, hud_, {static_cast<std::int16_t>(ram.peek16(player + 0x9a)),
                                   static_cast<std::int16_t>(ram.peek16(player + 0x9c)),
                                   ram.peek16(player + 0xaa), ram.peek16(player + 0xa2)},
-                    arena ? 1 : static_cast<std::int16_t>(ram.peek16(pause::lap_times)));
+                    arena ? -1 : static_cast<std::int16_t>(ram.peek16(pause::lap_times)));
+        if (arena) draw_arena_scores(screen, ram, player, 0, screen_height, width);
         if (phase <= -2 && static_cast<std::int16_t>(ram.peek16(player + 0xb2)) >= 0)
             draw_item(screen, palette, ram, player);
         if (ram.peek16(0x8e151c) == 1) draw_options(screen, ram);
@@ -114,12 +115,52 @@ private:
             compose_hud(screen, hud_, {static_cast<std::int16_t>(ram.peek16(car + 0x9a)),
                                       static_cast<std::int16_t>(ram.peek16(car + 0x9c)),
                                       ram.peek16(car + 0xaa), ram.peek16(car + 0xa2)},
-                        arena ? 1 : static_cast<std::int16_t>(ram.peek16(pause::lap_times)),
+                        arena ? -1 : static_cast<std::int16_t>(ram.peek16(pause::lap_times)),
                         top, layout.panel_height, layout.left, layout.left + layout.panel_width);
+            if (arena) draw_arena_scores(screen, ram, car, top, layout.panel_height, layout.left + layout.panel_width);
             if (phase <= -2 && static_cast<std::int16_t>(ram.peek16(car + 0xb2)) >= 0)
                 draw_item(screen, palette, ram, car, layout.left, top, layout.panel_height);
         }
         if (ram.peek16(0x8e151c) == 1) draw_options(screen, ram);
+    }
+
+    void draw_arena_scores(Screen& screen, const arecomp::GuestMemory& ram, arecomp::u32 car,
+                           int top, int height, int right) const {
+        const auto mode = static_cast<std::int16_t>(ram.peek16(pause::lap_times));
+        if (mode < 0) return;
+        const auto* digits = hud_.data() + 16 * 6;
+        const auto stamp = [&](unsigned glyph, int x, int y, bool alternate) {
+            const auto* pixels = digits + glyph * 64u;
+            for (int j = 0; j < 8 && y + j < top + height; ++j)
+                for (int i = 0; i < 8; ++i) {
+                    const auto c = pixels[j * 8 + i];
+                    if (c >= 2 && x + i >= 0 && x + i < right)
+                        screen[(y + j) * width + x + i] = alternate || c == 2 ? 0xffffaa00u : 0xfff9f9f9u;
+                }
+        };
+        const auto total = static_cast<std::int16_t>(ram.peek16(car + 0xe0));
+        const auto magnitude = static_cast<unsigned>(total < 0 ? -total : total);
+        if (total < 0) stamp(11, right - 32, top + 1, true);
+        stamp(magnitude / 100 % 10, right - 24, top + 1, total < 0);
+        stamp(magnitude / 10 % 10, right - 16, top + 1, total < 0);
+        stamp(magnitude % 10, right - 8, top + 1, total < 0);
+        const auto count = ram.peek16(0x8e1422);
+        if (!mode || !count || count > 8) return;
+        const auto seat = ram.peek16(car + 0x32);
+        const auto layout = 0x90fa20u + (count - 1u) * 32u;
+        // The authored score grid encodes a scanline and an eight-pixel
+        // glyph column. Resolve those cells directly into the SDL viewport.
+        for (unsigned i = 0; i < count; ++i) {
+            const auto cell = static_cast<std::int16_t>(ram.peek16(layout + 2 * i));
+            if (cell < 0) continue;
+            const bool alternate = ram.peek16(layout + 16 + 2 * i) != 0;
+            const auto score = ram.peek8(car + 0xd0 + i);
+            const auto x = right - (4 - (cell & 15)) * 8;
+            const auto y = top + cell / 16;
+            const bool empty = i == seat || (score & 0x80u);
+            stamp(empty ? 11 : score % 10, x, y, alternate);
+            stamp(empty ? 11 : score / 10, x - 8, y, alternate);
+        }
     }
 
     void draw_item(Screen& screen, const Palette& palette, const arecomp::GuestMemory& ram,

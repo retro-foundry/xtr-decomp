@@ -83,5 +83,7 @@ Local split-screen Single Race starts with two, three, and four players
 are covered by replay tests, including independent acceleration.
 The default local assignments use the first two gamepads and then the
 keyboard bindings listed in Change Controls.
+Two-player Death Match is replay-tested through arena selection,
+driving, quitting to scores, and starting another match.
 Complete seasons, other cups and modes,
 and serial link-up are not yet fully qualified.

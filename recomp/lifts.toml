@@ -112,9 +112,11 @@ entries = [0x873f54, 0x873f70, 0x873f7c, 0x885f62]
 [[lift]]
 name = "FrontEnd Race launch and return"
 source = "src/menu_race.c"
-spans = [{start = 0x86edcc, end = 0x86ee12}, {start = 0x8740d6, end = 0x87413c}, {start = 0x874162, end = 0x874190},
+spans = [{start = 0x86edcc, end = 0x86ee12}, {start = 0x8739de, end = 0x873a2a},
+         {start = 0x8740d6, end = 0x87413c}, {start = 0x874162, end = 0x874190},
          {start = 0x874194, end = 0x8742e4}, {start = 0x875d4a, end = 0x875d64}]
-entries = [0x86edcc, 0x8740d6, 0x874162, 0x874194, 0x874206, 0x874208, 0x8742b2, 0x875d4a]
+entries = [0x86edcc, 0x8739de, 0x873a04, 0x8740d6, 0x874162, 0x874194, 0x874206, 0x874208,
+           0x8742b2, 0x875d4a]
 
 [[lift]]
 name = "lap record decisions"
@@ -153,6 +155,12 @@ name = "Selected driver roster, tuning and opening grid"
 source = "src/menu_driver.c"
 spans = [{start = 0x8738b8, end = 0x87392a}, {start = 0x8859e4, end = 0x885f62}]
 entries = [0x8738b8, 0x873928]
+
+[[lift]]
+name = "Race status artwork staging for sparse and full grids"
+source = "src/race_hud.c"
+spans = [{start = 0x919d54, end = 0x919e76}]
+entries = [0x919d54]
 
 [[lift]]
 name = "Race and arena results and lap-record initials"

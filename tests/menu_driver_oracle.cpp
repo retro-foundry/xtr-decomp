@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "control_editor.h"
 #include "menu_driver_abi.hpp"
+#include "menu_race.h"
 #include "program_image.hpp"
 
 #include <array>
@@ -380,6 +381,60 @@ void verify_player_count(Fixture& original, Fixture& native) {
                 }
     std::printf("%u player-count choices matched\n", cases);
 }
+
+void verify_arena_menu(Fixture& original, Fixture& native) {
+    const auto same = [&](u32 address, u32 bytes) {
+        for (u32 i = 0; i < bytes; ++i)
+            check(original.ram.peek8(address + i) == native.ram.peek8(address + i), "Arena menu state differs");
+    };
+    unsigned cases = 0;
+    for (u16 limit : {4, 5, 6, 18, 49, 50, 51, 0x7fff})
+        for (u16 step : {0, 1, 2, 0xffff, 0xfffe}) {
+            for (auto* f : {&original, &native}) {
+                f->ram.write16(XTR_ARENA_LIMIT, limit);
+                f->ram.write16(XTR_MENU_OPTION_STEP, step);
+            }
+            auto a = original.start(0x86f04a, cases++);
+            original.run_original(a, [](u32 pc) { return pc == stop; });
+            const auto adjustment = xtr_adjust_arena_limit(native.memory);
+            check(adjustment.limit == (a.d[1] & 0xffffu), "Arena limit result differs");
+            same(XTR_ARENA_LIMIT, 2);
+        }
+    for (u16 limit : {5, 9, 10, 23, 49, 50, 0x7fff}) {
+        for (auto* f : {&original, &native}) f->ram.write16(XTR_ARENA_LIMIT, limit);
+        auto a = original.start(0x86f09e, limit);
+        original.run_original(a, [](u32 pc) { return pc == stop; });
+        const auto caption = xtr_arena_limit_caption(native.memory);
+        check(a.a[0] == caption, "Arena limit caption address differs");
+        same(caption, 10);
+    }
+    for (u16 step : {0, 1, 0xffff}) {
+        for (auto* f : {&original, &native}) {
+            f->ram.write16(XTR_MENU_OPTION_STEP, step);
+            f->ram.write16(XTR_DRIVER_SETTINGS + 0xe, 7);
+            f->ram.write8(0x876a7a, 0);
+            f->ram.write16(0x876894, 2);
+        }
+        auto a = original.start(0x86f022, step);
+        original.run_original(a, [](u32 pc) { return pc == stop; });
+        check(xtr_begin_arena_selection(native.memory) == (step == 0), "Arena launch selection differs");
+        same(XTR_DRIVER_SETTINGS + 0xe, 2);
+        same(0x876a7a, 1);
+        same(0x876894, 2);
+    }
+    for (bool arena : {false, true}) {
+        auto a = original.start(arena ? 0x873a04 : 0x8739de, arena);
+        original.run_original(a, [](u32 pc) { return pc == stop; });
+        xtr_seed_course_picker(native.memory);
+        same(0x87854a, 0x10);
+        a = original.start(arena ? 0x873fa2 : 0x873f7c, arena);
+        original.run_original(a, [](u32 pc) { return pc == stop; });
+        check(a.a[1] == xtr_reopen_course_picker(native.memory, arena), "Picker repeat sequence differs");
+        same(0x878544, 6);
+        same(0x87856b, 1);
+    }
+    std::printf("%u arena limit adjustments, seven captions and both course picker handoffs matched\n", cases);
+}
 }
 
 int main(int argc, char** argv) {
@@ -395,6 +450,7 @@ int main(int argc, char** argv) {
         verify_start_grid(original, native);
         verify_frontend_inputs(original);
         verify_player_count(original, native);
+        verify_arena_menu(original, native);
         return 0;
     } catch (const FatalError& error) {
         std::fprintf(stderr, "%s at %06x\n", error.reason, error.address);

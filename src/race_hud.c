@@ -26,6 +26,55 @@ typedef struct {
     bool redraw, lights_out, blink;
 } HudView;
 
+static uint8_t *span(const HudView *v, uint32_t address, uint32_t size);
+static uint16_t read_word(const HudView *v, uint32_t address);
+static uint32_t read_long(const HudView *v, uint32_t address);
+static void write_long(const HudView *v, uint32_t address, uint32_t value);
+
+/* Refresh the retained guest status sheet. Native presentation reads the
+ * SDL atlas instead, so this is a byte copy for remaining callers. */
+bool xtr_stage_race_status_art(XtrEffectMemory memory, uint32_t scratch, XtrStatusArt *art)
+{
+    enum { PLANES = 6, ROW_BYTES = 40, ICON_ROWS = 40, BLANK_ROWS = 28, CELL = 3, ROW_BANK = 0x640 };
+    HudView view = {.memory = memory};
+    const unsigned count = read_word(&view, CAR_COUNT);
+    if (!count || count > MAX_CARS) return false;
+    const uint32_t base = read_long(&view, 0xf1b8);
+    if (!base || !scratch) return false;
+    uint8_t ids[MAX_CARS];
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned id = read_word(&view, CAR_BASE + i * CAR_SIZE + 0x30);
+        if (id >= MAX_CARS) return false;
+        ids[i] = (uint8_t)id;
+    }
+    uint8_t *dst = span(&view, base, XTR_STATUS_ART_BYTES);
+    uint8_t *copy = span(&view, scratch, XTR_STATUS_ART_BYTES);
+    const uint8_t *blank = span(&view, XTR_STATUS_BLANK, BLANK_ROWS * PLANES * CELL);
+    memcpy(copy, dst, XTR_STATUS_ART_BYTES);
+    for (unsigned car = 0; car < MAX_CARS; ++car)
+        for (unsigned row = 0; row < (car < count ? ICON_ROWS : BLANK_ROWS); ++row)
+            for (unsigned bank = 0; bank < PLANES; ++bank) {
+                const unsigned offset = row * ROW_BYTES + bank * ROW_BANK;
+                const uint8_t *src = car < count ? copy + offset + 2 + CELL * ids[car] :
+                                                   blank + (row * PLANES + bank) * CELL;
+                memcpy(dst + offset + 2 + CELL * car, src, CELL);
+            }
+    write_long(&view, 0x901f30, scratch);
+    write_long(&view, SUMMARY_STRIP, base + 0x4b2);
+    write_long(&view, 0x901f38, base + 0x165);
+    *art = (XtrStatusArt){
+        .best = base + 0x165,
+        .last_source = count == MAX_CARS ? scratch + 2 + CELL * ids[count - 1] + ICON_ROWS * ROW_BYTES :
+                                           XTR_STATUS_BLANK + BLANK_ROWS * PLANES * CELL,
+        .last_destination = base + 2 + CELL * (MAX_CARS - 1) +
+                            (count == MAX_CARS ? ICON_ROWS : BLANK_ROWS) * ROW_BYTES,
+        .next_car = CAR_BASE + count * CAR_SIZE,
+        .last_column = (uint16_t)(CELL * ids[count - 1]),
+        .blank_columns = (uint16_t)(MAX_CARS - count),
+    };
+    return true;
+}
+
 static uint8_t *span(const HudView *v, uint32_t address, uint32_t size)
 {
     return v->memory.memory(v->memory.context, address, size);

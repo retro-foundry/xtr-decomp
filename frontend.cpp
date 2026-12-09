@@ -1852,9 +1852,33 @@ private:
             const auto slot = xtr_start_dust_slot(dust, roster, i);
             runtime_.write32(cars + i * stride + 0x16, slot < 0 ? 0 : 0x902372u + slot * 0x1e8u);
         }
-        call(0x919d54); // The original status artwork staging follows the semantic setup.
+        call(0x919d54);
         cpu_.a[6] = 0xdff000; // The translated caller retains the register token, without a blitter wait.
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void stage_race_status_art() {
+        const auto scratch = allocate_race_work_buffer(XTR_STATUS_ART_BYTES, true);
+        XtrStatusArt art{};
+        if (!xtr_stage_race_status_art(race_effect_memory(), scratch, &art))
+            throw FatalError{"invalid XTR status artwork roster", 0x919d54};
+        cpu_.a[0] = art.best;
+        cpu_.a[1] = XTR_STATUS_BLANK;
+        cpu_.a[2] = art.last_source;
+        cpu_.a[3] = art.last_destination;
+        cpu_.a[4] = art.next_car;
+        cpu_.d[1] = art.last_column;
+        cpu_.d[5] |= 0xffffu;
+        cpu_.d[6] |= 0xffffu;
+        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | (art.blank_columns ? 0xffffu : 0);
+        const auto registers = cpu_;
+        cpu_.a[1] = scratch;
+        release_registered_race_block();
+        const auto result = cpu_.d[0];
+        const auto flags = cpu_.ccr();
+        cpu_ = registers;
+        cpu_.d[0] = result;
+        cpu_.set_ccr(flags);
     }
 
     XtrRaceBufferLayout race_buffer_layout() {
@@ -5269,6 +5293,7 @@ private:
         case 0x919334: setup_race_course(); return true;
         case 0x91974c: setup_race_grid(); return true;
         case 0x919ace: setup_race_roster(); return true;
+        case 0x919d54: stage_race_status_art(); break;
         case 0x919f50:
             setup_race_viewport();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
@@ -5607,23 +5632,59 @@ private:
                 call(0x86e486);
             break;
         }
-        case 0x86edcc: {
+        case 0x86edcc: case 0x86ee12: {
             const auto adjustment = runtime_.read16(0x876a76);
             sem::cmp16(cpu_, adjustment, 0);
             if (adjustment) break;
-            u16 slots;
-            const auto count = xtr_limit_single_opponents(menu_memory(), &slots);
-            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | count;
-            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | slots;
-            cpu_.x = runtime_.read16(menu_preferences + 0xc) >
-                     static_cast<u16>(XTR_DRIVER_COUNT - runtime_.read16(menu_preferences + 0xa));
-            cpu_.a[0] = 0x876d8c;
+            const bool arena = cpu_.pc == 0x86ee12;
+            if (!arena) {
+                u16 slots;
+                const auto count = xtr_limit_single_opponents(menu_memory(), &slots);
+                cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | count;
+                cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | slots;
+                cpu_.x = runtime_.read16(menu_preferences + 0xc) >
+                         static_cast<u16>(XTR_DRIVER_COUNT - runtime_.read16(menu_preferences + 0xa));
+            }
+            cpu_.a[0] = arena ? u32(XTR_ARENA_MENU) : 0x876d8c;
             call(0x86e486);
             cpu_.a[0] = menu_preferences;
-            runtime_.write16(menu_preferences, 3);
-            sem::logic_flags16(cpu_, 3);
+            runtime_.write16(menu_preferences, arena ? 4 : 3);
+            sem::logic_flags16(cpu_, arena ? 4 : 3);
             break;
         }
+        case 0x86f022:
+            if (xtr_begin_arena_selection(menu_memory())) {
+                cpu_.a[0] = menu_preferences;
+                sem::logic_flags16(cpu_, 3);
+            } else sem::cmp16(cpu_, runtime_.read16(XTR_MENU_OPTION_STEP), 0);
+            break;
+        case 0x86f04a: {
+            const auto limit = xtr_adjust_arena_limit(menu_memory());
+            cpu_.a[0] = menu_preferences;
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | limit.step;
+            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | limit.limit;
+            if (limit.previous != 0x7fff) sem::add<16>(cpu_, limit.previous, limit.step);
+            sem::logic_flags16(cpu_, limit.changed ? limit.limit : limit.step);
+            break;
+        }
+        case 0x86f086:
+            sem::cmp16(cpu_, runtime_.read16(XTR_MENU_OPTION_STEP), 0);
+            if (cpu_.z) {
+                cpu_.a[0] = XTR_RACE_MODE_MENU;
+                call(0x86e486);
+            }
+            break;
+        case 0x86f09e: {
+            cpu_.a[0] = xtr_arena_limit_caption(menu_memory());
+            const bool infinite = runtime_.read16(XTR_ARENA_LIMIT) == 0x7fff;
+            if (!infinite) cpu_.x = false;
+            sem::logic_flags8(cpu_, runtime_.read8(cpu_.a[0] + (infinite ? 8 : 2)));
+            break;
+        }
+        case 0x8739de: case 0x873a04:
+            xtr_seed_course_picker(menu_memory());
+            sem::logic_flags32(cpu_, runtime_.read32(0x878556));
+            break;
         case xtr::driver_start_grid_entry:
             if (!xtr::start_driver_grid(runtime_, cpu_, menu_memory()))
                 throw FatalError{"invalid XTR race roster selection", XTR_DRIVER_SELECTED};
@@ -5674,18 +5735,18 @@ private:
         case 0x873b4a: cpu_.pc = pop_ram32_68020(runtime_, cpu_); return true;
         case 0x885f62: set_single_opponents(); return true;
         case 0x873f54: start_single_race(); return true;
-        case 0x873f70:
+        case 0x873f92: menu_call_then(0x8740d6, 0x873f96); return true;
+        case 0x873f70: case 0x873f96:
             if (runtime_.read8(menu_cancelled))
                 cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             else
-                menu_call_then(0x8729b2, 0x873f7c);
+                menu_call_then(0x8729b2, cpu_.pc == 0x873f96 ? 0x873fa2 : 0x873f7c);
             return true;
-        case 0x873f7c:
+        case 0x873f7c: case 0x873fa2:
             // The Results Fire press belongs to that screen, not the picker.
             awaiting_menu_confirm_release_ |= (runtime_.read32(0x878b32) & 16) != 0;
-            runtime_.write32(0x878544, 0x87852a); // Advance the Single Race screen sequence.
-            call(0x8740c2);
-            runtime_.write8(0x87856b, 0xff);
+            cpu_.a[1] = xtr_reopen_course_picker(menu_memory(), cpu_.pc == 0x873fa2);
+            sem::logic_flags32(cpu_, cpu_.a[1]);
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x8740d6:

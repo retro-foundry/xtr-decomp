@@ -31,9 +31,24 @@ typedef enum {
     XTR_MENU_RACE_NO_DISPLAY
 } XtrMenuRaceExit;
 
+enum {
+    XTR_ARENA_MENU = 0x876dd0, XTR_RACE_MODE_MENU = 0x876c34,
+    XTR_MENU_OPTION_STEP = 0x876a76, XTR_ARENA_LIMIT = 0x8785f8,
+};
+
+typedef struct {
+    uint16_t previous, step, limit;
+    bool changed;
+} XtrArenaLimitAdjustment;
+
 bool xtr_menu_prepare_race(XtrMenuRaceService service, void *context);
 XtrMenuRaceExit xtr_menu_restore_after_race(XtrMenuRaceService service, void *context);
 uint16_t xtr_limit_single_opponents(XtrMenuMemory memory, uint16_t *capacity);
+bool xtr_begin_arena_selection(XtrMenuMemory memory);
+XtrArenaLimitAdjustment xtr_adjust_arena_limit(XtrMenuMemory memory);
+uint32_t xtr_arena_limit_caption(XtrMenuMemory memory);
+void xtr_seed_course_picker(XtrMenuMemory memory);
+uint32_t xtr_reopen_course_picker(XtrMenuMemory memory, bool arena);
 
 #ifdef __cplusplus
 }

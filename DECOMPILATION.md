@@ -1193,6 +1193,29 @@ car independently. Original split-screen pixel comparison and full
 Arena and serial link-up verification are still outstanding. The main
 fragment is down to 1,228 blocks.
 
+## Local Death Match
+
+C opens the original Death Match options, adjusts and formats the kill
+limit, initializes the arena picker, and advances from the score screen
+into another match. The Race status artwork setup now handles any grid
+size from one to eight in C. It rearranges the retained authored bytes
+without converting them for the SDL renderer. The SDL arena score uses
+the authored glyph layout and actual per-driver hit counters.
+
+The original-code tests matched 40 kill-limit adjustments, seven
+captions, both Single Race and Arena picker continuations, and 64
+status-art layouts. A two-player standalone run drove both cars, quit
+to scores, released the first Race heap, and launched a second
+five-kill match. The original capture witnesses the same options,
+driver selection, arena picker and live race. The white score glyph
+masks match both original viewports at the sampled field. The original
+capture does not establish the exact timing of the SDL quit/restart,
+nor does this route qualify a match won by scoring five kills.
+
+All 63 tests passed. Solo Cup, Season and Single Race matched 1,558
+consecutive replay fields with matching PCM and sampled race state.
+The main fragment is down to 1,170 translated entries.
+
 ## Still translated
 
 Parts of the FrontEnd, Race services, and legacy display paths

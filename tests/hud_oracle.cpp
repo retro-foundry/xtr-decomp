@@ -248,6 +248,45 @@ void verify_cold_setup(Fixture& original, Fixture& native) {
     }
     std::printf("%u cold defaults and art setups matched, including the memory profile boundary\n", count);
 }
+
+void verify_status_art(Fixture& original, Fixture& native) {
+    constexpr u32 art = 0x20000, buffer = 0x28000;
+    unsigned cases = 0;
+    for (u16 cars = 1; cars <= 8; ++cars)
+        for (unsigned order = 0; order < 8; ++order) {
+            for (auto* f : {&original, &native}) {
+                f->ram.write32(0xf1b8, art);
+                f->ram.write16(0x8e1422, cars);
+                for (unsigned i = 0; i < cars; ++i)
+                    f->ram.write16(car_base + car_size * i + 0x30, static_cast<u16>((order + i * 3) & 7));
+                for (unsigned i = 0; i < XTR_STATUS_ART_BYTES; ++i)
+                    f->ram.write8(art + i, static_cast<u8>(i * 37u + (i >> 7) + cases));
+            }
+            auto a = original.initialize_cpu(cases);
+            a.pc = 0x919d54;
+            for (unsigned i = 0; i < 24000 && a.pc != 0x919e60; ++i) {
+                if (a.pc == 0x8ddd7e) {
+                    check(a.d[2] == XTR_STATUS_ART_BYTES + 2, "Original HUD allocation size differs");
+                    a.d[0] = buffer;
+                    a.pc = original.runtime.pop32(a);
+                } else original.runtime.step_block(a);
+            }
+            check(a.pc == 0x919e60, "Original status art did not reach release");
+            XtrStatusArt staged{};
+            check(xtr_stage_race_status_art(native.memory, buffer, &staged), "C status art rejected roster");
+            check(staged.best == a.a[0] && a.a[1] == XTR_STATUS_BLANK &&
+                  staged.last_source == a.a[2] && staged.last_destination == a.a[3] &&
+                  staged.next_car == a.a[4] && staged.last_column == a.d[1] &&
+                  (staged.blank_columns ? 0xffff : 0) == static_cast<u16>(a.d[7]),
+                  "Status art registers differ before release");
+            const Example sample{true, false, false, 0, 0, 1, cars, 0, 68, order};
+            compare_bytes(original, native, sample, 0x901f30, 12);
+            compare_bytes(original, native, sample, art, XTR_STATUS_ART_BYTES);
+            compare_bytes(original, native, sample, buffer, XTR_STATUS_ART_BYTES);
+            ++cases;
+        }
+    std::printf("%u status art layouts matched before release\n", cases);
+}
 }
 
 int main(int argc, char** argv) {
@@ -280,6 +319,7 @@ int main(int argc, char** argv) {
                     fields, overlays, links);
         verify_best_lap(original, native);
         verify_cold_setup(original, native);
+        verify_status_art(original, native);
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
