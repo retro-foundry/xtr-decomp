@@ -15,6 +15,8 @@
 namespace {
 using namespace arecomp;
 constexpr u32 car = 0x8e16da, stack = 0x15000, steering = 0x8e1508;
+constexpr u32 frame_tick = 0x8e14b6, finish_request = 0x8e1506, coasting = 0x8e150c;
+constexpr u32 driver_count = 0x8e1422, controls = 0x912c1e, other_notice = 0x90fa10;
 
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -48,6 +50,9 @@ struct Fixture {
         ram.write16(car + 0x5a, static_cast<u16>(sample % 3 ? sample * 81 % 720 : 0));
         ram.write16(car + 0x64, sample % 2 ? 0x1032 : 0xfe02);
         ram.write16(steering, 0x6713);
+        ram.write32(frame_tick, 0x1020300u + sample);
+        ram.write16(finish_request, 0);
+        ram.write32(coasting, 0x87acd35u);
         M68kState cpu{};
         for (unsigned i = 0; i < 8; ++i) {
             cpu.d[i] = 0x781f5940u + 0x12047u * i + 221u * sample;
@@ -82,7 +87,8 @@ void compare(Fixture& original, Fixture& native, const M68kState& expected,
                      actual.d[i], actual.a[i], expected.d[i], expected.a[i]);
         throw std::runtime_error("Car motion scratch registers mismatch");
     }
-    for (const auto [base, bytes] : {std::pair{car, 0xe2u}, std::pair{steering, 2u}}) {
+    for (const auto [base, bytes] : {std::pair{car, 0xe2u}, std::pair{finish_request, 4u},
+                                    std::pair{coasting, 4u}, std::pair{frame_tick, 4u}}) {
         for (unsigned i = 0; i < bytes; ++i) {
             const auto a = native.ram.read8(base + i), e = original.ram.read8(base + i);
             if (a == e) continue;
@@ -196,6 +202,86 @@ void check_spin_and_contact(Fixture& original, Fixture& native) {
     check(ends && quiet == 16, "Motion fixtures missed a spin end or quiet return");
     std::printf("%u spins (%u exits) and %u collision handoffs (%u quiet recoveries) matched\n", spins, ends, routes, quiet);
 }
+void check_car_loop(Fixture& original, Fixture& native) {
+    constexpr u32 stop = 0x16000;
+    unsigned frames = 0, denied_frames = 0, inputs = 0, exit_edges = 0, forced = 0, laps = 0, capped = 0;
+    for (const u16 locked : {0, 1, 2, 0xffff})
+        for (const u16 drivers : {1, 3, 8})
+            for (const u32 clock : {0u, 100u, 0x7fffffffu, 0xffffffffu}) {
+                auto expected = original.initialize(xtr::car_frame_start, frames);
+                auto actual = native.initialize(xtr::car_frame_start, frames);
+                for (auto* fixture : {&original, &native}) {
+                    fixture->ram.write16(finish_request, locked);
+                    fixture->ram.write16(driver_count, drivers);
+                    fixture->ram.write32(frame_tick, clock);
+                }
+                original.runtime.push32(expected, stop);
+                native.runtime.push32(actual, stop);
+                original.run_to(expected, {xtr::car_driver_start, stop});
+                const auto result = xtr::begin_car_frame(actual, native.memory);
+                check(result != xtr::CarFrameStatus::error, "Authored car roster was rejected");
+                if (result == xtr::CarFrameStatus::finished) actual.pc = native.runtime.pop32(actual);
+                check((expected.pc == stop) == (locked == 1), "Car frame fixture missed the exit gate");
+                denied_frames += expected.pc == stop;
+                compare(original, native, expected, actual, xtr::car_frame_start, frames++);
+            }
+
+    constexpr std::array<u32, 16> routes = {0x915646, 0x9152a4, 0x915304, 0x915304, 0x915362, 0x91548a,
+        0x91554a, 0x91554a, 0x9153fa, 0x9154ea, 0x9155a8, 0x9155a8, 0x915646, 0x9152a4, 0x915304, 0x915304};
+    for (const u16 mode : {0, 11, 12, 19})
+        for (const u16 clearance : {0, 3, 4, 0xffff})
+            for (const u16 finished : {0, 1, 0xffff})
+                for (const u16 notice : {0, 0xffff})
+                    for (unsigned mask = 0; mask < 32; ++mask) {
+                        auto expected = original.initialize(xtr::car_driver_start, inputs);
+                        auto actual = native.initialize(xtr::car_driver_start, inputs);
+                        const auto index = (inputs / 3 + mask) % 8;
+                        expected.d[7] = actual.d[7] = (actual.d[7] & 0xffff0000u) | index;
+                        for (auto* fixture : {&original, &native}) {
+                            fixture->ram.write16(car + 4, mode);
+                            fixture->ram.write16(car + 0x78, clearance);
+                            fixture->ram.write16(car + 0xb2, finished);
+                            fixture->ram.write16(other_notice, notice);
+                            std::fill_n(fixture->ram.host_ptr(controls), 8, 0xc7);
+                            fixture->ram.write8(controls + index, static_cast<u8>(0xa0u | mask));
+                        }
+                        const bool must_force = mode > 12 || (mode == 12 && clearance != 0xffff && clearance > 3);
+                        const auto next = must_force ? 0x916246 : routes[finished == 0xffff ? 0 : mask & 15u];
+                        original.run_to(expected, {next});
+                        check(xtr::prepare_car_driver(actual, native.memory), "Authored driver input index was rejected");
+                        native.runtime.push32(actual, actual.d[7]);
+                        compare(original, native, expected, actual, xtr::car_driver_start, inputs++);
+                        check(original.ram.read32(expected.a[7]) == native.ram.read32(actual.a[7]), "Driver counter stack differs");
+                        const bool requested = original.ram.read16(finish_request) == 1;
+                        check(requested == (finished == 0xffff && notice == 0xffff && (mask & 0x10u)),
+                              "Car input fixture missed the finish edge");
+                        exit_edges += requested;
+                        forced += must_force;
+                    }
+
+    for (const u16 remaining : {0, 1, 7})
+        for (const u16 lap : {0, 1, 0xffff})
+            for (const u16 finished : {0, 1, 0xffff})
+                for (const u16 clock : {0, 0x7ffd, 0x7ffe, 0x7fff, 0xfffb, 0xfffe, 0xffff}) {
+                    auto expected = original.initialize(xtr::car_driver_end, laps);
+                    auto actual = native.initialize(xtr::car_driver_end, laps);
+                    const u32 saved = 0x536f0000u | remaining;
+                    for (auto* fixture : {&original, &native}) {
+                        fixture->ram.write16(car + 0xa2, lap);
+                        fixture->ram.write16(car + 0xb2, finished);
+                        fixture->ram.write16(car + 0x9a, clock);
+                    }
+                    original.runtime.push32(expected, saved);
+                    native.runtime.push32(actual, saved);
+                    original.run_to(expected, {xtr::car_driver_start, xtr::car_frame_end});
+                    xtr::finish_car_driver(actual, native.memory, native.runtime.pop32(actual));
+                    compare(original, native, expected, actual, xtr::car_driver_end, laps++);
+                    capped += original.ram.read16(car + 0x9a) == 0xfffc;
+                }
+    check(denied_frames && exit_edges && forced && capped, "Car loop fixtures missed an exit, forced input or elapsed-clock clamp");
+    std::printf("%u car frame starts (%u finished), %u input steps (%u finish requests, %u forced), "
+                "%u lap clocks (%u capped) matched\n", frames, denied_frames, inputs, exit_edges, forced, laps, capped);
+}
 }
 
 int main(int argc, char** argv) {
@@ -209,6 +295,7 @@ int main(int argc, char** argv) {
         check_dispatch(original, native);
         check_flight(original, native);
         check_spin_and_contact(original, native);
+        check_car_loop(original, native);
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

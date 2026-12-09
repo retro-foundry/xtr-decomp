@@ -221,6 +221,24 @@ Season, Floating City and Cup replays matched 5,057, 3,609, 1,793 and
 791 artifacts with PCM. All three known race-crash replays passed.
 The main translated fragment fell from 10,763 to 10,705 entries.
 
+The C per-field driver loop starts at `$915224`. It advances the race
+clock once, reads the controls buffer in the original descending order,
+and handles steering, throttle, Fire and forced motion. A finished car
+does not receive driving controls, but the original Fire edge can request
+the result exit. The tail at `$91703a` ticks the lap clock twice per field
+for an active lap and retains the original signed rollover rule. The
+wrong-way indicator and extra-view progress pass still use their existing
+handlers.
+
+Original-code comparisons matched 48 frame starts, 3,072 input cases and
+189 lap-clock cases. All 46 tests passed. Road Circuit, Season, Floating
+City and Cup replays matched their frames and PCM. CU Land 2 passed the
+pause options and resumed on Turbo Nutter. A complete Floating City Single
+Race saved and reloaded its lap record and started Floating City 2. A
+separate DNF replay could exit, change course and retry without getting
+stuck on the previous track.
+The main translated fragment now contains 10,667 entries.
+
 ## Throttle, braking and reverse
 
 `src/race_throttle.c` replaces the six power paths in

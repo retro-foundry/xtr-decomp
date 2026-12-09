@@ -35,6 +35,31 @@ uint32_t xtr_tick_car_spin(XtrEffectMemory memory, uint32_t car);
 void xtr_clear_car_mode(XtrEffectMemory memory, uint32_t car);
 uint16_t xtr_car_contact_window(XtrEffectMemory memory, uint32_t car);
 
+typedef enum {
+    XTR_DRIVE_NEUTRAL, XTR_DRIVE_FORWARD, XTR_DRIVE_REVERSE, XTR_DRIVE_LEFT, XTR_DRIVE_LEFT_FORWARD,
+    XTR_DRIVE_LEFT_REVERSE, XTR_DRIVE_RIGHT, XTR_DRIVE_RIGHT_FORWARD, XTR_DRIVE_RIGHT_REVERSE,
+    XTR_DRIVE_FORCED,
+} XtrDriveCommand;
+
+typedef struct {
+    uint16_t finish_request, drivers;
+} XtrCarFrame;
+
+typedef struct {
+    XtrDriveCommand command;
+    uint16_t mode, clearance;
+    uint8_t controls;
+    bool suppress_controls;
+} XtrCarDriverStep;
+
+typedef struct {
+    uint16_t lap, finished, clock;
+} XtrCarLapClock;
+
+bool xtr_begin_car_frame(XtrEffectMemory memory, XtrCarFrame *frame);
+bool xtr_prepare_car_driver(XtrEffectMemory memory, uint32_t car, uint16_t remaining, XtrCarDriverStep *step);
+XtrCarLapClock xtr_tick_car_lap_clock(XtrEffectMemory memory, uint32_t car);
+
 #ifdef __cplusplus
 }
 #endif

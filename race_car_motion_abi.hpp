@@ -8,6 +8,53 @@ constexpr u32 car_motion_dispatch = 0x91633e, car_flight = 0x916360, car_land_bo
 constexpr u32 car_spin = 0x91666e, car_reset_mode = 0x916700, car_traction = 0x916704;
 constexpr u32 car_motion_propose = 0x916e5e, car_contact_dispatch = 0x916eb6;
 constexpr u32 car_motion_commit = 0x916ecc, car_wall_sweep = 0x913a62;
+constexpr u32 car_frame_start = 0x915224, car_driver_start = 0x915244, car_driver_end = 0x91703a;
+constexpr u32 car_frame_end = 0x917100, car_roster = 0x8e16da, car_bytes = 0xe2;
+
+enum class CarFrameStatus { error, finished, running };
+
+inline CarFrameStatus begin_car_frame(M68kState& cpu, XtrEffectMemory memory) {
+    XtrCarFrame frame{};
+    if (!xtr_begin_car_frame(memory, &frame)) return CarFrameStatus::error;
+    if (frame.finish_request == 1) {
+        sem::cmp<16>(cpu, frame.finish_request, 1);
+        return CarFrameStatus::finished;
+    }
+    cpu.a[4] = car_roster;
+    effect_word(cpu.d[7], sem::sub<16>(cpu, frame.drivers, 1));
+    cpu.pc = car_driver_start;
+    return CarFrameStatus::running;
+}
+
+inline bool prepare_car_driver(M68kState& cpu, XtrEffectMemory memory) {
+    constexpr u32 entries[] = {0x915646, 0x9152a4, 0x915304, 0x915362, 0x91548a,
+                               0x91554a, 0x9153fa, 0x9154ea, 0x9155a8, 0x916246};
+    XtrCarDriverStep step{};
+    if (!xtr_prepare_car_driver(memory, cpu.a[4], static_cast<u16>(cpu.d[7]), &step)) return false;
+    cpu.d[6] = step.suppress_controls ? 0 : (cpu.d[6] & 0xffffff00u) | step.controls;
+    effect_word(cpu.d[3], step.controls & 15u);
+    if (step.mode == 12) sem::cmp<16>(cpu, step.clearance, 3);
+    else sem::cmp<16>(cpu, step.mode, 12);
+    cpu.pc = entries[step.command];
+    return true;
+}
+
+inline void finish_car_driver(M68kState& cpu, XtrEffectMemory memory, u32 saved_count) {
+    const auto lap = xtr_tick_car_lap_clock(memory, cpu.a[4]);
+    cpu.d[7] = saved_count;
+    sem::logic_flags16(cpu, lap.lap);
+    if (lap.lap) {
+        sem::logic_flags16(cpu, lap.finished);
+        if (!lap.finished) {
+            const auto time = sem::add<16>(cpu, lap.clock, 2);
+            if (time & 0x8000u) sem::logic_flags16(cpu, 0xfffc);
+        }
+    }
+    cpu.a[4] += car_bytes;
+    const auto remaining = static_cast<u16>(saved_count - 1u);
+    effect_word(cpu.d[7], remaining);
+    cpu.pc = remaining != 0xffff ? car_driver_start : car_frame_end;
+}
 
 inline bool dispatch_car_motion(M68kState& cpu, XtrEffectMemory memory) {
     constexpr u32 entry[] = {car_traction, 0x9166e8, car_spin, car_flight, 0x916524, 0x9166f4,

@@ -4432,6 +4432,21 @@ private:
         case 0x9166e8:
             tick_launch_boost();
             return true;
+        case xtr::car_frame_start:
+            switch (xtr::begin_car_frame(cpu_, race_effect_memory())) {
+            case xtr::CarFrameStatus::error: throw FatalError{"invalid XTR car roster", cpu_.pc};
+            case xtr::CarFrameStatus::finished: cpu_.pc = pop_ram32_68020(runtime_, cpu_); break;
+            case xtr::CarFrameStatus::running: break;
+            }
+            return true;
+        case xtr::car_driver_start:
+            if (!xtr::prepare_car_driver(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR driver index", cpu_.pc};
+            push_ram32_68020(runtime_, cpu_, cpu_.d[7]);
+            return true;
+        case xtr::car_driver_end:
+            xtr::finish_car_driver(cpu_, race_effect_memory(), pop_ram32_68020(runtime_, cpu_));
+            return true;
         case 0x9152a4: tick_throttle(true, 0x915646); return true;
         case 0x915304: tick_throttle(false, 0x915646); return true;
         case 0x91548a: tick_throttle(true, 0x915362); return true;
