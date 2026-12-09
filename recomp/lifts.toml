@@ -404,6 +404,12 @@ spans = [{start = 0x918ac8, end = 0x918b6e}]
 entries = []
 
 [[lift]]
+name = "course prop contact scan, top glance and underside crash"
+source = "src/race_track_contact.c"
+spans = [{start = 0x9141ae, end = 0x914366}]
+entries = [0x9141ae, 0x914228]
+
+[[lift]]
 name = "primary sprite contact scan and response dispatch"
 source = "src/race_item_contact.c"
 spans = [{start = 0x9145c4, end = 0x914666}]

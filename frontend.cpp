@@ -31,6 +31,7 @@
 #include "race_projectile_abi.hpp"
 #include "race_items_abi.hpp"
 #include "race_item_contact_abi.hpp"
+#include "race_track_contact_abi.hpp"
 #include "race_arena_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
@@ -4341,6 +4342,10 @@ private:
         case 0x915e44:
             if (!xtr::tick_planted_item(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR planted item state", cpu_.pc};
+            return true;
+        case xtr::track_contact_start: case xtr::track_contact_resume:
+            if (xtr::scan_track_contact(cpu_, race_effect_memory()) == XTR_TRACK_UNDERSIDE_CRASH)
+                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case 0x9145c4: case 0x9145ce: case 0x914618:
             if (!xtr::primary_item_contact(cpu_, race_effect_memory(), cpu_.pc))

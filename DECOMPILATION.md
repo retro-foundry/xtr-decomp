@@ -324,6 +324,24 @@ The same-level entry at `$913fac` now uses C for the previous-position
 overlap, the retry stop and the special-tag spin selection. The tight
 overlap crash still enters the original object-allocation routine.
 
+## Course object contact scan
+
+`src/race_track_contact.c` scans the course props at `$9141ae`, or resumes
+after the current prop at `$914228`. It tests the original planar radius
+and height interval, skips decorative type 3 and steps past removed props
+without using up the live count. The sprite-frame index selects an
+eight-byte art record. Shallow top hits retain the two RNG draws and
+heading kicks. The solid underside collision sets the original crash
+state and sound before returning. Other hits still dispatch at `$914366`.
+
+The original-code check matched 552 cases, including 240 dispatched hits,
+120 top glances and 24 underside crashes. It checks the resume position,
+registers, flags, car state and RNG. The Road Circuit pickup and Floating
+City impact windows matched 632 and 224 fields, including PCM. The last
+650 fields of the Tortoise Cup trophy return and all three crash regression
+tapes also matched or passed. The main translated fragment fell from
+11,236 to 11,106 entries.
+
 ## Race random streams
 
 `src/race_random.c` replaces the gameplay draw at `$91cd50` and the
