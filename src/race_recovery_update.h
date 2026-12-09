@@ -14,13 +14,7 @@ enum {
     XTR_RECOVERY_DELAY_PHASE = 0x9166f4, XTR_RECOVERY_DRIVER_TAIL = 0x916ef6,
 };
 
-typedef bool (*XtrRecoveryEffect)(XtrCallbackState *, XtrEffectMemory);
-/* Shared item and burst handlers can update the same continuation frame. */
-typedef struct {
-    XtrRecoveryEffect clear_item, burst;
-} XtrRecoveryEffects;
-
-bool xtr_car_recovery_step(XtrCallbackState *frame, XtrEffectMemory memory, const XtrRecoveryEffects *effects);
+bool xtr_car_recovery_step(XtrCallbackState *frame, XtrEffectMemory memory);
 
 #ifdef __cplusplus
 }

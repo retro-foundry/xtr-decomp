@@ -2,6 +2,7 @@
 #include "race_car_recovery.h"
 #include "race_driving.h"
 #include "race_ram.h"
+#include "race_weapon_step.h"
 
 enum { LAND_BOUNCE = 0x916398 };
 
@@ -41,14 +42,14 @@ static void hold_car(XtrCallbackState *f, XtrEffectMemory m)
     f->pc = hold.depart ? XTR_RECOVERY_BEGIN : XTR_RECOVERY_DRIVER_TAIL;
 }
 
-static bool hazard_tick(XtrCallbackState *f, XtrEffectMemory m, const XtrRecoveryEffects *effects)
+static bool hazard_tick(XtrCallbackState *f, XtrEffectMemory m)
 {
     const XtrHazardTick tick = xtr_tick_hazard_clock(m, f->a[4]);
     low_word(&f->d[4], arithmetic_word(f, tick.before, 1, true));
     if (tick.effect == XTR_HAZARD_BURST) {
         f->d[3] = tick.art;
         logic(f, 32, tick.art);
-        if (!effects->burst(f, m)) return false;
+        if (!xtr_projectile_spawn(f, m, XTR_PROJECTILE_TRACK_BURST)) return false;
     } else if (tick.effect == XTR_HAZARD_TRAIL) {
         compare(f, 16, tick.next, 0xffd8);
         if (!xtr_drive_emit_trail(f, m)) return false;
@@ -122,16 +123,16 @@ static bool drop_car(XtrCallbackState *f, XtrEffectMemory m)
     return true;
 }
 
-bool xtr_car_recovery_step(XtrCallbackState *f, XtrEffectMemory m, const XtrRecoveryEffects *effects)
+bool xtr_car_recovery_step(XtrCallbackState *f, XtrEffectMemory m)
 {
     switch (f->pc) {
     case XTR_RECOVERY_LIFT: case XTR_RECOVERY_WAIT_PHASE: case XTR_RECOVERY_DELAY_PHASE:
         hold_car(f, m);
         return true;
     case XTR_RECOVERY_HAZARD:
-        return hazard_tick(f, m, effects);
+        return hazard_tick(f, m);
     case XTR_RECOVERY_BEGIN: {
-        if (!effects->clear_item(f, m)) return false;
+        if (!xtr_weapon_clear_recovery(f, m)) return false;
         const XtrReturnPlan plan = xtr_start_car_return(m, f->a[4]);
         f->d[4] = plan.angle_division;
         if (plan.arena) f->d[5] = xtr_ram_word_index((uint16_t)f->d[5]);

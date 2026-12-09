@@ -5,7 +5,6 @@
 #include "race_driving.h"
 #include "race_recovery_update.h"
 #include "race_extra_view.h"
-#include "race_items_abi.hpp"
 #include "race_vehicle_contact.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
@@ -80,27 +79,9 @@ struct Fixture {
     }
 };
 
-template <bool (*Effect)(M68kState&, XtrEffectMemory)>
-bool recovery_effect(XtrCallbackState* frame, XtrEffectMemory memory) {
-    M68kState state{};
-    from_native_frame(state, *frame);
-    const bool valid = Effect(state, memory);
-    *frame = to_native_frame(state);
-    return valid;
-}
-
-bool recovery_burst(M68kState& cpu, XtrEffectMemory memory) {
-    return xtr::spawn_projectile_effect(cpu, memory, 0x914eb0);
-}
-
 void step_recovery(M68kState& state, XtrEffectMemory memory) {
-    static constexpr XtrRecoveryEffects effects{
-        recovery_effect<xtr::clear_recovery_item>,
-        recovery_effect<recovery_burst>,
-    };
-    auto frame = to_native_frame(state);
-    check(xtr_car_recovery_step(&frame, memory, &effects), "Native recovery rejected an authored state");
-    from_native_frame(state, frame);
+    check(run_native_frame(state, [&](auto* frame) { return xtr_car_recovery_step(frame, memory); }),
+          "Native recovery rejected an authored state");
 }
 
 void compare(Fixture& original, Fixture& native, const M68kState& expected,

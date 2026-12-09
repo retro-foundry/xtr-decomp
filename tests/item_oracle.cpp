@@ -2,7 +2,7 @@
 #include "native_frame_oracle.hpp"
 #include "race_driving.h"
 #include "program_image.hpp"
-#include "race_items_abi.hpp"
+#include "race_weapon_step.h"
 #include "race_item_contact_abi.hpp"
 #include "race_random.h"
 #include "amiga_recomp/fragment_68020.hpp"
@@ -88,7 +88,7 @@ struct Fixture {
     void run_original(u32 entry, M68kState& cpu, bool selection) {
         cpu.pc = entry;
         for (unsigned i = 0; i < 4096; ++i) {
-            if (cpu.pc == xtr::item_steering || cpu.pc == xtr::item_forced_motion ||
+            if (cpu.pc == XTR_DRIVE_HEADING || cpu.pc == XTR_DRIVE_MOTION ||
                 (i && selection && std::ranges::find(targets, cpu.pc) != targets.end()))
                 return;
             runtime.step_block(cpu);
@@ -102,22 +102,7 @@ struct Fixture {
             return run_native_frame(cpu, [&](auto* frame) { return xtr_drive_select_item(frame, memory, entry == 0x916246); });
         case 0x9161be:
             return run_native_frame(cpu, [&](auto* frame) { return xtr_drive_redraw_item(frame, memory); });
-        case 0x915c3e: return xtr::fire_item_volley(cpu, memory, 7);
-        case 0x915d36: return xtr::fire_item_volley(cpu, memory, 16);
-        case 0x9157da: return xtr::fire_item_volley(cpu, memory, 19);
-        case 0x916162: return xtr::fire_item_volley(cpu, memory, 20);
-        case 0x91597a: case 0x915ae6: case 0x9156e6: case 0x915b86:
-        case 0x915bc0: case 0x91576a: case 0x9158f6: case 0x915df8:
-            return xtr::fire_single_item(cpu, memory, static_cast<u16>(cpu.d[3]));
-        case 0x9159dc: return xtr::fire_homing_item(cpu, memory);
-        case 0x915e44: return xtr::tick_planted_item(cpu, memory);
-        case 0x9160c0: return xtr::start_timed_item(cpu, memory, 5);
-        case 0x916082: return xtr::start_timed_item(cpu, memory, 6);
-        case 0x916130: return xtr::start_timed_item(cpu, memory, 8);
-        case 0x91601c: xtr::start_item_jump(cpu, memory); return true;
-        case 0x9160f0: xtr::tick_item_jump(cpu, memory); return true;
-        case 0x91603e: xtr::start_held_marker(cpu, memory); return true;
-        default: throw std::runtime_error("Unexpected item entry");
+        default: return run_native_frame(cpu, [&](auto* frame) { return xtr_weapon_step(frame, memory, entry); });
         }
     }
 };
@@ -350,7 +335,7 @@ void check_recovery_item_clear(Fixture& original, Fixture& native) {
                 original.runtime.push32(expected, done);
                 native.runtime.push32(actual, done);
                 for (unsigned i = 0; i < 4096 && expected.pc != done; ++i) original.runtime.step_block(expected);
-                check(xtr::clear_recovery_item(actual, native.memory), "Native rejected valid recovery item state");
+                check(run_native_frame(actual, [&](auto* frame) { return xtr_weapon_clear_recovery(frame, native.memory); }), "Native rejected valid recovery item state");
                 actual.pc = native.runtime.pop32(actual);
                 if (expected.pc != done || actual.pc != expected.pc) {
                     std::fprintf(stderr, "Recovery item %04x for %u sprites returned %06x, original stopped at %06x\n",

@@ -23,7 +23,7 @@
 #include "race_object_motion.h"
 #include "race_effects.h"
 #include "race_projectile_abi.hpp"
-#include "race_items_abi.hpp"
+#include "race_weapon_step.h"
 #include "race_item_contact_abi.hpp"
 #include "race_track_contact_abi.hpp"
 #include "race_car_tick.h"
@@ -2643,7 +2643,7 @@ private:
         cpu_.a[1] = xtr_retire_projectile(track_memory(cpu_.a[2], XTR_PROJECTILE_BYTES),
                                          track_memory(projectile_count, 2));
         sem::sub<16>(cpu_, previous, 1);
-        if (!xtr::spawn_projectile_effect(cpu_, race_effect_memory(), 0x914cfc))
+        if (!xtr_projectile_spawn(&cpu_, race_effect_memory(), XTR_PROJECTILE_BURST))
             throw FatalError{"invalid XTR projectile burst list", cpu_.a[2]};
         cpu_.pc = projectile_step_end;
     }
@@ -2708,7 +2708,7 @@ private:
             finish_projectile_motion(memory, arc.move);
             if (moving && arc.landed) {
                 cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | arc.height;
-                if (!xtr::land_moving_projectile(cpu_, memory))
+                if (!xtr_projectile_land(&cpu_, memory))
                     throw FatalError{"invalid XTR projectile landing list", cpu_.a[2]};
             }
             break;
@@ -4241,9 +4241,12 @@ private:
         case 0x91844a:
             expire_race_projectile();
             return true;
-        case 0x914cfc: case 0x914dda: case 0x914eb0:
-            if (!xtr::spawn_projectile_effect(cpu_, race_effect_memory(), cpu_.pc))
-                throw FatalError{"invalid XTR transient effect list", cpu_.pc};
+        case XTR_PROJECTILE_BURST: case XTR_PROJECTILE_SHORT_BURST: case XTR_PROJECTILE_TRACK_BURST:
+        case XTR_PROJECTILE_REAR: case XTR_PROJECTILE_FORWARD: case XTR_PROJECTILE_ALLOCATE:
+        case XTR_PROJECTILE_MARK_BOUNDARY: case XTR_PROJECTILE_WRECK:
+        case XTR_PROJECTILE_TRACK_DEBRIS: case XTR_PROJECTILE_TRACK_FADE:
+            if (!xtr_projectile_action(&cpu_, race_effect_memory(), cpu_.pc))
+                throw FatalError{"invalid XTR projectile or effect list", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x914f88:
@@ -4251,29 +4254,9 @@ private:
                 throw FatalError{"invalid XTR car trail list", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x91505e:
-            if (!xtr::trigger_car_wreck(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR wreck effect list", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x917c66: case 0x917cf6:
-            if (!xtr::launch_projectile_sprite(cpu_, race_effect_memory(), cpu_.pc == 0x917cf6))
-                throw FatalError{"invalid XTR primary sprite list", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x917d8e:
-            if (!xtr::allocate_projectile(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR projectile allocation", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
         case xtr::race_best_lap_strip_entry:
             if (!xtr::update_best_lap_strip(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR best-lap summary strip", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x918b6e:
-            if (!xtr::mark_primary_sprite_boundary(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR primary sprite boundary", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x915646: case 0x916246:
@@ -4284,24 +4267,14 @@ private:
             if (!xtr_drive_redraw_item(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR redraw item", cpu_.pc};
             return true;
-        case 0x915c3e: case 0x915d36: case 0x9157da: case 0x916162: {
-            const unsigned item = cpu_.pc == 0x915c3e ? 7 : cpu_.pc == 0x915d36 ? 16 : cpu_.pc == 0x9157da ? 19 : 20;
-            if (!xtr::fire_item_volley(cpu_, race_effect_memory(), item))
-                throw FatalError{"invalid XTR item volley", cpu_.pc};
-            return true;
-        }
+        case XTR_WEAPON_VOLLEY: case XTR_WEAPON_SPREAD: case XTR_WEAPON_BALLISTIC: case XTR_WEAPON_REPEAT:
+        case XTR_WEAPON_HOMING: case XTR_WEAPON_PLANTED:
+        case XTR_WEAPON_MASS: case XTR_WEAPON_BOOST: case XTR_WEAPON_SHIELD:
+        case XTR_WEAPON_JUMP: case XTR_WEAPON_JUMP_TICK: case XTR_WEAPON_STEERING_MARKER:
         case 0x91597a: case 0x915ae6: case 0x9156e6: case 0x915b86:
         case 0x915bc0: case 0x91576a: case 0x9158f6: case 0x915df8:
-            if (!xtr::fire_single_item(cpu_, race_effect_memory(), static_cast<u16>(cpu_.d[3])))
-                throw FatalError{"invalid XTR single item launch", cpu_.pc};
-            return true;
-        case 0x9159dc:
-            if (!xtr::fire_homing_item(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR homing launch", cpu_.pc};
-            return true;
-        case 0x915e44:
-            if (!xtr::tick_planted_item(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR planted item state", cpu_.pc};
+            if (!xtr_weapon_step(&cpu_, race_effect_memory(), cpu_.pc))
+                throw FatalError{"invalid XTR weapon state", cpu_.pc};
             return true;
         case xtr::track_contact_start: case xtr::track_contact_resume: {
             unsigned glances;
@@ -4335,11 +4308,6 @@ private:
                 throw FatalError{"invalid XTR primary debris list", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x914af6: case 0x914c04:
-            if (!xtr::break_track_sprite(cpu_, race_effect_memory(), cpu_.pc == 0x914c04))
-                throw FatalError{"invalid XTR trackside debris list", cpu_.pc};
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
         case 0x91fd88:
             queue_race_music_notice();
             cpu_.pc = pop_data32(runtime_, cpu_);
@@ -4370,15 +4338,6 @@ private:
                 throw FatalError{"invalid XTR race edge markers", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x9160c0: case 0x916082: case 0x916130: {
-            const unsigned item = cpu_.pc == 0x9160c0 ? 5 : cpu_.pc == 0x916082 ? 6 : 8;
-            if (!xtr::start_timed_item(cpu_, race_effect_memory(), item))
-                throw FatalError{"invalid XTR timed item", cpu_.pc};
-            return true;
-        }
-        case 0x91601c: xtr::start_item_jump(cpu_, race_effect_memory()); return true;
-        case 0x9160f0: xtr::tick_item_jump(cpu_, race_effect_memory()); return true;
-        case 0x91603e: xtr::start_held_marker(cpu_, race_effect_memory()); return true;
         case XTR_CAR_FIELD_BEGIN: case XTR_CAR_DRIVER_BEGIN: case XTR_CAR_DRIVER_END:
         case XTR_CAR_FIELD_END: case XTR_CAR_FIELD_PROGRESS: case XTR_CAR_VIEW_TICK:
         case XTR_DRIVE_MOTION: case XTR_CAR_FLIGHT: case XTR_CAR_LAND_BOUNCE:
@@ -4396,21 +4355,12 @@ private:
             xtr_match_read_ports(&cpu_, race_effect_memory(), input_.port, awaiting_race_release_);
             return true;
         case XTR_RECOVERY_LIFT: case XTR_RECOVERY_WAIT_PHASE: case XTR_RECOVERY_DELAY_PHASE:
-        case XTR_RECOVERY_BEGIN: case XTR_RECOVERY_TRAVEL: case XTR_RECOVERY_DROP: case XTR_RECOVERY_HAZARD: {
-            static constexpr XtrRecoveryEffects effects{
-                [](XtrCallbackState* frame, XtrEffectMemory memory) {
-                    return xtr::clear_recovery_item(*static_cast<CallbackFrame*>(frame), memory);
-                },
-                [](XtrCallbackState* frame, XtrEffectMemory memory) {
-                    return xtr::spawn_projectile_effect(*static_cast<CallbackFrame*>(frame), memory, 0x914eb0);
-                },
-            };
-            if (!xtr_car_recovery_step(&cpu_, race_effect_memory(), &effects))
+        case XTR_RECOVERY_BEGIN: case XTR_RECOVERY_TRAVEL: case XTR_RECOVERY_DROP: case XTR_RECOVERY_HAZARD:
+            if (!xtr_car_recovery_step(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR return-to-track state", cpu_.pc};
             return true;
-        }
-        case 0x917ddc:
-            if (!xtr::clear_recovery_item(cpu_, race_effect_memory()))
+        case XTR_WEAPON_CLEAR_RECOVERY:
+            if (!xtr_weapon_clear_recovery(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR recovery item state", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;

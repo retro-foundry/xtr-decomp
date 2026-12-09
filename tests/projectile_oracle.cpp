@@ -3,7 +3,8 @@
 #include "race_driving.h"
 #include "program_image.hpp"
 #include "race_effects.h"
-#include "race_projectile_abi.hpp"
+#include "race_weapon_step.h"
+#include "race_vehicle_contact.h"
 #include "race_item_contact_abi.hpp"
 #include "amiga_recomp/fragment_68020.hpp"
 #include "amiga_recomp/runtime.hpp"
@@ -69,33 +70,23 @@ struct Fixture {
 
     bool native_pool_operation(u32 entry, M68kState& cpu) {
         switch (entry) {
-        case 0x914cfc: case 0x914dda: case 0x914eb0:
-            return xtr::spawn_projectile_effect(cpu, memory, entry);
-        case 0x917c66: case 0x917cf6:
-            return xtr::launch_projectile_sprite(cpu, memory, entry == 0x917cf6);
-        case 0x917d8e:
-            return xtr::allocate_projectile(cpu, memory);
-        case 0x918b6e:
-            return xtr::mark_primary_sprite_boundary(cpu, memory);
         case 0x914f88:
             return run_native_frame(cpu, [&](auto* frame) { return xtr_drive_emit_trail(frame, memory); });
-        case 0x91505e:
-            return xtr::trigger_car_wreck(cpu, memory);
-        case 0x9151f0:
-            xtr::set_quiet_wreck_mode(cpu, memory);
-            return true;
-        case 0x915210:
-            xtr::clear_car_collision_motion(cpu, memory);
-            return true;
-        case 0x914af6: case 0x914c04:
-            return xtr::break_track_sprite(cpu, memory, entry == 0x914c04);
+        case XTR_VEHICLE_QUIET: case XTR_VEHICLE_RESTORE:
+            runtime.push32(cpu, 0x11200);
+            return run_native_frame(cpu, [&](auto* frame) {
+                frame->pc = entry;
+                const XtrVehicleContact vehicle{memory, frame, nullptr, nullptr};
+                xtr_vehicle_contact_step(&vehicle);
+                return frame->pc == 0x11200;
+            });
         case 0x91fd88:
             xtr::queue_race_notice(cpu, memory);
             return true;
         case moving_impact:
-            return xtr::land_moving_projectile(cpu, memory);
+            return run_native_frame(cpu, [&](auto* frame) { return xtr_projectile_land(frame, memory); });
         default:
-            throw std::runtime_error("Unexpected pool operation");
+            return run_native_frame(cpu, [&](auto* frame) { return xtr_projectile_action(frame, memory, entry); });
         }
     }
 

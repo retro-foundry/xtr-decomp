@@ -36,4 +36,27 @@ static inline void xtr_callback_arithmetic(XtrCallbackState *state, uint8_t flag
     xtr_callback_set_flags(state, (uint8_t)(flags | ((flags & XTR_FLAG_CARRY) ? XTR_FLAG_EXTEND : 0)));
 }
 
+static inline void xtr_callback_word(uint32_t *slot, uint16_t word)
+{
+    *slot = (*slot & 0xffff0000u) | word;
+}
+
+static inline void xtr_callback_test(XtrCallbackState *state, unsigned width, uint32_t value)
+{
+    xtr_callback_keep_x(state, xtr_word_test(value, width).flags);
+}
+
+static inline void xtr_callback_compare(XtrCallbackState *state, unsigned width, uint32_t left, uint32_t right)
+{
+    xtr_callback_keep_x(state, xtr_word_sum(left, right, width, true).flags);
+}
+
+static inline uint32_t xtr_callback_sum(XtrCallbackState *state, unsigned width,
+                                        uint32_t left, uint32_t right, bool subtract)
+{
+    const XtrWordResult r = xtr_word_sum(left, right, width, subtract);
+    xtr_callback_arithmetic(state, r.flags);
+    return r.value;
+}
+
 #endif
