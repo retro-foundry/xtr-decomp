@@ -13,6 +13,7 @@ extern "C" {
 enum {
     XTR_RACE_LEGACY_PLANES = 6, XTR_RACE_LEGACY_PLANE_BYTES = 0x640,
     XTR_RACE_LIFECYCLE_ENTER = 0x90fb24, XTR_RACE_LIFECYCLE_RETURN = 0x90fb6c,
+    XTR_RACE_DISPLAY_OWNER = 0x8dce9a, XTR_RACE_DISPLAY_LIST_OR_FLAGS = 0x8dd23c,
 };
 
 typedef struct {
@@ -33,6 +34,9 @@ void xtr_race_lifecycle_start(XtrCallbackState *, XtrMenuMemory, const XtrRaceLi
 void xtr_race_lifecycle_return(XtrCallbackState *, XtrMenuMemory, const XtrRaceLifecycle *);
 uint16_t xtr_race_display_handoff(uint16_t ownership, bool resume);
 void xtr_race_legacy_plane_addresses(uint32_t base, uint32_t addresses[XTR_RACE_LEGACY_PLANES]);
+void xtr_race_display_enter(XtrCallbackState *, XtrMenuMemory);
+void xtr_race_display_arm(XtrCallbackState *, XtrMenuMemory);
+void xtr_race_display_leave(XtrCallbackState *, XtrMenuMemory);
 
 #ifdef __cplusplus
 }

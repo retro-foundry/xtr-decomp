@@ -61,6 +61,13 @@ void xtr_race_music_stop(XtrCallbackState *f, XtrRaceMusicHost h)
     xtr_music_stop(h.player);
 }
 
+void xtr_race_music_leave_scene(XtrCallbackState *f, XtrRaceMusicHost h)
+{
+    xtr_menu_write16(h.memory, 0x8e14a4, 0);
+    f->a[6] = SOUND_CALLBACK_BASE;
+    xtr_race_music_stop(f, h);
+}
+
 uint32_t xtr_race_music_toggle(XtrCallbackState *f, XtrRaceMusicHost h)
 {
     const XtrMenuMemory m = h.memory;

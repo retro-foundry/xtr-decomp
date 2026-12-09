@@ -24,6 +24,7 @@ typedef struct {
 
 void xtr_race_music_prepare(XtrCallbackState *, XtrRaceMusicHost);
 void xtr_race_music_stop(XtrCallbackState *, XtrRaceMusicHost);
+void xtr_race_music_leave_scene(XtrCallbackState *, XtrRaceMusicHost);
 /* Returns an invalid armed module's address or zero on success. */
 uint32_t xtr_race_music_toggle(XtrCallbackState *, XtrRaceMusicHost);
 uint32_t xtr_race_music_green(XtrCallbackState *, XtrRaceMusicHost);

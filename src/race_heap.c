@@ -2,7 +2,7 @@
 
 enum { GUARD = 0xfade };
 
-/* These entries remain visible to the still-translated Race ABI. */
+/* Packed entries remaining in the original Race data layout. */
 static uint32_t read_long(const uint8_t *p)
 {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
@@ -69,12 +69,12 @@ XtrRaceHeapResult xtr_race_heap_validate(const XtrRaceHeap *heap)
                   sum, XTR_RACE_HEAP_SLOTS);
 }
 
-static void release_slot(XtrRaceHeap *heap, uint8_t *p, uint32_t address)
+static bool release_slot(XtrRaceHeap *heap, uint8_t *p, uint32_t address)
 {
     const uint32_t bytes = read_long(p + 4);
     write_long(p, 0);
     write_long(p + 4, 0);
-    heap->release(heap->context, address, bytes);
+    return heap->release(heap->context, address, bytes);
 }
 
 XtrRaceHeapResult xtr_race_heap_release(XtrRaceHeap *heap, uint32_t address)
@@ -90,7 +90,8 @@ XtrRaceHeapResult xtr_race_heap_release(XtrRaceHeap *heap, uint32_t address)
             continue;
         if (!address)
             return result(XTR_RACE_HEAP_EMPTY, 0, slot);
-        release_slot(heap, p, address);
+        if (!release_slot(heap, p, address))
+            return result(XTR_RACE_HEAP_RELEASE_FAILED, address, slot);
         write_long(heap->address_sum, read_long(heap->address_sum) - address);
         return result(XTR_RACE_HEAP_OK, address, slot);
     }
@@ -106,8 +107,8 @@ XtrRaceHeapResult xtr_race_heap_release_all(XtrRaceHeap *heap)
     for (unsigned slot = 0; slot < XTR_RACE_HEAP_SLOTS; ++slot) {
         uint8_t *p = entry(heap, slot);
         const uint32_t address = read_long(p);
-        if (address)
-            release_slot(heap, p, address);
+        if (address && !release_slot(heap, p, address))
+            return result(XTR_RACE_HEAP_RELEASE_FAILED, address, slot);
     }
     write_long(heap->address_sum, 0);
     return result(XTR_RACE_HEAP_OK, 0, XTR_RACE_HEAP_SLOTS);

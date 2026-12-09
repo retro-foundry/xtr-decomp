@@ -67,8 +67,55 @@ uint16_t xtr_race_display_handoff(uint16_t ownership, bool resume)
 
 void xtr_race_legacy_plane_addresses(uint32_t base, uint32_t addresses[XTR_RACE_LEGACY_PLANES])
 {
-    /* $90fc22: the translated display lists still carry these offsets.
-     * These are metadata, not bitplane allocation or conversion. */
+    /* $90fc22: the saved display descriptors still carry these offsets.
+     * They are metadata, not bitplane allocation or conversion. */
     for (unsigned i = 0; i < XTR_RACE_LEGACY_PLANES; ++i)
         addresses[i] = base + i * XTR_RACE_LEGACY_PLANE_BYTES;
+}
+
+enum {
+    DISPLAY_FLAGS = 0x8dd222, SAVED_DISPLAY = 0x8dd238, DISPLAY_DESCRIPTOR = 0x8dd226,
+    PLANE_BASE = 0xf1b8, LEGACY_LIST = 0x91fa3e, DEVICE_TOKEN = 0xdff000,
+    DISPLAY_CONTROL = 0x8e14a4, FIELD_STATUS = 0x8dce92, FIELD_HANDLER = 0x11758,
+};
+
+void xtr_race_display_enter(XtrCallbackState *f, XtrMenuMemory m)
+{
+    xtr_menu_write32(m, DISPLAY_FLAGS, 0);
+    xtr_menu_write32(m, SAVED_DISPLAY, 0);
+    xtr_menu_write16(m, XTR_RACE_DISPLAY_OWNER, 1);
+    f->d[0] = f->d[1] = 0;
+    f->a[1] = DISPLAY_DESCRIPTOR;
+    f->a[6] = DEVICE_TOKEN;
+    xtr_callback_test(f, 16, 1);
+}
+
+void xtr_race_display_arm(XtrCallbackState *f, XtrMenuMemory m)
+{
+    const uint32_t base = xtr_menu_read32(m, PLANE_BASE);
+    xtr_menu_write32(m, XTR_RACE_DISPLAY_LIST_OR_FLAGS, LEGACY_LIST);
+    xtr_menu_write32(m, 0x8dd240, base);
+    xtr_menu_write32(m, 0x8dd244, XTR_RACE_LEGACY_PLANE_BYTES);
+    xtr_menu_write32(m, 0x8dd248, XTR_RACE_LEGACY_PLANES);
+    uint32_t planes[XTR_RACE_LEGACY_PLANES];
+    xtr_race_legacy_plane_addresses(base, planes);
+    for (unsigned i = 0; i < XTR_RACE_LEGACY_PLANES; ++i) {
+        xtr_menu_write16(m, LEGACY_LIST + 8u * i + 2, (uint16_t)(planes[i] >> 16));
+        xtr_menu_write16(m, LEGACY_LIST + 8u * i + 6, (uint16_t)planes[i]);
+    }
+    xtr_menu_write16(m, DISPLAY_CONTROL, 0);
+    xtr_menu_write32(m, FIELD_STATUS, FIELD_HANDLER);
+    f->a[6] = DEVICE_TOKEN;
+    const uint32_t last = planes[XTR_RACE_LEGACY_PLANES - 1];
+    f->x = last + XTR_RACE_LEGACY_PLANE_BYTES < last;
+    xtr_callback_test(f, 32, FIELD_HANDLER);
+}
+
+void xtr_race_display_leave(XtrCallbackState *f, XtrMenuMemory m)
+{
+    f->d[0] = f->d[1] = f->a[0] = 0;
+    f->a[1] = xtr_menu_read32(m, SAVED_DISPLAY);
+    f->a[6] = DEVICE_TOKEN;
+    xtr_menu_write16(m, XTR_RACE_DISPLAY_OWNER, 0xffff);
+    xtr_callback_test(f, 16, 0xffff);
 }

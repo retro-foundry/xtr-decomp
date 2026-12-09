@@ -113,15 +113,6 @@ public:
     XtrFrontServices& native_services() noexcept { return instance_; }
     static void require_service(const XtrFrontServiceFault& fault) { require(fault); }
 
-    Word allocate_race_block(Cpu& cpu, Word bytes, Word flags) {
-        edit_frame(cpu, [&](auto& f) { require(xtr_front_service_alloc_race(&instance_, &f, bytes, flags)); });
-        return cpu.d[0];
-    }
-
-    void release_race_block(Cpu& cpu, Word address, Word size) {
-        edit_frame(cpu, [&](auto& f) { require(xtr_front_service_release_race(&instance_, &f, address, size)); });
-    }
-
     std::string track_resource_name(Word address) {
         if (!address) return {};
         char name[XTR_FRONT_ASSET_NAME];

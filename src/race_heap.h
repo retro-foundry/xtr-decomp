@@ -1,6 +1,7 @@
 #ifndef XTR_RACE_HEAP_H
 #define XTR_RACE_HEAP_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -14,13 +15,14 @@ typedef struct {
     uint8_t *address_sum;
     void *context;
     uint32_t (*allocate)(void *, uint32_t bytes, uint32_t flags);
-    void (*release)(void *, uint32_t address, uint32_t bytes);
+    bool (*release)(void *, uint32_t address, uint32_t bytes);
     uint8_t *(*memory)(void *, uint32_t address, uint32_t bytes);
 } XtrRaceHeap;
 
 typedef enum {
     XTR_RACE_HEAP_OK, XTR_RACE_HEAP_EMPTY, XTR_RACE_HEAP_FULL, XTR_RACE_HEAP_NO_MEMORY,
     XTR_RACE_HEAP_BAD_ENTRY, XTR_RACE_HEAP_GUARD, XTR_RACE_HEAP_SUM, XTR_RACE_HEAP_UNKNOWN,
+    XTR_RACE_HEAP_RELEASE_FAILED,
 } XtrRaceHeapStatus;
 
 typedef struct {
