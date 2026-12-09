@@ -200,10 +200,7 @@ void xtr_match_read_ports(XtrCallbackState *f, XtrEffectMemory m, const uint16_t
     static const unsigned pad_bits[] = {7, 5, 4, 3, 2};
     for (unsigned socket = 0; socket < 2; ++socket) {
         const uint16_t port = ports[socket];
-        const bool left = (port & 4u) != 0, right = (port & 8u) != 0;
-        const bool up = (port & 1u) != 0, down = (port & 2u) != 0;
-        signals.joystick[socket] = (uint16_t)((left ? 0x200 : 0) | (right ? 2 : 0) |
-                                             (left != up ? 0x100 : 0) | (right != down ? 1 : 0));
+        signals.joystick[socket] = xtr_control_joystick_word(port);
         signals.fire[socket] = (port & 16u) && (socket != 1 || !hold_fire);
         if (port & 32u) signals.pot_lines ^= socket ? 0x4000u : 0x0400u;
         for (unsigned p = 0; p < sizeof pad_bits / sizeof *pad_bits; ++p)

@@ -22,6 +22,15 @@ typedef struct {
     uint16_t axis, axis_lines, axis_down, axis_up;
 } XtrControlSample;
 
+/* Convert logical Up, Down, Left, Right to the game's two-axis word. */
+static inline uint16_t xtr_control_joystick_word(uint16_t control)
+{
+    const bool left = (control & 4u) != 0, right = (control & 8u) != 0;
+    const bool up = (control & 1u) != 0, down = (control & 2u) != 0;
+    return (uint16_t)((left ? 0x200 : 0) | (right ? 2 : 0) |
+                      (left != up ? 0x100 : 0) | (right != down ? 1 : 0));
+}
+
 XtrControlSample xtr_sample_race_controls(XtrEffectMemory memory, const XtrControlSignals *signals);
 void xtr_publish_race_keyboard(XtrEffectMemory memory, const uint8_t *held, unsigned key_count, bool escape);
 
