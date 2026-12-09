@@ -52,7 +52,8 @@ def build_race_rules_oracle(arecomp, build, contract):
     ranges = ((0x86d926, 0x86d96a), (0x86dafc, 0x86db24), (0x86e31e, 0x86e3b4), (0x86e486, 0x86e5e2),
               (0x86f686, 0x86f7c2), (0x86fbd6, 0x86fe16), (0x86fe40, 0x8701bc),
               (0x8701ca, 0x870708), (0x87074c, 0x870798), (0x870976, 0x870994),
-              (0x870b0a, 0x870b9e), (0x871216, 0x8712e8), (0x8736ee, 0x873728), (0x8742e4, 0x87436c),
+              (0x870b0a, 0x870b9e), (0x870d16, 0x870d36), (0x870ee6, 0x870f5e),
+              (0x870ff2, 0x871058), (0x871216, 0x8712e8), (0x8736ee, 0x873728), (0x8742e4, 0x87436c),
               (0x87b546, 0x87b5b6), (0x87b7c8, 0x87b802),
               (0x8ddbe6, 0x8ddc18), (0x8ddd3c, 0x8ddd7e), (0x911a8a, 0x911e86), (0x911f52, 0x911fca),
               (0x912816, 0x912952), (0x9134a0, 0x913548), (0x913e20, 0x913e94), (0x913f36, 0x913fac),
@@ -69,7 +70,7 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x91ddf2, 0x91e83e), (0x91fd88, 0x91fdb6))
     source = (ROOT / 'recomp/frontend.toml').read_text(encoding='utf8')
     code = tomllib.loads(source)['code']
-    entries = sorted({pc for pc in code['entry_points'] if in_lifts(pc, ranges)} | {0x912816})
+    entries = sorted({pc for pc in code['entry_points'] if in_lifts(pc, ranges)} | {0x870d16, 0x912816})
     manifest = contract / 'race-rules-oracle.toml'
     manifest.write_text(select_code(source, entries, ranges), encoding='utf8', newline='\n')
     fragment = build / 'race-rules-oracle'

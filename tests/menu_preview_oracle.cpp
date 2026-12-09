@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "menu_preview.h"
 #include "program_image.hpp"
+#include "track_picker.h"
 
 #include <array>
 #include <cstdio>
@@ -65,9 +66,10 @@ struct Fixture {
         throw std::runtime_error("Unterminated preview text");
     }
 
-    M68kState run(u32 pc, u32 end) {
+    M68kState run(u32 pc, u32 end, u32 d0 = 0) {
         M68kState cpu{};
         cpu.pc = pc;
+        cpu.d[0] = d0;
         cpu.a[7] = 0x15000;
         runtime.push32(cpu, stop);
         for (unsigned i = 0; i < 20000; ++i) {
@@ -77,7 +79,9 @@ struct Fixture {
                 collect(cpu.a[0], static_cast<u16>(cpu.d[0]), static_cast<u16>(cpu.d[1]),
                         static_cast<u16>(cpu.d[2]));
                 break;
-            case 0x86c65a: case 0x86c674: break; // Platform synchronization.
+            case 0x86c65a: case 0x86c674: case 0x86d558: case 0x86d69c: case 0x870e06:
+                break; // Platform synchronization and removable-media services.
+            case 0x870ff8: cpu.pc = 0x87100c; continue; // The original hosted copper bypass.
             case layout: drew_layout = true; break;
             case library - 0x24: released = true; break;
             default: runtime.step_block(cpu); continue;
@@ -120,6 +124,77 @@ void verify_names(Fixture& a, Fixture& b) {
             ++count;
         }
     std::printf("%u preview filename and title derivations matched\n", count);
+}
+
+void verify_layout_and_picker(Fixture& a, Fixture& b) {
+    for (const auto name : {"Road_Circuit_1", "Ace_Duplo_2", "Toxic_Refinery_3*",
+                            "Alexi's_Magic_Beach_D", "testtrack_3", "Space_Port_2B"}) {
+        for (auto* f : {&a, &b}) {
+            f->text(course, name);
+            f->text(XTR_PREVIEW_LAYOUT_NAME, "Layouts/");
+            for (unsigned i = 8; i < 40; ++i)
+                f->ram.write8(XTR_PREVIEW_LAYOUT_NAME + i, static_cast<u8>(i));
+        }
+        a.run(0x870d16, 0x870d36);
+        xtr_preview_layout_name(b.memory);
+        compare(a, b, XTR_PREVIEW_LAYOUT_NAME, 40);
+    }
+
+    unsigned queries = 0, exits = 0;
+    for (const u16 kind : {0, 1, 4})
+        for (const u16 previous : {0, 1, 4, 0xffff})
+            for (const bool media : {false, true}) {
+                for (auto* f : {&a, &b}) {
+                    f->ram.write8(0x87645e, media ? 0xff : 0);
+                    f->ram.write16(mode, kind);
+                    f->ram.write8(mode + 0x68, 0xb8);
+                    f->ram.write16(XTR_PICKER_SELECTED, 23);
+                    f->ram.write16(0x877c36, previous);
+                    f->ram.write16(0x877c34, 0x3a88);
+                }
+                const auto cpu = a.run(0x870ee6, 0x870f3a);
+                const auto query = xtr_track_picker_query(b.memory);
+                check(cpu.d[0] == XTR_PICKER_ENTRY_BYTES && cpu.a[0] == XTR_PICKER_CATALOGUE &&
+                      cpu.a[1] == XTR_PICKER_CATALOGUE_SCRATCH &&
+                      static_cast<u16>(cpu.d[1]) == query.kind && static_cast<u8>(cpu.d[2]) == query.rule &&
+                      static_cast<u16>(cpu.d[3]) == query.filter, "Picker catalogue arguments differ");
+                compare(a, b, XTR_PICKER_SELECTED, 2);
+                compare(a, b, 0x877c36, 2);
+                ++queries;
+            }
+    for (const u16 count : {0, 1, 104}) {
+        for (auto* f : {&a, &b}) {
+            f->ram.write8(XTR_PICKER_DONE, 0x66);
+            f->ram.write8(XTR_PREVIEW_CANCELLED, 0);
+        }
+        a.run(0x870f40, count ? 0x870f5e : stop, count);
+        xtr_track_picker_loaded(b.memory, count);
+        compare(a, b, XTR_PICKER_COUNT, 2);
+        compare(a, b, XTR_PICKER_DONE, 1);
+        compare(a, b, XTR_PREVIEW_CANCELLED, 1);
+        if (count) {
+            a.run(0x870ff2, stop);
+            xtr_track_picker_activate(b.memory);
+            compare(a, b, XTR_PICKER_DONE, 1);
+            compare(a, b, 0x876418, 4);
+        }
+    }
+    for (const u16 selected : {0, 1, 103, 0x4ab1, 0xffff})
+        for (const bool cancelled : {false, true}) {
+            for (auto* f : {&a, &b}) {
+                f->ram.write16(XTR_PICKER_SELECTED, selected);
+                f->ram.write32(0x878552, XTR_PICKER_CATALOGUE);
+                f->ram.write8(XTR_PREVIEW_CANCELLED, cancelled ? 0xff : 0);
+            }
+            a.run(0x871018, 0x871058);
+            xtr_track_picker_finish(b.memory);
+            compare(a, b, XTR_PREVIEW_COURSE, 6);
+            compare(a, b, 0x876894, 2);
+            compare(a, b, 0x8768c7, 1);
+            ++exits;
+        }
+    std::printf("6 layout filenames, %u catalogue queries, 3 loads and %u picker exits matched\n",
+                queries, exits);
 }
 
 void verify_record(Fixture& a, Fixture& b) {
@@ -201,6 +276,7 @@ int main(int argc, char** argv) {
         verify_names(original, native);
         verify_record(original, native);
         verify_poll(original, native);
+        verify_layout_and_picker(original, native);
         return 0;
     } catch (const FatalError& error) {
         std::fprintf(stderr, "%s at %06x\n", error.reason, error.address);

@@ -47,9 +47,10 @@ spans = [{start = 0x870708, end = 0x870c70}, {start = 0x870d8c, end = 0x870e06},
 entries = [0x870708, 0x87070c, 0x870932, 0x870a2a, 0x870a6e, 0x870d8c, 0x871216]
 
 [[lift]]
-name = "Single Race track picker input"
+name = "Single Race picker catalogue, layout action, display and input"
 source = "src/track_picker.c"
-spans = [{start = 0x8710ae, end = 0x87118c}]
+spans = [{start = 0x870e06, end = 0x871216}]
+entries = [0x870ee6, 0x871018, 0x87109e, 0x8710ae, 0x87118c]
 
 [[lift]]
 name = "Single Race opponent selection and results handoff"

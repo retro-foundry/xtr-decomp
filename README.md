@@ -33,10 +33,11 @@ On Linux with SDL3 installed in the standard location, run
 The output keeps the game data and, on Windows with the shared SDK,
 `SDL3.dll` beside the executable. Arrow keys steer
 and accelerate. Space or Enter confirms in menus and uses an equipped
-power-up during a race. Escape pauses during play or backs out of the
-course preview or Single Race track picker. In the pause menu, Up and
-Down select an option, Left and Right change its value or turn pages at the top,
-and Space or Enter confirms. Original Amiga screen modes and the
+power-up during a race. Help or Insert displays the course layout in
+the track picker or preview. Escape pauses during play or backs out
+of either course screen. In the pause menu, Up and Down select an
+option, Left and Right change its value or turn pages at the top, and
+Space or Enter confirms. Original Amiga screen modes and the
 second camera are not selectable in the SDL renderer.
 Drive over a question-mark square
 and let the icon at the upper left settle before using the pickup. Season
@@ -62,6 +63,8 @@ program data and track loader, excludes the C boundaries listed in
 `recomp/lifts.toml`, then emits the remaining code into ignored `build/`.
 `recomp/assets.json` records the supplied archive and bundled data hashes.
 The bundle excludes emulator captures, saves, the source LHA and ROMs.
+`python scripts/stage_course_layouts.py --check` verifies the layout
+indices against the bundled originals and their receipts.
 
 ## Current playable scope
 

@@ -50,7 +50,7 @@ static uint32_t copy_name(XtrMenuMemory m, uint32_t to, uint32_t from, unsigned 
     return to;
 }
 
-static void preview_course_name(XtrMenuMemory m)
+void xtr_preview_course_title(XtrMenuMemory m)
 {
     const uint32_t end = copy_name(m, XTR_PREVIEW_RECORD_NAME, longword(m, XTR_PREVIEW_COURSE),
                                    COURSE_NAME_BYTES);
@@ -76,6 +76,13 @@ void xtr_preview_world_name(XtrMenuMemory m)
         }
     }
     copy_name(m, end, 0x877c2d, 4);
+}
+
+void xtr_preview_layout_name(XtrMenuMemory m)
+{
+    const uint32_t stem = XTR_PREVIEW_LAYOUT_NAME + 8; // Authored "Layouts/" prefix.
+    const uint32_t end = copy_name(m, stem, longword(m, XTR_PREVIEW_COURSE), COURSE_NAME_BYTES);
+    copy_name(m, end - 1, 0x877c2d, 4);
 }
 
 void xtr_preview_activate(XtrMenuMemory m, bool world_ready)
@@ -113,7 +120,7 @@ XtrPreviewAction xtr_preview_poll(XtrMenuMemory m)
 
 unsigned xtr_preview_header(XtrMenuMemory m, XtrPreviewLine lines[2])
 {
-    preview_course_name(m);
+    xtr_preview_course_title(m);
     lines[0] = (XtrPreviewLine){XTR_PREVIEW_RECORD_NAME, 0, 2, 0, true};
     lines[1] = (XtrPreviewLine){0x877b77, 0, 3, 2, true};
     return 2;

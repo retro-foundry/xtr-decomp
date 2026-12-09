@@ -9,7 +9,8 @@ extern "C" {
 
 enum {
     XTR_PREVIEW_FINISHED = 0x877b74, XTR_PREVIEW_WORLD_READY = 0x877b75,
-    XTR_PREVIEW_WORLD_NAME = 0x876834, XTR_PREVIEW_COURSE = 0x878556,
+    XTR_PREVIEW_WORLD_NAME = 0x876834, XTR_PREVIEW_LAYOUT_NAME = 0x876864,
+    XTR_PREVIEW_COURSE = 0x878556,
     XTR_PREVIEW_COURSE_DESCRIPTOR = 0x87862a, XTR_PREVIEW_CANCELLED = 0x87856a,
     XTR_PREVIEW_RECORD_NAME = 0x877c6f, XTR_PREVIEW_TIME_TEXT = 0x877dba,
 };
@@ -32,6 +33,8 @@ typedef struct {
 typedef void (*XtrPreviewDraw)(void *context, XtrPreviewLine line);
 
 void xtr_preview_world_name(XtrMenuMemory memory);
+void xtr_preview_layout_name(XtrMenuMemory memory);
+void xtr_preview_course_title(XtrMenuMemory memory);
 void xtr_preview_activate(XtrMenuMemory memory, bool world_ready);
 void xtr_preview_leave(XtrMenuMemory memory);
 XtrPreviewAction xtr_preview_poll(XtrMenuMemory memory);

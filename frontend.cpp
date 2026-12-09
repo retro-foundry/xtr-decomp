@@ -100,6 +100,7 @@ class Frontend {
 
 public:
     static constexpr u8 escape_key = XTR_SDL_ESCAPE;
+    static constexpr u8 help_key = XTR_SDL_HELP;
 
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
              bool deterministic_replay, fs::path save_dir = {})
@@ -165,16 +166,18 @@ public:
 
     void tick(u8 controls) {
         if (race_started_) {
-            advance_race(controls);
+            advance_race(static_cast<u8>(controls & ~help_key));
             return;
         }
-        const bool cancel_course_menu = (controls & escape_key) &&
-            (art_.scene() == xtr::FrontendArt::Scene::TrackPicker ||
-             art_.scene() == xtr::FrontendArt::Scene::TrackPreview);
+        const bool course_menu = art_.scene() == xtr::FrontendArt::Scene::TrackPicker ||
+                                 art_.scene() == xtr::FrontendArt::Scene::TrackPreview;
+        const bool cancel_course_menu = course_menu && (controls & escape_key);
+        const bool layout_course_menu = course_menu && (controls & help_key);
         controls &= 31;
         if (!(controls & 16)) awaiting_menu_confirm_release_ = false;
         else if (awaiting_menu_confirm_release_) controls &= ~16u;
-        runtime_.write32(0x878b32, controls | (cancel_course_menu ? 1u << 10 : 0));
+        runtime_.write32(0x878b32, controls | (cancel_course_menu ? 1u << 10 : 0) |
+                         (layout_course_menu ? 1u << 5 : 0));
         runtime_.write32(0x878b36, controls); // The configured one-player controller also drives the modal selection.
         // Same 50 Hz counters as the original FrontEnd interrupt.
         xtr_menu_tick_timers(menu_memory());
@@ -656,13 +659,20 @@ private:
         print_menu_text();
     }
 
+    static void paint_preview_line(void* context, XtrPreviewLine line) {
+        static_cast<Frontend*>(context)->print_preview_line(line);
+    }
+
+    void show_course_layout() {
+        xtr_preview_layout_name(menu_memory());
+        const bool loaded = art_.preview_layout(services_->track_resource_name(XTR_PREVIEW_LAYOUT_NAME));
+        runtime_.write8(0x877b76, loaded ? 0xff : 0);
+    }
+
     void print_preview_record() {
         const auto memory = menu_memory();
         XtrPreviewRecord lap;
-        const auto paint = [](void* context, XtrPreviewLine line) {
-            static_cast<Frontend*>(context)->print_preview_line(line);
-        };
-        if (!xtr_preview_lap_record(memory, &lap, paint, this)) {
+        if (!xtr_preview_lap_record(memory, &lap, paint_preview_line, this)) {
             cpu_.a[0] = 0x8785f2;
             sem::logic_flags16(cpu_, 0);
             return;
@@ -735,8 +745,7 @@ private:
             }
             call(0x86c674);
         } else if (poll == XTR_PREVIEW_LAYOUT) {
-            // The legacy Help input is not exposed in the SDL controls yet.
-            call(0x8712e8);
+            show_course_layout();
         }
         cpu_.d[0] = descriptor ? 0 : 1;
         sem::logic_flags32(cpu_, cpu_.d[0]);
@@ -2996,11 +3005,51 @@ private:
         }
     }
 
+    void redraw_track_picker() {
+        xtr_track_picker_name(menu_memory(), paint_preview_line, this);
+        if (!art_.glyph('<', 3, 3, 2) || !art_.glyph('>', 28, 3, 2))
+            throw FatalError{"invalid track picker arrow", XTR_PICKER_SELECTED};
+        print_preview_record();
+    }
+
+    void open_track_picker() {
+        if (runtime_.read8(0x87645e)) call(0x86d558); // Original removable-media service.
+        const auto query = xtr_track_picker_query(menu_memory());
+        cpu_.d[0] = XTR_PICKER_ENTRY_BYTES;
+        cpu_.d[1] = query.kind;
+        cpu_.d[2] = query.rule;
+        cpu_.d[3] = query.filter;
+        cpu_.a[0] = XTR_PICKER_CATALOGUE;
+        cpu_.a[1] = XTR_PICKER_CATALOGUE_SCRATCH;
+        call(0x9fb1ba);
+        const auto count = static_cast<u16>(cpu_.d[0]);
+        xtr_track_picker_loaded(menu_memory(), count);
+        if (!count) {
+            if (runtime_.read8(0x87645e)) call(0x86d69c);
+            call(0x86c674);
+            return;
+        }
+
+        art_.background(xtr::FrontendArt::Scene::TrackPicker);
+        call(0x86c674);
+        xtr_track_picker_header(paint_preview_line, this);
+        redraw_track_picker();
+        xtr_track_picker_activate(menu_memory());
+        sem::logic_flags32(cpu_, 0xe854);
+    }
+
+    void close_track_picker() {
+        xtr_track_picker_finish(menu_memory());
+        cpu_.a[0] = 0x8785f2;
+        if (runtime_.read8(0x87863c)) call(0x86e12c); // Original link service.
+        xtr_preview_leave(menu_memory());
+        sem::logic_flags32(cpu_, 0);
+        call(0x86c674);
+    }
+
     void tick_track_picker() {
-        constexpr u32 selected = 0x877c32;
-        constexpr u32 cooldown = 0x878b30;
-        XtrTrackPicker picker{runtime_.read16(selected), runtime_.read16(0x87c8ae),
-                              runtime_.read16(cooldown), runtime_.read32(0x878b32),
+        XtrTrackPicker picker{runtime_.read16(XTR_PICKER_SELECTED), runtime_.read16(XTR_PICKER_COUNT),
+                              runtime_.read16(XTR_PICKER_INPUT_COOLDOWN), runtime_.read32(0x878b32),
                               runtime_.read32(0x878b36)};
         const auto old_selection = picker.selected;
         sem::logic_flags16(cpu_, picker.cooldown);
@@ -3011,7 +3060,7 @@ private:
         sem::logic_flags32(cpu_, cpu_.d[0]);
         if (action == XTR_PICKER_INFO) {
             cpu_.z = false;
-            call(0x8712e8);
+            show_course_layout();
             return;
         }
         if (action == XTR_PICKER_NONE || action == XTR_PICKER_CONFIRM_SECONDARY) {
@@ -3022,17 +3071,16 @@ private:
                 return;
             }
         }
-        runtime_.write16(cooldown, picker.cooldown);
+        runtime_.write16(XTR_PICKER_INPUT_COOLDOWN, picker.cooldown);
         sem::logic_flags16(cpu_, picker.cooldown);
         if (action == XTR_PICKER_CANCEL)
             runtime_.write8(0x87856a, 0xff);
         if (action == XTR_PICKER_CANCEL || action == XTR_PICKER_CONFIRM_PRIMARY ||
             action == XTR_PICKER_CONFIRM_SECONDARY) {
-            runtime_.write8(0x877c38, 0xff);
+            runtime_.write8(XTR_PICKER_DONE, 0xff);
             return;
         }
-        // The UI redraw still runs through the original bridge. Match the
-        // word register and flag values its old caller would have left.
+        // Match the old input callback's word register and flag effects.
         if (action == XTR_PICKER_WRAP_LEFT || action == XTR_PICKER_RIGHT || action == XTR_PICKER_WRAP_RIGHT) {
             const auto last = sem::sub<16>(cpu_, picker.count, 1);
             cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | last;
@@ -3041,8 +3089,8 @@ private:
         if (action == XTR_PICKER_LEFT) sem::sub<16>(cpu_, old_selection, 1);
         else if (action == XTR_PICKER_RIGHT) sem::add<16>(cpu_, old_selection, 1);
         else sem::logic_flags16(cpu_, picker.selected);
-        runtime_.write16(selected, picker.selected);
-        call(0x87118c);
+        runtime_.write16(XTR_PICKER_SELECTED, picker.selected);
+        redraw_track_picker();
     }
 
     void assign_race_standings() {
@@ -4471,9 +4519,14 @@ private:
         case 0x87400c: cpu_.pc = 0x874020; return true;
         case 0x87406a: cpu_.pc = 0x87407e; return true; // Enter the Single Race picker without beam or copper writes.
         case 0x87409e: cpu_.pc = 0x8740b2; return true; // Confirm the track picker selection.
-        case 0x870ff8: cpu_.pc = 0x87100c; return true; // Activate the track picker text and input state.
-        case 0x871068: cpu_.pc = 0x87107c; return true; // Leave the picker for the normal track preview.
+        case 0x870ee6: open_track_picker(); break;
+        case 0x871018: close_track_picker(); break;
+        case 0x87109e:
+            if (runtime_.read8(XTR_PICKER_DONE)) close_track_picker();
+            else tick_track_picker();
+            break;
         case 0x8710ae: tick_track_picker(); break;
+        case 0x87118c: redraw_track_picker(); break;
         case xtr::driver_setup_entry:
             if (!xtr::set_up_driver_menu(cpu_, menu_memory()))
                 throw FatalError{"invalid original driver setup", XTR_DRIVER_LOCAL_COUNT};
@@ -5075,8 +5128,7 @@ private:
         case xtr::FrontendServices::racing_library - 0x4e: {
             using Scene = xtr::FrontendArt::Scene;
             if (cpu_.a[0] == runtime_.read32(0x87659a)) art_.background(Scene::Title);
-            else if (cpu_.a[0] == runtime_.read32(0x8765da))
-                art_.background(state() == 5 ? Scene::TrackPicker : Scene::Menu);
+            else if (cpu_.a[0] == runtime_.read32(0x8765da)) art_.background(Scene::Menu);
             else if (cpu_.a[0] == runtime_.read32(0x8765f4)) art_.background(Scene::Driver);
             else if (cpu_.a[0] && cpu_.a[0] == runtime_.read32(0x8765c6)) art_.cup_award();
             else throw FatalError{"unknown native FrontEnd background source", cpu_.a[0]};
@@ -5347,9 +5399,10 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             if (device == 'J' && row >> port >> button >> pressed && port == 0 &&
                 (!button || (button >= 4 && button <= 7)))
                 bit = static_cast<u8>(button ? 1u << (button - 4) : 16u);
-            else if (device == 'K' && row >> button >> port >> mods >> pressed &&
-                     button == 27 && !port && !mods)
-                bit = Frontend::escape_key;
+            else if (device == 'K' && row >> button >> port >> mods >> pressed && !port && !mods) {
+                if (button == 27) bit = Frontend::escape_key;
+                else if (button == 315 || button == 277) bit = Frontend::help_key; // Retro Help/Insert.
+            }
         }
         if (!bit || pressed > 1)
             throw std::runtime_error("Unsupported FrontEnd playback input: " + line);
@@ -5501,7 +5554,7 @@ void probe_controller(Frontend& frontend, unsigned start, unsigned end, bool pre
         unsigned input = 0;
         const auto read = std::scanf("%u", &input);
         if (read == EOF) return;
-        if (read != 1 || input > 63) throw std::runtime_error("Invalid XTR controller probe mask");
+        if (read != 1 || input > 127) throw std::runtime_error("Invalid XTR controller probe mask");
         const auto previous = frontend.race_frames();
         try {
             frontend.tick(static_cast<u8>(input));

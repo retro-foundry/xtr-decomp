@@ -62,33 +62,28 @@ public:
         scene_ = scene;
         modes_ = {};
         has_world_ = false;
+        has_layout_ = false;
+        last_layout_ready_ = false;
+        last_layout_.clear();
         clear_text();
     }
 
     Scene scene() const noexcept { return scene_; }
 
     bool preview_world(const std::string& asset) {
-        const std::filesystem::path path(asset);
-        if (path.parent_path() != "Worlds" || path.filename().empty()) return false;
-        const auto folder = directory_ / "worlds";
-        auto image = folder / (path.filename().string() + ".idx");
-        if (!std::filesystem::is_regular_file(image)) {
-            // Original asset names were case-insensitive.
-            const auto fold = [](std::string name) {
-                for (auto& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-                return name;
-            };
-            const auto wanted = fold(image.filename().string());
-            for (const auto& file : std::filesystem::directory_iterator(folder)) {
-                if (file.is_regular_file() && fold(file.path().filename().string()) == wanted) {
-                    image = file.path();
-                    break;
-                }
-            }
-            if (!std::filesystem::is_regular_file(image)) return false;
+        return has_world_ = load_panel(asset, "Worlds", "worlds", preview_world_);
+    }
+
+    bool preview_layout(const std::string& asset) {
+        // The picker can ask every field while Help is held. No new file
+        // operation is needed until the requested course or screen changes.
+        if (asset != last_layout_) {
+            last_layout_ = asset;
+            last_layout_ready_ = load_panel(asset, "Layouts", "layouts", preview_layout_);
+            // A name redraw or a missing replacement does not erase the map.
+            has_layout_ |= last_layout_ready_;
         }
-        load_exact_file(image, preview_world_);
-        return has_world_ = true;
+        return last_layout_ready_;
     }
 
     void clear_text() noexcept { text_ = {}; }
@@ -173,6 +168,11 @@ public:
             stamp<128, 68>(indices, 96, 72, cup_positions_.data() + (place - 1) * 128 * 68);
         for (std::size_t i = 0; i < screen.size(); ++i)
             screen[i] = backdrop.palette[indices[i]];
+        if (has_layout_ && (scene_ == Scene::TrackPreview || scene_ == Scene::TrackPicker)) {
+            for (unsigned y = 0; y < 160; ++y)
+                for (unsigned x = 0; x < 160; ++x)
+                    screen[(y + 60) * width + x + 80] = preview_.palette[preview_layout_[y * 160 + x]];
+        }
         const auto button = [&](const std::uint8_t* art, unsigned left, unsigned top,
                                 unsigned h, unsigned slot, unsigned index, unsigned count) {
             const auto* pixels = art + (modes_[slot] * count + index) * h * 64;
@@ -199,17 +199,49 @@ public:
     }
 
 private:
+    template <typename Panel>
+    bool load_panel(const std::string& asset, const char* original, const char* staged, Panel& panel) {
+        const std::filesystem::path path(asset);
+        if (path.parent_path() != original || path.filename().empty()) return false;
+        auto name = path.filename().string();
+        // The bundled archive's Layouts/Toxic_Refinery_3*.raw uses this Windows alias.
+        if (name == "Toxic_Refinery_3*.raw") name = "Toxic_Refinery_3_.raw";
+        const auto folder = directory_ / staged;
+        auto image = folder / (name + ".idx");
+        if (!std::filesystem::is_regular_file(image)) {
+            const auto fold = [](std::string entry) {
+                for (auto& c : entry) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+                return entry;
+            };
+            if (!std::filesystem::is_directory(folder)) return false;
+            const auto wanted = fold(image.filename().string());
+            for (const auto& file : std::filesystem::directory_iterator(folder)) {
+                if (file.is_regular_file() && fold(file.path().filename().string()) == wanted) {
+                    image = file.path();
+                    break;
+                }
+            }
+            if (!std::filesystem::is_regular_file(image)) return false;
+        }
+        load_exact_file(image, panel);
+        return true;
+    }
+
     struct Cell { std::uint8_t character{}, style{}; };
     std::filesystem::path directory_;
     DriverArt driver_art_;
     Background title_, menu_, driver_, preview_, award_;
     Indices<224 * 35> preview_box_;
     Indices<160 * 100> preview_world_;
+    Indices<160 * 160> preview_layout_;
     Indices<80 * 65> sponsor_;
     Indices<192 * 95> game_over_;
     Indices<192 * 133> lap_record_;
     Indices<3 * 128 * 68> cup_positions_;
     bool has_world_ = false;
+    bool has_layout_ = false;
+    bool last_layout_ready_ = false;
+    std::string last_layout_;
     bool award_loaded_ = false;
     unsigned place_ = 0;
     unsigned season_driver_ = 0;

@@ -77,8 +77,8 @@ lookup and formatting, preview prompts and input priority. The SDL
 preview reads the already-indexed world image without allocating or
 decoding a guest graphics buffer. The race still uses the real course
 descriptor, opened after the preview header, and Escape releases it
-before leaving. The original Help/Blue-button layout action is not
-connected to SDL controls yet.
+before leaving. The separate Help/Blue-button map is described under
+the Single Race track picker below.
 
 All 55 tests passed. The original-code oracle matched 32 filename and
 title cases, 84 lap-record cases and 126 input cases. Both Road and Kiwi
@@ -281,23 +281,34 @@ for each former crash on Road Circuit or Floating City.
 
 ## Single Race track picker
 
-`src/track_picker.c` replaces the complete input callback at `$8710ae`.
-It preserves the original control priority, including confirm, cancel and
-the track info action, the ten-field cooldown, and wrap based on the loaded
-catalogue count. The separate original text redraw and confirmation flow
-still run translated. The C unit test exercises both controller inputs,
-the priority rules and the single-entry catalogue edge.
+`src/track_picker.c` now owns the picker catalogue request, displayed
+course selection, input and exit. It preserves the control priority,
+ten-field cooldown, remembered selection and wrap based on the loaded
+catalogue count. The SDL bridge draws the picker text, arrows and
+record from the original strings using the existing chunky renderer.
 
 The SDL bridge consumes the Fire press used to dismiss Single Race
 Results at `$873f7c` until release, using the same input handoff as the
 track preview. Escape supplies the picker's original Cancel bit at
-`$8710be`. The translated picker then clears the chosen course and
-returns to the title as in the original.
+`$8710be`, clears the chosen course and returns to the title.
+
+Help or Insert draws the same 160×160 layout in the picker and preview.
+The panel uses the preview palette even in the picker. Changing the
+selection leaves the existing map until Help is pressed again, and a
+new scene clears it. All 124 normal maps are indexed offline. The SDL
+process does not allocate or decode planar layout buffers.
 
 The integration test walked all 104 ordinary courses in both directions
 and started and drove Ace Duplo 1, Ace Duplo 2, and testtrack_3. Two
 691-field comparisons against the pre-lift build matched all artifacts
 from both directions through the track preview and race start.
+The new layout fixtures match all 25,600 panel pixels on all 15 sampled
+fields and enter live driving with Help used. The original-code oracle
+matched six layout names, 24 catalogue queries, three catalogue-load
+outcomes and ten picker exits. All 55 tests passed, as did both Season
+routes and the CU Land 2 Turbo Nutter pause regression. The four-race
+Tortoise Cup matched 1,161 artifacts including PCM. The main fragment
+fell from 8,055 to 7,891 translated entries.
 
 ## Lap records
 
