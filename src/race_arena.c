@@ -6,10 +6,11 @@
 
 enum {
     DRIVER_BASE = 0x8e16da, DRIVER_STRIDE = 0xe2, DRIVER_COUNT = 0x8e1422, DRIVER_CAPACITY = 8,
-    DRIVER_HUMAN = 2, DRIVER_ID = 0x32, DRIVER_RANK = 0xaa, DRIVER_FINISHED = 0xb2, DRIVER_HITS = 0xe0,
+    DRIVER_HUMAN = 2, DRIVER_ITEM = 0x2c, DRIVER_ID = 0x32, DRIVER_RANK = 0xaa, DRIVER_FINISHED = 0xb2,
+    DRIVER_VICTIM_HITS = 0xd0, DRIVER_HITS = 0xe0,
     STANDINGS = 0x8e1efa, UPDATE_DELAY = 0x8e1536, RESULT_DELAY = 0x90fa0e, RESULT_STATE = 0x90fa10,
     DISTANCES = 0x8e1f1a, RANK_ADDRESSES = 0x917b24, POWER_FIRST = 0x8e1404, POWER_SECOND = 0x8e1406,
-    POWER_SHIFT = 0x8e1408,
+    POWER_SHIFT = 0x8e1408, RACE_MODE = 0x8e1540, TARGET_HITS = 0x90fa18,
     LOCAL_SPLIT = 0x8e1416, LOCAL_FIRST = 0x8e1418, LOCAL_VIEWS = 0x8e141c, EXTRA_VIEW = 0x8e1ecc,
     VIEW_ROWS = 0x8e142c, FIRST_STRIP = 0x8e1494, SECOND_STRIP = 0x8e1490,
     NOTICE_RECORDS = 0x90f9a8, EDGE_OFFSET = 0x91b720, EDGE_MARKERS = 0x91b722,
@@ -180,4 +181,40 @@ bool xtr_finish_arena(XtrEffectMemory memory, XtrArenaFinish *finish)
     finish->finished = true;
     finish->extend = edges.extend;
     return true;
+}
+
+XtrArenaAward xtr_award_arena_hit(XtrEffectMemory memory, uint32_t owner, uint32_t victim)
+{
+    /* Item hits and both airborne car contact orientations share
+     * the protection, hit cap and match-point/finish rules. */
+    XtrArenaAward award = {.owner = owner, .race_mode = read_word(memory, RACE_MODE)};
+    if (!(award.race_mode & 0x8000u)) return award;
+    if (read_word(memory, victim + DRIVER_ITEM) == 0xfffbu) {
+        award.credit = XTR_CREDIT_PROTECTED;
+        return award;
+    }
+    if (owner == victim) {
+        award.credit = XTR_CREDIT_SELF;
+        return award;
+    }
+    award.victim = read_word(memory, victim + DRIVER_ID);
+    award.victim_counter = owner + DRIVER_VICTIM_HITS + (uint32_t)signed_word(award.victim);
+    uint8_t *hits = span(memory, award.victim_counter, 1);
+    if (*hits == 99) {
+        award.credit = XTR_CREDIT_CAP;
+        return award;
+    }
+    ++*hits;
+    award.total = (uint16_t)(read_word(memory, owner + DRIVER_HITS) + 1u);
+    write_word(memory, owner + DRIVER_HITS, award.total);
+    award.target = read_word(memory, TARGET_HITS);
+    award.credit = award.total == award.target ? XTR_CREDIT_WIN :
+                    (uint16_t)(award.total + 1u) == award.target ? XTR_CREDIT_MATCH_POINT : XTR_CREDIT_AWARDED;
+    return award;
+}
+
+void xtr_undo_arena_hit(XtrEffectMemory memory, const XtrArenaAward *award)
+{
+    --*span(memory, award->victim_counter, 1);
+    write_word(memory, award->owner + DRIVER_HITS, (uint16_t)(award->total - 1u));
 }

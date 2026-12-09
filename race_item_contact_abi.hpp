@@ -1,8 +1,7 @@
 #pragma once
 
 #include "race_item_contact.h"
-#include "race_projectile_abi.hpp"
-#include "race_sfx.h"
+#include "race_arena_abi.hpp"
 
 namespace xtr {
 constexpr u32 item_contact_end = 0x914a16;
@@ -76,11 +75,6 @@ inline ItemHitRoute item_hit_route(u32 entry) {
     }
 }
 
-inline void queue_race_notice(M68kState& cpu, XtrEffectMemory memory) {
-    if (xtr_queue_race_notice(memory)) sem::logic_flags32(cpu, 0);
-    else cpu.z = 1; // Disabled BTST changes only Z.
-}
-
 template<class Call>
 bool primary_item_response(M68kState& cpu, XtrEffectMemory memory, u32 entry, Call call) {
     const auto route = item_hit_route(entry);
@@ -116,25 +110,7 @@ bool primary_item_response(M68kState& cpu, XtrEffectMemory memory, u32 entry, Ca
         }
         sem::sub<16>(cpu, hit.projectile_last, 1);
     }
-    if (hit.credit >= XTR_CREDIT_CAP) effect_word(cpu.d[2], hit.victim);
-    if (hit.credit >= XTR_CREDIT_AWARDED) {
-        cpu.d[2] = (u32(hit.victim) << 16) | hit.total;
-        sem::add<16>(cpu, static_cast<u16>(hit.total - 1), 1);
-        sem::cmp16(cpu, hit.total, hit.target);
-        if (hit.credit == XTR_CREDIT_WIN) {
-            cpu.d[2] = (u32(hit.total) << 16) | hit.victim;
-            sem::logic_flags32(cpu, cpu.d[2]);
-            call(0x9134a0, route.finish_return);
-            if (!cpu.z) {
-                xtr_undo_item_credit(memory, &hit);
-                sem::sub<16>(cpu, hit.total, 1);
-            }
-        } else {
-            effect_word(cpu.d[2], static_cast<u16>(sem::add<16>(cpu, hit.total, 1)));
-            sem::cmp16(cpu, cpu.d[2], hit.target);
-            if (hit.credit == XTR_CREDIT_MATCH_POINT) queue_race_notice(cpu, memory);
-        }
-    }
+    settle_arena_hit(cpu, memory, hit.award, route.finish_return, call);
     if (!spawn_projectile_effect(cpu, memory, route.kind == XTR_HIT_SHORT_BURST ? 0x914dda : 0x914cfc))
         return false;
     if (!trigger_car_wreck(cpu, memory))

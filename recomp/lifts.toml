@@ -439,6 +439,12 @@ spans = [{start = 0x9134a0, end = 0x913548}, {start = 0x917c0c, end = 0x917c66},
 entries = [0x9134a0, 0x91b634, 0x91cb38]
 
 [[lift]]
+name = "arena credit for either airborne car contact orientation"
+source = "src/race_arena.c"
+spans = [{start = 0x913e20, end = 0x913e94}, {start = 0x913f36, end = 0x913fac}]
+entries = [0x913e20, 0x913f36]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

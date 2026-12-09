@@ -7,9 +7,8 @@ enum {
     KIND = 0, X = 2, Z = 4, HEIGHT = 6, ART = 8,
     CAR_HEIGHT = 0x78, CAR_CLEARANCE = 0x80,
     LINK = 12, SHOT_OWNER = 30, SHOT_ARMING = 34, SHOT_LAST = 0x903558,
-    CAR_MODE = 4, CAR_SPIN_POSITION = 6, CAR_EFFECT = 0x20, CAR_ITEM = 0x2c, CAR_ID = 0x32,
-    CAR_CUE = 0xb4, CAR_HIT_STREAK = 0xd0, CAR_HITS = 0xe0,
-    RACE_MODE = 0x8e1540, TARGET_HITS = 0x90fa18, GLOBAL_CUE = 0x9202b0, GAME_RNG = 0x91cd88,
+    CAR_MODE = 4, CAR_SPIN_POSITION = 6, CAR_EFFECT = 0x20, CAR_ITEM = 0x2c, CAR_CUE = 0xb4,
+    GLOBAL_CUE = 0x9202b0, GAME_RNG = 0x91cd88,
 };
 
 static uint16_t word(const uint8_t *p)
@@ -150,14 +149,12 @@ void xtr_begin_item_hit(XtrEffectMemory memory, uint32_t car_address, uint32_t s
     }
     if (kind == XTR_HIT_CAR_LINK) {
         hit->owner = longword(sprite + LINK);
-        hit->same_owner = car_address == hit->owner;
     } else {
         hit->projectile = longword(sprite + LINK);
         uint8_t *shot = span(memory, hit->projectile, XTR_PROJECTILE_BYTES);
         hit->owner = longword(shot + SHOT_OWNER);
-        hit->same_owner = car_address == hit->owner;
         hit->arming = word(shot + SHOT_ARMING);
-        hit->declined = hit->same_owner && !(hit->arming & 0x8000u);
+        hit->declined = car_address == hit->owner && !(hit->arming & 0x8000u);
         if (hit->declined) return;
         if (kind == XTR_HIT_PLANTED) {
             uint8_t *owner = span(memory, hit->owner, CAR_ITEM + 2);
@@ -169,40 +166,7 @@ void xtr_begin_item_hit(XtrEffectMemory memory, uint32_t car_address, uint32_t s
         hit->projectile_last = word(counter);
         set_word(counter, (uint16_t)(hit->projectile_last - 1u));
     }
-    hit->race_mode = word(span(memory, RACE_MODE, 2));
-    if (!(hit->race_mode & 0x8000u)) {
-        hit->credit = XTR_CREDIT_REGULAR_RACE;
-        return;
-    }
-    const uint8_t *car = span(memory, car_address, CAR_ID + 2);
-    if (word(car + CAR_ITEM) == 0xfffbu) {
-        hit->credit = XTR_CREDIT_PROTECTED;
-        return;
-    }
-    if (hit->same_owner) {
-        hit->credit = XTR_CREDIT_SELF;
-        return;
-    }
-    hit->victim = word(car + CAR_ID);
-    hit->victim_counter = hit->owner + CAR_HIT_STREAK + (uint32_t)signed_word(hit->victim);
-    uint8_t *hits = span(memory, hit->victim_counter, 1);
-    if (*hits == 99) {
-        hit->credit = XTR_CREDIT_CAP;
-        return;
-    }
-    ++*hits;
-    uint8_t *total = span(memory, hit->owner + CAR_HITS, 2);
-    hit->total = (uint16_t)(word(total) + 1u);
-    set_word(total, hit->total);
-    hit->target = word(span(memory, TARGET_HITS, 2));
-    hit->credit = hit->total == hit->target ? XTR_CREDIT_WIN :
-                  (uint16_t)(hit->total + 1u) == hit->target ? XTR_CREDIT_MATCH_POINT : XTR_CREDIT_AWARDED;
-}
-
-void xtr_undo_item_credit(XtrEffectMemory memory, const XtrItemHit *hit)
-{
-    --*span(memory, hit->victim_counter, 1);
-    set_word(span(memory, hit->owner + CAR_HITS, 2), (uint16_t)(hit->total - 1u));
+    hit->award = xtr_award_arena_hit(memory, hit->owner, car_address);
 }
 
 bool xtr_apply_grounded_item_hit(XtrEffectMemory memory, uint32_t address)

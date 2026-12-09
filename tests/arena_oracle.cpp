@@ -77,10 +77,10 @@ struct Fixture {
         }
     }
 
-    void run_original(M68kState& cpu) {
-        runtime.push32(cpu, stop);
+    void run_original(M68kState& cpu, bool push_return = true, u32 end = stop) {
+        if (push_return) runtime.push32(cpu, end);
         for (unsigned i = 0; i < 22000; ++i) {
-            if (cpu.pc == stop) return;
+            if (cpu.pc == end) return;
             if (cpu.pc == 0x91ca64) {
                 // This is the existing standalone notice boundary. The
                 // original caller is exercised, while the native build
@@ -106,7 +106,7 @@ void compare_memory(Fixture& original, Fixture& native, unsigned sample) {
         std::pair{0x8e1408u, 2u}, std::pair{cars, 8u * car_stride}, std::pair{standings, 32u},
         std::pair{state - 2, 4u}, std::pair{notice, 64u}, std::pair{interval, 2u},
         std::pair{first_strip - 16, strip_bytes}, std::pair{second_strip - 16, strip_bytes},
-        std::pair{0x91b722u, 8u},
+        std::pair{0x91b722u, 8u}, std::pair{0x9217c9u, 12u},
     };
     for (const auto [address, length] : regions)
         for (u32 i = 0; i < length; ++i) {
@@ -215,6 +215,63 @@ void check_helpers(Fixture& original, Fixture& native) {
                     }
     std::printf("%u arena helpers matched (%u score publications)\n", sample, published);
 }
+
+void check_car_credit(Fixture& original, Fixture& native) {
+    enum Scenario { regular, protected_car, self_hit, capped, ordinary, match_point, match_muted,
+                    match_no_sample, win, locked, wrap, cases };
+    unsigned sample = 0, finished = 0, warnings = 0, rollbacks = 0;
+    for (const bool self_higher : {false, true})
+        for (unsigned scenario = 0; scenario < cases; ++scenario)
+            for (const bool extra : {false, true})
+                for (const u16 rows : {9, 81}) {
+                    const u32 owner = self_higher ? cars : cars + car_stride;
+                    const u32 victim = scenario == self_hit ? owner : self_higher ? cars + car_stride : cars;
+                    const u16 initial_hits = scenario == win || scenario == locked ? 8 :
+                        scenario == match_point || scenario == match_muted || scenario == match_no_sample ? 7 :
+                        scenario == wrap ? 0xffff : 2;
+                    for (auto* fixture : {&original, &native}) {
+                        fixture->initialize(2, rows, false, extra, scenario == locked ? 1 : 0, sample);
+                        auto& ram = fixture->ram;
+                        ram.write16(0x8e1540, scenario == regular ? 1 : 0x8000);
+                        ram.write16(victim + 0x2c, scenario == protected_car ? 0xfffb : 0);
+                        ram.write16(owner + 0xe0, initial_hits);
+                        ram.write16(0x90fa18, 9);
+                        ram.write8(owner + 0xd0 + ram.read16(victim + 0x32),
+                                   scenario == capped ? 99 : scenario == wrap ? 0xff : 17);
+                        ram.write8(0x920300, scenario == match_muted ? 0 : 1);
+                        ram.write8(0x9202b1, 0x72);
+                        ram.write32(0x9217de, scenario == match_no_sample ? 0 : 0x136000);
+                        std::fill_n(ram.host_ptr(0x9217c9), 12, 0xb5);
+                    }
+                    const u32 entry = self_higher ? 0x913f36 : 0x913e20;
+                    const u32 end = self_higher ? 0x9141a4 : stop;
+                    auto actual = fixture_cpu(entry, sample);
+                    actual.a[1] = self_higher ? victim : owner;
+                    actual.a[4] = self_higher ? owner : victim;
+                    auto expect = actual;
+                    original.run_original(expect, !self_higher, end);
+
+                    if (!self_higher) native.runtime.push32(actual, end);
+                    xtr::credit_arena_car_contact(actual, native.memory, self_higher, [&](u32 function, u32 ret) {
+                        check(function == 0x9134a0, "Unexpected arena credit callback");
+                        native.runtime.push32(actual, ret);
+                        bool complete;
+                        check(xtr::finish_arena(actual, native.memory, complete), "Native credit finish rejected a valid arena");
+                        check(complete == (scenario == win), "Native credit finish accepted the wrong hit");
+                        actual.pc = native.runtime.pop32(actual);
+                    });
+                    actual.pc = self_higher ? end : native.runtime.pop32(actual);
+                    check(actual.pc == expect.pc, "Arena contact continued to the wrong address");
+                    compare_memory(original, native, sample);
+                    compare_abi(expect, actual, entry, sample++);
+                    finished += scenario == win && original.ram.read16(delay) == 200;
+                    warnings += scenario == match_point && original.ram.read8(0x9217ca) == 0x72;
+                    rollbacks += scenario == locked && original.ram.read16(owner + 0xe0) == initial_hits;
+                }
+    check(finished && warnings && rollbacks, "Car credit fixtures missed a finish, warning or rollback");
+    std::printf("%u airborne credit tails matched (%u wins, %u cues, %u rollbacks)\n",
+                sample, finished, warnings, rollbacks);
+}
 }
 
 int main(int argc, char** argv) {
@@ -227,6 +284,7 @@ int main(int argc, char** argv) {
         generated::install_blocks(original.runtime.blocks());
         check_finish(original, native);
         check_helpers(original, native);
+        check_car_credit(original, native);
         return 0;
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "%s\n", problem.what());

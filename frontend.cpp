@@ -3883,7 +3883,7 @@ private:
         runtime_.write8(lower + 0xb5, sound_stop | 1);
         sem::logic_flags<8>(cpu_, 4);
         cpu_.z = !(sound_stop & 1);
-        cpu_.pc = self_higher ? 0x913f36 : 0x913e20; // Original arena credit and asymmetric return.
+        cpu_.pc = self_higher ? 0x913f36 : 0x913e20; // Preserve the two collision continuations.
     }
 
     void test_higher_car_contact() {
@@ -4371,6 +4371,13 @@ private:
                 throw FatalError{"invalid XTR arena finish layout", cpu_.pc};
             if (completed && trace_standings_) ++standings_updates_;
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        }
+        case 0x913e20: case 0x913f36: {
+            const bool self_higher = cpu_.pc == 0x913f36;
+            xtr::credit_arena_car_contact(cpu_, race_effect_memory(), self_higher,
+                                          [&](u32 entry, u32 continuation) { race_phase(entry, continuation); });
+            cpu_.pc = self_higher ? 0x9141a4 : pop_ram32_68020(runtime_, cpu_);
             return true;
         }
         case 0x91cb38:

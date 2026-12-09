@@ -300,12 +300,25 @@ pre-lift frames, indexed output, recorded state and PCM exactly.
 
 The mirrored airborne contacts at `$913d98`, `$913db4` and
 `$913e94` now use C for the height interval, vertical bounce, shield
-reflection and crash transition. The two original arena-credit tails
-still handle scoring after a crash. The unit test exercises both
-directions and the shield and crash cases. The Cup-opening frame/audio
+reflection and crash transition. The unit test exercises both directions
+and the shield and crash cases. The Cup-opening frame/audio
 comparison and five-lap Floating City finish also passed. The full Cup
 input tape exercised three airborne crashes. It did not exercise the
 bounce and shield reflection arms, which have unit tests.
+
+The two airborne arena-credit tails at `$913e20` and `$913f36` share
+the C scoring rule in `src/race_arena.c` with primary item impacts. Both
+enforce protection, self-hit and repeat-hit rules and preserve match-point
+audio and rollback if the finish is rejected. The first returns to its
+caller, while the mirrored path continues at `$9141a4`. The arena oracle
+matched 88 cases against the original tails, including eight wins, eight
+match-point cues and eight rollbacks. The build retains 11,236 translated
+entries in its main fragment, down from 11,242 before this lift.
+
+The Road Circuit pickup and Floating City impact windows matched 632 and
+224 consecutive fields, including PCM. The last 650 fields of the Tortoise
+Cup trophy return also matched. These replays do not exercise live arena
+scoring. All 44 tests and the three known race-crash replays passed.
 
 The same-level entry at `$913fac` now uses C for the previous-position
 overlap, the retry stop and the special-tag spin selection. The tight
