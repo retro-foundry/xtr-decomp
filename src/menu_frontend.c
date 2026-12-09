@@ -81,6 +81,35 @@ uint8_t xtr_menu_exit_requested(XtrMenuMemory m)
     return *at(m, STOP_MENU, 1);
 }
 
+static const uint32_t MENU_KEY_SEQUENCES[] = {0x86f3f2, 0x86f401, 0x86f417, 0x86f41e};
+
+void xtr_reset_menu_key_sequences(XtrMenuMemory m)
+{
+    for (unsigned i = 0; i < sizeof MENU_KEY_SEQUENCES / sizeof *MENU_KEY_SEQUENCES; ++i)
+        *at(m, MENU_KEY_SEQUENCES[i], 1) = 0;
+}
+
+void xtr_process_menu_raw_key(XtrMenuMemory m, uint8_t key)
+{
+    /* $86f30c: consume the raw edge once, then run the four authored
+     * sequences. The source stores a cursor, length, and key bytes. */
+    if (key == UINT8_MAX) return;
+    *at(m, 0x8768d0, 1) = UINT8_MAX;
+    for (unsigned i = 0; i < sizeof MENU_KEY_SEQUENCES / sizeof *MENU_KEY_SEQUENCES; ++i) {
+        uint8_t *sequence = at(m, MENU_KEY_SEQUENCES[i], 2);
+        unsigned pos = *sequence;
+        const unsigned length = sequence[1];
+        if (pos >= length || key != *at(m, MENU_KEY_SEQUENCES[i] + 2u + pos, 1)) {
+            *sequence = 0;
+            continue;
+        }
+        if (++pos == length) {
+            *sequence = 0;
+            *at(m, 0x878658 + i, 1) ^= UINT8_MAX;
+        } else *sequence = (uint8_t)pos;
+    }
+}
+
 static void tick_word(XtrMenuMemory m, uint32_t address)
 {
     uint8_t *p = at(m, address, 2);

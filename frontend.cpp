@@ -123,6 +123,7 @@ public:
         trace_ai_ = deterministic_replay && std::getenv("XTR_TEST_AI_TRACE");
         trace_renderer_ = deterministic_replay && std::getenv("XTR_TEST_RENDER_TRACE");
         trace_standings_ = deterministic_replay && std::getenv("XTR_TEST_STANDINGS_TRACE");
+        trace_translated_ = deterministic_replay && std::getenv("XTR_TEST_TRANSLATED_BLOCKS");
         trace_items_ = deterministic_replay && std::getenv("XTR_TEST_ITEMS");
         ram_.set_strict_unmapped(true);
         ram_.add_ram(0, 0x200000, RegionKind::Fast);
@@ -245,6 +246,13 @@ public:
     u32 menu() { return runtime_.read32(0x876a72); }
     u16 state() { return runtime_.read16(0x876894); }
     u64 blocks() const noexcept { return runtime_.stats().blocks_executed; }
+    void write_translated_blocks(const fs::path& output) const {
+        if (!trace_translated_) return;
+        std::ofstream out(output / "translated-blocks.txt");
+        for (const auto& [pc, count] : translated_blocks_)
+            out << std::hex << pc << ' ' << std::dec << count << '\n';
+        if (!out) throw std::runtime_error("Could not write XTR translated block trace");
+    }
     u32 pc() const noexcept { return cpu_.pc; }
     bool race_started() const noexcept { return race_started_; }
     bool exited() const noexcept { return cpu_.pc == menu_shutdown; }
@@ -785,7 +793,8 @@ private:
         restart_menu_theme();
         cpu_.a[0] = 0x876a80;
         call(0x86e486);
-        call(0x86f2ea);
+        xtr_reset_menu_key_sequences(menu_memory());
+        sem::logic_flags8(cpu_, 0);
         xtr_main_menu_ready(menu_memory());
     }
 
@@ -3274,8 +3283,10 @@ private:
 
     void step() {
         try {
-            if (!native() && !services_->handle(cpu_))
+            if (!native() && !services_->handle(cpu_)) {
+                if (trace_translated_) ++translated_blocks_[cpu_.pc];
                 runtime_.step_block(cpu_);
+            }
         } catch (const GuestFault&) {
             std::fprintf(stderr, "Guest PC $%08x (instruction $%08x)\n", cpu_.pc, runtime_.insn_pc());
             throw;
@@ -4748,7 +4759,7 @@ private:
 
     void test_car_contact() {
         const auto car = cpu_.a[4], other = cpu_.a[1];
-        cpu_.pc = 0x9141a4; // The original car loop still selects the next peer.
+        cpu_.pc = 0x9141a4; // Advance the peer cursor if there is no contact.
         if (car == other) return;
         const auto contact = xtr_car_contact({cpu_.d[0], cpu_.d[1]},
                                              {runtime_.read32(other + 0x6c), runtime_.read32(other + 0x70)},
@@ -5121,6 +5132,14 @@ private:
             push_ram32_68020(runtime_, cpu_, 0x86e31c);
             cpu_.pc = 0x86f30c;
             return true;
+        case 0x86f30c: {
+            const auto raw = input_.pressed_key ? input_.pressed_key : runtime_.read8(0x8768d0);
+            input_.pressed_key = 0;
+            cpu_.d[0] = (cpu_.d[0] & 0xffffff00u) | raw;
+            sem::cmp<8>(cpu_, raw, 0xff);
+            xtr_process_menu_raw_key(menu_memory(), raw);
+            break;
+        }
         case xtr::menu_input_entry: dispatch_menu_input(); return true;
         case 0x86e344: case 0x86e35a: case 0x86e370: case 0x86e386: case 0x86e3aa:
             xtr_menu_start_input_cooldown(menu_memory());
@@ -5215,6 +5234,7 @@ private:
         case xtr::competition_open: case xtr::competition_after_music: case xtr::competition_opened:
         case xtr::competition_close: case xtr::competition_step: case xtr::competition_step_return:
         case xtr::competition_grid_return: case xtr::competition_begin_script: case xtr::competition_drivers:
+        case xtr::competition_open_script: case xtr::competition_select_course:
         case xtr::competition_course_picker: case xtr::competition_preview: case xtr::competition_advance:
             if (!xtr::run_competition(runtime_, cpu_, menu_memory()))
                 throw FatalError{"invalid competition sequence", cpu_.pc};
@@ -5635,6 +5655,16 @@ private:
         case 0x913c26: respond_to_wall_contact(); return true;
         case 0x913cde: finish_wall_sweep(); return true;
         case 0x913cf6: test_car_contact(); return true;
+        case 0x9141a4: {
+            const auto next = xtr_next_car_peer(cpu_.a[1], static_cast<u16>(cpu_.d[7]));
+            cpu_.a[1] = next.car;
+            cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | next.counter;
+            cpu_.pc = next.has_peer ? 0x913cf6 : 0x9141ae;
+            return true;
+        }
+        case 0x914a16:
+            cpu_.a[0] = race_effect_memory().vectors;
+            break;
         case 0x913d98: apply_airborne_car_contact(false, false); return true;
         case 0x913db4: apply_airborne_car_contact(false, true); return true;
         case 0x913e94: test_higher_car_contact(); return true;
@@ -5676,6 +5706,18 @@ private:
             sem::logic_flags16(cpu_, arena ? 4 : 3);
             break;
         }
+        case 0x86ed88: case 0x86edaa: {
+            const u16 mode = cpu_.pc == 0x86ed88 ? 1 : 2;
+            sem::cmp16(cpu_, runtime_.read16(XTR_MENU_OPTION_STEP), 0);
+            if (const auto catalogue = xtr_competition_catalogue(menu_memory(), mode)) {
+                cpu_.a[0] = catalogue;
+                call(xtr::menu_open_entry);
+                xtr_commit_competition_mode(menu_memory(), mode);
+                cpu_.a[0] = XTR_DRIVER_SETTINGS;
+                sem::logic_flags16(cpu_, mode);
+            }
+            break;
+        }
         case 0x86f022:
             if (xtr_begin_arena_selection(menu_memory())) {
                 cpu_.a[0] = menu_preferences;
@@ -5695,6 +5737,12 @@ private:
         case 0x86efb0:
             xtr::adjust_single_opponents(cpu_, menu_memory());
             break;
+        case 0x86f008: {
+            u8 digit;
+            cpu_.a[0] = xtr_single_opponents_caption(menu_memory(), &digit);
+            sem::logic_flags8(cpu_, sem::add<8>(cpu_, digit, '0'));
+            break;
+        }
         case 0x86f04a: {
             const auto limit = xtr_adjust_arena_limit(menu_memory());
             cpu_.a[0] = menu_preferences;
@@ -5927,9 +5975,10 @@ private:
             return true;
         case 0x9fbb36: release_track_chunks(); return true;
         case 0x9fc7d6: load_track_tiles(); return true;
-        case xtr::FrontendServices::racing_library - 0x42: // Track preferences and resource callback registration.
-            library_service(0x9fd268);
-            return true;
+        case xtr::FrontendServices::racing_library - 0x42: // Register the course service's caller.
+            xtr_register_track_session(track_memory(cpu_.a[6] + 0x364, 12), cpu_.a[0], cpu_.a[1], cpu_.a[2]);
+            sem::logic_flags32(cpu_, cpu_.a[2]);
+            break;
         case xtr::FrontendServices::racing_library - 0x48: // Prepared race preferences pointer.
             cpu_.d[0] = runtime_.read32(xtr::FrontendServices::racing_library + 0x364);
             cpu_.pc = runtime_.pop32(cpu_);
@@ -6074,6 +6123,8 @@ private:
     bool awaiting_race_release_ = true;
     bool awaiting_menu_confirm_release_ = false;
     bool trace_items_ = false;
+    bool trace_translated_ = false;
+    std::map<u32, u64> translated_blocks_;
     xtr::RaceInput race_input_;
     XtrControlEditor control_editor_{};
     XtrInputFrame input_{};
@@ -6416,6 +6467,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         }
     }
     if (view) std::printf("%u Race frames presented through SDL\n", race_presents);
+    frontend.write_translated_blocks(output);
     frontend.report_race_probes();
     std::printf("%u Race frames. Executed %llu translated blocks with no interpreter or chipset\n",
                 frontend.race_frames(),

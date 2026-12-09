@@ -1320,6 +1320,28 @@ fields with no pixel, PCM or sampled-state differences. Road Circuit 1
 and Kiwi Space Port 1 again matched all 81,920 original indices on
 the first published race frame. There are now 191 translated entries.
 
+## No translated calls in the exercised race routes
+
+The car collision peer cursor, item-contact return, course session
+registration, competition catalogue entry points and raw-key menu
+sequences now use native code. The original raw-key sequences retain
+their data and effect flags, without the Amiga color-register flash.
+
+With XTR_TEST_TRANSLATED_BLOCKS=1, replay writes a sorted address
+and visit count file named translated-blocks.txt. The previous build
+visited 45 distinct translated addresses across nine cold routes.
+The new build executed none in those same routes, including all
+13,222 published frames of the four-race Tortoise Cup. The Death
+Match drive, quit and restart also executed none.
+
+All 65 tests passed, including 108 raw-key edges compared against the
+original decoder. The Cup, Single Race, Season and pause windows
+matched 2,208 consecutive replay fields including PCM and live state.
+Road Circuit 1 and Kiwi Space Port 1 still match the original opening
+indices. The production executable links 143 residual blocks. Zero
+calls in these routes does not prove that the remaining branches can
+all be removed or that the build is independent of the recompiler.
+
 ## Still translated
 
 Parts of the FrontEnd, Race services, and legacy display paths

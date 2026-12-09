@@ -172,6 +172,25 @@ XtrOpponentChoice xtr_adjust_single_opponents(XtrMenuMemory m)
     return (XtrOpponentChoice){.count = count, .capacity = capacity, .borrow = home_slots < away};
 }
 
+uint32_t xtr_competition_catalogue(XtrMenuMemory m, uint16_t mode)
+{
+    if (read_word(m, XTR_MENU_OPTION_STEP)) return 0;
+    return mode == 1 ? CUP_OPTIONS : SEASON_OPTIONS;
+}
+
+void xtr_commit_competition_mode(XtrMenuMemory m, uint16_t mode)
+{
+    write_word(m, XTR_DRIVER_SETTINGS, mode);
+}
+
+uint32_t xtr_single_opponents_caption(XtrMenuMemory m, uint8_t *original_digit)
+{
+    const uint32_t label = 0x87736c;
+    *original_digit = (uint8_t)read_word(m, SINGLE_OPPONENTS);
+    *byte(m, label + 1) = (uint8_t)('0' + *original_digit);
+    return label;
+}
+
 uint16_t xtr_limit_single_opponents(XtrMenuMemory m, uint16_t *capacity)
 {
     const uint32_t count_address = 0x876a7c;

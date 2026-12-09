@@ -58,6 +58,7 @@ typedef enum {
 } XtrCourseError;
 
 XtrCourseError xtr_load_track_file(XtrTrackDecode *decode, XtrTrackAsset file);
+void xtr_register_track_session(uint8_t session[12], uint32_t settings, uint32_t retry, uint32_t settled);
 XtrCourseError xtr_load_track_sound(XtrTrackDecode *decode, XtrTrackAsset file,
                                   uint32_t (*allocate_samples)(void *, uint32_t));
 

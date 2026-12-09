@@ -10,6 +10,7 @@ constexpr arecomp::u32 competition_open = 0x8737c2, competition_after_music = 0x
 constexpr arecomp::u32 competition_opened = 0x8737f8, competition_close = 0x873824;
 constexpr arecomp::u32 competition_step = 0x873862, competition_step_return = 0x873890;
 constexpr arecomp::u32 competition_grid_return = 0x873896, competition_begin_script = 0x873fd6;
+constexpr arecomp::u32 competition_open_script = 0x873fb8, competition_select_course = 0x874030;
 constexpr arecomp::u32 competition_drivers = 0x873ffe, competition_course_picker = 0x87405c;
 constexpr arecomp::u32 competition_preview = 0x874090, competition_advance = 0x8740c2;
 
@@ -82,6 +83,17 @@ inline bool run_competition(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMe
     case competition_step_return:
         leave();
         return true;
+    case competition_open_script: case competition_select_course: {
+        const bool course = cpu.pc == competition_select_course;
+        if (course) push_ram32_68020(rt, cpu, cpu.a[0]);
+        cpu.a[0] = XTR_DRIVER_SETTINGS;
+        sem::logic_flags8(cpu, rt.read8(XTR_DRIVER_LINK));
+        // Keep the original serial-specific continuation outside the SDL
+        // solo and local-split paths.
+        if (course) cpu.pc = cpu.z ? competition_course_picker : 0x87403e;
+        else cpu.pc = cpu.z ? competition_begin_script : 0x873fc6;
+        return true;
+    }
     case competition_begin_script: {
         u16 mode;
         cpu.a[1] = xtr_competition_begin_script(memory, &mode);

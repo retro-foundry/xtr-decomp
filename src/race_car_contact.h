@@ -19,6 +19,14 @@ typedef struct {
 XtrCarContact xtr_car_contact(XtrRacePosition proposed, XtrRacePosition other,
                               uint16_t half_width, uint16_t other_width);
 
+typedef struct {
+    uint32_t car;
+    uint16_t counter;
+    bool has_peer;
+} XtrCarPeer;
+
+XtrCarPeer xtr_next_car_peer(uint32_t car, uint16_t counter);
+
 typedef enum {
     XTR_CARS_PASS,
     XTR_CARS_SAME_LEVEL,

@@ -57,6 +57,8 @@ XtrMenuTransition xtr_menu_transition(XtrMenuMemory memory);
 uint8_t xtr_menu_exit_requested(XtrMenuMemory memory);
 void xtr_menu_tick_timers(XtrMenuMemory memory);
 void xtr_menu_start_input_cooldown(XtrMenuMemory memory);
+void xtr_reset_menu_key_sequences(XtrMenuMemory memory);
+void xtr_process_menu_raw_key(XtrMenuMemory memory, uint8_t key);
 XtrMenuPoll xtr_poll_menu(XtrMenuMemory memory);
 XtrMenuFirePoll xtr_poll_menu_fire(XtrMenuMemory memory, XtrMenuFireContext context);
 bool xtr_open_menu(XtrMenuMemory memory, uint32_t menu, XtrMenuCursor *cursor);

@@ -40,6 +40,14 @@ static void set32(uint8_t *p, uint32_t value)
     set16(p + 2, (uint16_t)value);
 }
 
+void xtr_register_track_session(uint8_t session[12], uint32_t settings, uint32_t retry, uint32_t settled)
+{
+    /* $9fd268: the course and Race services share the caller's settings. */
+    set32(session, settings);
+    set32(session + 4, retry);
+    set32(session + 8, settled);
+}
+
 static const uint8_t *take(XtrTrackStream *stream, size_t size)
 {
     if (stream->offset > stream->size || size > stream->size - stream->offset)

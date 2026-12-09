@@ -1,5 +1,13 @@
 #include "race_car_contact.h"
 
+XtrCarPeer xtr_next_car_peer(uint32_t car, uint16_t counter)
+{
+    /* $9141a4: attempt the next peer unless the low-word counter
+     * has exhausted the list. The next record is computed in either case. */
+    const uint16_t next = (uint16_t)(counter - 1u);
+    return (XtrCarPeer){.car = car + 0xe2, .counter = next, .has_peer = next != UINT16_MAX};
+}
+
 static int32_t compare_word(uint16_t a, uint16_t b)
 {
     return (int32_t)(a ^ 0x8000u) - (int32_t)(b ^ 0x8000u);

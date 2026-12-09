@@ -60,6 +60,7 @@ struct Fixture {
             if (end(cpu.pc)) return;
             // The SDL baseline bypasses the original beam wait and copper write.
             if (cpu.pc == 0x86e48c) cpu.pc = 0x86e49e;
+            else if (cpu.pc == 0x86f394) cpu.pc = runtime.pop32(cpu); // The old color-register flash.
             else if (cpu.pc == 0x873804) cpu.pc = 0x873818;
             else if (cpu.pc == 0x873832) cpu.pc = 0x873846;
             else if (cpu.pc == 0x87400c) cpu.pc = 0x874020;
@@ -153,6 +154,41 @@ void verify_opponents(Fixture& original, Fixture& native) {
                     compare_ram(original, native, 0x876a7c, 2);
                 }
     std::printf("%u Single Race opponent adjustments matched\n", count);
+}
+
+void verify_menu_keys(Fixture& original, Fixture& native) {
+    constexpr u32 raw = 0x8768d0, prefs = 0x878658;
+    constexpr u32 sequences[] = {0x86f3f2, 0x86f401, 0x86f417, 0x86f41e};
+    unsigned edges = 0;
+    for (const auto sequence : sequences) {
+        auto reset = original.initialize(0x86f2ea, edges);
+        original.run(reset, [](u32 pc) { return pc == stop; });
+        xtr_reset_menu_key_sequences(native.memory);
+        for (auto* f : {&original, &native})
+            for (u32 i = 0; i < 4; ++i) f->ram.write8(prefs + i, 0);
+        const auto length = original.ram.peek8(sequence + 1);
+        auto input = [&](u8 key) {
+            original.ram.write8(raw, key);
+            native.ram.write8(raw, key);
+            auto cpu = original.initialize(0x86f30c, edges++);
+            cpu.d[1] = 0; // The decoder indexes by D1.w after writing its low byte.
+            original.run(cpu, [](u32 pc) { return pc == stop; });
+            xtr_process_menu_raw_key(native.memory, key);
+            compare_ram(original, native, raw, 1);
+            compare_ram(original, native, prefs, 4);
+            for (u32 p : sequences) compare_ram(original, native, p, 1);
+        };
+        input(original.ram.peek8(sequence + 2));
+        input(0xff); // An idle field keeps the partial match.
+        input(0); // The next wrong key clears the cursor.
+        for (unsigned repeat = 0; repeat < 2; ++repeat) {
+            for (unsigned i = 0; i < length; ++i) input(original.ram.peek8(sequence + 2 + i));
+            unsigned flags = 0;
+            for (u32 i = 0; i < 4; ++i) flags += native.ram.peek8(prefs + i) != 0;
+            check(flags == 1u - repeat, "The completed key sequence did not toggle exactly one option");
+        }
+    }
+    std::printf("%u menu key edges matched all four original sequences\n", edges);
 }
 
 void verify_competition_flow(Fixture& original, Fixture& native) {
@@ -434,6 +470,7 @@ int main(int argc, char** argv) {
         verify_setup(original, native);
         verify_competition_choices(original, native);
         verify_opponents(original, native);
+        verify_menu_keys(original, native);
         verify_competition_flow(original, native);
         return 0;
     } catch (const FatalError& error) {

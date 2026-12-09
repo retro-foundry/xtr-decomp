@@ -85,6 +85,9 @@ uint32_t xtr_competition_begin_script(XtrMenuMemory memory, uint16_t *mode);
 uint32_t xtr_competition_screen(XtrMenuMemory memory, uint16_t screen);
 XtrCompetitionChoice xtr_choose_competition_option(XtrMenuMemory memory, XtrCompetitionOption option);
 XtrOpponentChoice xtr_adjust_single_opponents(XtrMenuMemory memory);
+uint32_t xtr_competition_catalogue(XtrMenuMemory memory, uint16_t mode);
+void xtr_commit_competition_mode(XtrMenuMemory memory, uint16_t mode);
+uint32_t xtr_single_opponents_caption(XtrMenuMemory memory, uint8_t *original_digit);
 
 #ifdef __cplusplus
 }

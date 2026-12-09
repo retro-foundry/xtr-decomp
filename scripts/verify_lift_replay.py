@@ -16,6 +16,7 @@ def digest(path):
 
 def capture(exe, args, output):
     env = {**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'}
+    env.pop('XTR_TEST_TRANSLATED_BLOCKS', None)  # Dispatch counts are expected to change across a lift.
     if args.audio_from is not None:
         env['XTR_TEST_AUDIO_FROM'] = str(args.audio_from)
     else:

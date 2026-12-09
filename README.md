@@ -5,11 +5,14 @@ art and sounds. No LHA, ADF, Kickstart ROM, emulator or file picker is
 needed to play. This is the native submodule for the Amiga decompilation
 framework, starting from its verified Windows build at `c91177a0`.
 
-This is a recompilation-first port. `frontend.cpp` and the native modules
-implement the host, while C++ blocks generated at build time still run
-the not-yet-lifted original menu and race logic. The app does not run a
-CPU interpreter or Amiga chipset. The SDL window, direct chunky
-presentation and keyboard mapping live in C, as do the starting lights,
+This is a recompilation-first port. The app does not run a CPU interpreter
+or Amiga chipset. Recorded four-race Cup, Single Race, Season, local
+split-screen and Death Match routes now run without executing generated
+code. The build still links a residual translated fragment, and whole-game
+coverage is outstanding.
+
+The SDL window, direct chunky presentation and keyboard mapping live in C,
+as do the starting lights,
 launch boost, race field clock, input cooldown, Single Race picker,
 lap-record decisions, sound effects scheduling, steering, throttle,
 traction, position integration, surface effects, wall rebounds and
