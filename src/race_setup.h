@@ -51,6 +51,28 @@ typedef struct {
     uint32_t axes[4], buttons[6], key_masks[5];
 } XtrStartControls;
 
+typedef struct {
+    unsigned home, visitors, local;
+    bool visiting_view, link_active, arena, shared_human_profile;
+} XtrStartingRoster;
+
+typedef enum {
+    XTR_CAR_PROFILE_INDIVIDUAL, XTR_CAR_PROFILE_SHARED, XTR_CAR_PROFILE_ARENA
+} XtrStartCarProfile;
+
+typedef struct {
+    int16_t controller;
+    bool local_view;
+    XtrStartCarProfile profile;
+} XtrStartingSeat;
+
+typedef enum {
+    XTR_START_OBJECT_KEEP, XTR_START_OBJECT_DISABLE, XTR_START_OBJECT_VARIANT_1, XTR_START_OBJECT_VARIANT_2
+} XtrStartObject;
+
+XtrStartingSeat xtr_starting_seat(XtrStartingRoster roster, unsigned slot);
+XtrStartObject xtr_start_object(int16_t kind, int16_t race_mode, bool special_mode);
+int xtr_start_dust_slot(int16_t mode, XtrStartingRoster roster, unsigned slot);
 XtrRaceMode xtr_race_mode(uint16_t menu_mode);
 XtrStartControls xtr_start_controls(const uint8_t raw[XTR_START_CONTROL_BYTES], unsigned slot);
 void xtr_start_control_diagonals(const uint32_t axes[4], uint32_t diagonals[4]);

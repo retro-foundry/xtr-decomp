@@ -283,3 +283,8 @@ spans = [{start = 0x919334, end = 0x91968e}, {start = 0x91974c, end = 0x919a3e}]
 name = "FrontEnd race settings, input maps and tuning import"
 source = "src/race_setup.c"
 spans = [{start = 0x918c9a, end = 0x91923e}]
+
+[[lift]]
+name = "race car roles, tuning, course pickups and dust setup"
+source = "src/race_setup.c"
+spans = [{start = 0x919ace, end = 0x919d4e}, {start = 0x919e9e, end = 0x919f50}]

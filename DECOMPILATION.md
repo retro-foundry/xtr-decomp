@@ -465,6 +465,12 @@ uses the original four byte lanes, raw key masks and joystick diagonals.
 The packed maps and lap records are part of the bytewise startup
 comparison, along with the car and course state.
 
+The final roster setup now applies car roles and tuning, marks the
+local view slots, initializes the course pickups and assigns dust
+buffers in C. Road Circuit and Season pickup activation and expiry
+still pass, along with original first frames, both Season starts and
+the CU Land 2 pause sweep.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,

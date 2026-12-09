@@ -34,6 +34,23 @@ static bool check_grid(void)
 
 int main(void)
 {
+    const XtrStartingRoster roster = {
+        .home = 2, .visitors = 1, .local = 1, .visiting_view = true, .link_active = true, .arena = true,
+    };
+    const XtrStartingSeat remote = xtr_starting_seat(roster, 0), local = xtr_starting_seat(roster, 2),
+                          computer = xtr_starting_seat(roster, 3);
+    if (remote.controller != -1 || remote.local_view || remote.profile != XTR_CAR_PROFILE_ARENA ||
+        local.controller != 1 || !local.local_view || local.profile != XTR_CAR_PROFILE_ARENA ||
+        computer.controller || computer.local_view || computer.profile != XTR_CAR_PROFILE_INDIVIDUAL ||
+        xtr_start_dust_slot(1, roster, 5) != 5 || xtr_start_dust_slot(0, roster, 2) != 2 ||
+        xtr_start_dust_slot(0, roster, 3) != -1 || xtr_start_dust_slot(-1, roster, 0) != -1 ||
+        xtr_start_dust_slot(-1, roster, 7) != 6 || xtr_start_object(0, 0, false) != XTR_START_OBJECT_KEEP ||
+        xtr_start_object(100, 0, false) != XTR_START_OBJECT_VARIANT_1 ||
+        xtr_start_object(101, 0, false) != XTR_START_OBJECT_VARIANT_2 ||
+        xtr_start_object(1, 0, true) != XTR_START_OBJECT_DISABLE ||
+        xtr_start_object(1, -1, false) != XTR_START_OBJECT_DISABLE)
+        return EXIT_FAILURE;
+
     static const uint8_t stick[XTR_START_CONTROL_BYTES] = {3, 2, 1, 0, 4, 8, 1, 2, 16, 32, 64, 0, 2, 1};
     static const uint8_t keys[XTR_START_CONTROL_BYTES] = {2, 0, 0, 1, 0x44, 0x45, 0x20, 0x21, 0x40};
     const XtrStartControls socket = xtr_start_controls(stick, 2);

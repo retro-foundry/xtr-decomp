@@ -52,6 +52,45 @@ void xtr_start_control_diagonals(const uint32_t axes[4], uint32_t diagonals[4])
     diagonals[3] = axes[1] | axes[3];
 }
 
+XtrStartingSeat xtr_starting_seat(XtrStartingRoster r, unsigned slot)
+{
+    /* $919ace: human entries come first. A linked race marks the remote
+     * group negative, without changing its previously selected profile. */
+    const bool human = slot < r.home + r.visitors;
+    const unsigned remote_first = r.visiting_view ? 0 : r.home;
+    const unsigned local_first = r.visiting_view ? r.home : 0;
+    return (XtrStartingSeat){
+        .controller = !human ? 0 :
+            r.link_active && slot >= remote_first && slot - remote_first < r.visitors ? -1 : 1,
+        .local_view = slot >= local_first && slot - local_first < r.local,
+        .profile = !human ? XTR_CAR_PROFILE_INDIVIDUAL :
+            r.arena ? XTR_CAR_PROFILE_ARENA :
+            r.shared_human_profile ? XTR_CAR_PROFILE_SHARED : XTR_CAR_PROFILE_INDIVIDUAL,
+    };
+}
+
+XtrStartObject xtr_start_object(int16_t kind, int16_t race_mode, bool special_mode)
+{
+    /* $919cb8: a positive object kind denotes a race pickup. The normal
+     * mode assigns one of two authored models. Other modes remove it. */
+    if (kind <= 0)
+        return XTR_START_OBJECT_KEEP;
+    if (race_mode || special_mode)
+        return XTR_START_OBJECT_DISABLE;
+    return kind > 100 ? XTR_START_OBJECT_VARIANT_2 : XTR_START_OBJECT_VARIANT_1;
+}
+
+int xtr_start_dust_slot(int16_t mode, XtrStartingRoster r, unsigned slot)
+{
+    if (mode > 0)
+        return (int)slot;
+    if (!mode)
+        return xtr_starting_seat(r, slot).local_view ? (int)slot : -1;
+    /* $919f40 clears the first pointer, then the original DBRA enters
+     * the ordinary assignment loop with the buffer cursor unchanged. */
+    return (int)slot - 1;
+}
+
 XtrRaceStartRules xtr_race_start_rules(XtrRaceStartInputs i)
 {
     /* $91934c: the starting field sets the two AI power thresholds.
