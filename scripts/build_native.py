@@ -58,7 +58,7 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x916ef6, 0x91705a), (0x9170f6, 0x917294),
               (0x917a04, 0x917b24), (0x917b48, 0x917d82), (0x917d8e, 0x91808e),
               (0x9184b6, 0x9186b8), (0x9187d0, 0x918918), (0x918ac8, 0x918ba0),
-              (0x919e76, 0x919e9e), (0x91b634, 0x91b6a0), (0x91c762, 0x91c7b6),
+              (0x919e76, 0x919e9e), (0x91a91a, 0x91ab64), (0x91b30c, 0x91b6a0), (0x91c762, 0x91c7b6),
               (0x91c8ae, 0x91c8f8), (0x91c926, 0x91ca64), (0x91cb38, 0x91cb78),
               (0x91cd50, 0x91cd88), (0x91d494, 0x91d522), (0x91d5a0, 0x91d5c4),
               (0x91ddf2, 0x91e83e), (0x91fd88, 0x91fdb6))
@@ -147,7 +147,7 @@ def build_native(args):
              'xtr_race_effects_test', 'xtr_projectile_oracle_test', 'xtr_item_oracle_test',
              'xtr_arena_oracle_test', 'xtr_track_contact_oracle_test', 'xtr_car_motion_oracle_test',
              'xtr_control_scan_oracle_test', 'xtr_start_signal_oracle_test', 'xtr_hud_oracle_test',
-             'xtr_pause_oracle_test'] if args.test else []
+             'xtr_pause_oracle_test', 'xtr_display_scratch_oracle_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

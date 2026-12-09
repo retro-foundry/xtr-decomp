@@ -67,7 +67,7 @@ pause joystick decoder, the pause/resume and race-exit transitions, and
 the supported SDL menu actions. It reads the original key and page
 tables, preserves the input-edge and repeat rules, and keeps the race
 paused while sound advances. The SDL overlay still draws directly from
-the active page. Resume restores the color words before the existing
+the active page. Resume restores the color words before the native
 viewport rebuild. Old display-only controls remain unavailable in SDL.
 
 All 50 tests passed. The original-code oracle matched 1,024 joystick
@@ -805,8 +805,23 @@ words are kept only for the raster setup that still reads them.
 
 Raster setup now binds profile resources, computes the per-view buffer
 strides, resets the car draw state and swaps draw banks in C. The SDL
-palette still comes directly from the course. The scratch display-list
-builder used by the remaining translated callbacks is unchanged.
+palette still comes directly from the course. The workspace builder at
+`$91a91a` and gradient fill at `$91aa58` now produce the retained
+records from C. They do not drive Amiga display hardware.
+
+The viewport refresh at `$91ae64` now runs the native setup, clears
+draw banks, restores notices, and redraws any live countdown signal.
+This fixes the missing `$91aed4` branch when unpausing on red 2.
+The new regression matches all 1,658 original red-2 atlas pixels
+after resume and verifies that the car drives after green.
+
+The original-code oracle matched 84 workspace layouts and 144
+gradient layouts, including both formats, multiple view records and
+absent ground gradients. All 51 tests passed. Both original opening
+frames still match all 81,920 indices. The Turbo Nutter pause/resume,
+full Cup and Season paired checks matched their viewport witnesses,
+sampled frames and PCM. The main fragment fell from 9,571 to 9,245
+translated entries.
 
 The native Race entry now prepares the course, claims display state,
 and reserves the initial workspace in C. On return, C retires the

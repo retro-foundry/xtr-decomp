@@ -58,6 +58,7 @@
 #include "race_display.hpp"
 #include "race_pause.hpp"
 #include "race_pause_abi.hpp"
+#include "race_display_scratch_abi.hpp"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -817,7 +818,7 @@ private:
         initialize_race_draw_workspace();
         bind_race_raster();
         rebuild_road_projection();
-        call(0x91aa58);
+        fill_gradient_scratch();
         call(0x917fde);
         call(xtr::race_hud_entry);
 
@@ -1479,7 +1480,7 @@ private:
         runtime_.write16(0x8e145e, 0xffff);
         cpu_.a[2] = runtime_.read32(0x8e1450);
         cpu_.a[3] = runtime_.read32(0x902224);
-        call(0x91a91a); // Legacy display-list scratch still used by translated callbacks.
+        build_display_scratch();
 
         constexpr std::array<u32, 10> destinations{
             0x910892, 0x91088e, 0x91089a, 0x910896, 0x91089e, 0x911a7a,
@@ -1545,6 +1546,66 @@ private:
         }
         cpu_.d[7] = 0xffff;
         sem::logic_flags32(cpu_, 0);
+    }
+
+    void build_display_scratch() {
+        if (!xtr::build_display_scratch(cpu_, race_effect_memory()))
+            throw FatalError{"invalid XTR display workspace layout", xtr::build_display_scratch_entry};
+    }
+
+    void fill_gradient_scratch() {
+        if (!xtr::fill_gradient_scratch(cpu_, race_effect_memory()))
+            throw FatalError{"invalid XTR gradient workspace layout", xtr::fill_gradient_scratch_entry};
+    }
+
+    void refresh_race_viewport() {
+        setup_race_viewport();
+        clear_race_draw_banks();
+        bind_race_raster();
+        rebuild_road_projection();
+        fill_gradient_scratch();
+        animate_course_palette();
+
+        runtime_.write16(0x8e1538, 0);
+        sem::logic_flags16(cpu_, 0);
+        cpu_.a[0] = 0x90f9a8;
+        const auto memory = race_effect_memory();
+        for (unsigned i = 0; i < 4; ++i) {
+            for (unsigned d = 4; d < 8; ++d) {
+                cpu_.d[d] = static_cast<u32>(static_cast<std::int16_t>(runtime_.read16(cpu_.a[0])));
+                cpu_.a[0] += 2;
+            }
+            const auto kind = static_cast<u16>(cpu_.d[4]);
+            sem::logic_flags16(cpu_, kind);
+            if (!xtr_publish_driver_notice(memory, static_cast<u16>(cpu_.d[7]), kind,
+                                           static_cast<u16>(cpu_.d[5]), static_cast<u16>(cpu_.d[6])))
+                throw FatalError{"invalid XTR viewport notice slot", cpu_.a[0] - 8};
+        }
+        const auto phase = runtime_.read16(0x90ecc4);
+        sem::cmp16(cpu_, phase, 5);
+        if (!cpu_.z) {
+            sem::cmp16(cpu_, phase, 0xfffe);
+            if (static_cast<std::int16_t>(phase) > -2) {
+                const auto signal = runtime_.read16(0x90d8c2);
+                cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | signal;
+                sem::logic_flags16(cpu_, signal);
+                cpu_.pc = xtr::show_start_signal;
+                if (!xtr::run_start_signal_action(cpu_, memory))
+                    throw FatalError{"invalid refreshed XTR countdown signal", cpu_.pc};
+            }
+        }
+        const auto paused = runtime_.read16(0x8e151c);
+        sem::cmp16(cpu_, paused, 1);
+        if (paused == 1) {
+            // The original paused display-mode hotkeys can still enter here.
+            runtime_.write16(0x90cef6, 1);
+            sem::logic_flags16(cpu_, 1);
+            call(0x91d522);
+        }
+        const auto previous_display = runtime_.read32(0x8e146a);
+        runtime_.write32(0x8dce92, previous_display);
+        sem::logic_flags32(cpu_, previous_display);
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
 
     void snapshot_race_view() {
@@ -4562,8 +4623,15 @@ private:
             sem::logic_flags16(cpu_, runtime_.read16(0x91f57c));
             cpu_.pc = xtr::pause_rebuild_entry;
             return true;
-        case 0x91aef6: cpu_.pc = 0x91aefe; return true;
-        case 0x91af08: cpu_.pc = 0x91af0e; return true;
+        case xtr::pause_rebuild_entry: refresh_race_viewport(); return true;
+        case xtr::build_display_scratch_entry:
+            build_display_scratch();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case xtr::fill_gradient_scratch_entry:
+            fill_gradient_scratch();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case xtr::race_field_wait:
             start_race_render_field();
             return true;

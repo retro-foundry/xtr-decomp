@@ -385,6 +385,16 @@ source = "src/race_setup.c"
 spans = [{start = 0x91a764, end = 0x91a91a}, {start = 0x91acda, end = 0x91ad0a}]
 
 [[lift]]
+name = "viewport refresh, retained display workspace records and gradient"
+source = "src/race_display_scratch.c"
+spans = [
+    {start = 0x91a91a, end = 0x91ab64},
+    {start = 0x91ae64, end = 0x91af10},
+    {start = 0x91b3a6, end = 0x91b634},
+]
+entries = [0x91a91a, 0x91aa58, 0x91ae64]
+
+[[lift]]
 name = "race scene handoff, result export and draw workspace release"
 source = "src/race_setup.c"
 spans = [{start = 0x91ab64, end = 0x91acda}, {start = 0x91ae02, end = 0x91ae20},
