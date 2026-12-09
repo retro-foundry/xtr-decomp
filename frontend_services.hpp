@@ -204,12 +204,6 @@ public:
     }
 #endif
 
-    void release_race_program(Cpu& cpu) {
-        edit_frame(cpu, [&](auto& frame) {
-            check_heap(xtr_front_heap_release_race_image(&heap_, &frame), frame.pc);
-        });
-    }
-
 private:
     static constexpr Word lap_times_memory = 0x878b3c, lap_times_size = 0x2600;
 

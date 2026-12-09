@@ -2,8 +2,12 @@
 #include "frontend_field.h"
 #include "front_assets.h"
 #include "game_images.h"
+#include "menu_callback.h"
 #include "menu_flow.h"
-#include "menu_ram.h"
+#include "race_lifecycle.h"
+#include "race_loop.h"
+#include "race_program.h"
+#include "race_session.h"
 #include "startup_catalog.h"
 
 #include <stdio.h>
@@ -18,6 +22,9 @@ typedef struct {
     XtrCallbackState frame;
     XtrAssetRoots roots;
     unsigned entropy, reads, sound_calls;
+    const XtrRaceProgram *program;
+    bool course_valid;
+    unsigned entered, published, closed;
 } Game;
 
 static uint8_t *span(void *context, uint32_t base, uint32_t size)
@@ -83,6 +90,95 @@ static void image_ok(XtrImageFault fault)
     exit(1);
 }
 
+static void program_ok(XtrRaceProgramFault fault)
+{
+    if (!fault.reason && !fault.out_of_memory) return;
+    fprintf(stderr, "RunSeg error at $%08x: %s\n", (unsigned)fault.address,
+            fault.reason ? fault.reason : "out of memory");
+    exit(1);
+}
+
+static bool prepare_course(void *context) { return ((Game *)context)->course_valid; }
+static void enter_display(void *context) { ++((Game *)context)->entered; }
+static uint32_t reserve_workspace(void *context, uint32_t size)
+{
+    (void)context;
+    CHECK(size == 100);
+    return 0x22000;
+}
+static void nothing(void *context) { (void)context; }
+static void leave_display(void *context) { ++((Game *)context)->closed; }
+
+static XtrRaceLifecycle lifecycle(Game *g)
+{
+    return (XtrRaceLifecycle){g, prepare_course, enter_display, reserve_workspace,
+                              nothing, nothing, nothing, nothing, leave_display};
+}
+
+static void step_start(void *context)
+{
+    Game *g = context;
+    const XtrMenuMemory m = {g, span};
+    if (g->frame.pc == XTR_RACE_IMAGE_ENTRY) {
+        const XtrRaceLifecycle life = lifecycle(g);
+        xtr_race_lifecycle_start(&g->frame, m, &life);
+        CHECK(g->frame.pc == (g->course_valid ? XTR_RACE_SESSION_BEGIN : XTR_RACE_RUNSEG_RETURN));
+        if (g->course_valid) {
+            CHECK(xtr_menu_read32(m, g->frame.a[7]) == XTR_RACE_LIFECYCLE_RETURN);
+            g->frame.pc = XTR_RACE_FRAME_PUBLISHED;
+        }
+    } else {
+        CHECK(g->frame.pc == XTR_RACE_RUNSEG_RETURN);
+        program_ok(xtr_race_program_return(g->program));
+    }
+}
+
+static void publish(void *context) { ++((Game *)context)->published; }
+
+static void exercise_entry(Game *g, const XtrRaceImage *race)
+{
+    const XtrMenuMemory m = {g, span};
+    XtrRaceAudio audio = {0};
+    bool racing = false, release = false;
+    const XtrRaceProgram program = {m, &g->frame, race, &g->heap, &g->storage,
+                                    &audio, &racing, &release, step_start, publish};
+    g->program = &program;
+    for (unsigned i = 0; i < 8; ++i) g->frame.d[i] = 0x11220000 + i;
+    for (unsigned i = 0; i < 7; ++i) g->frame.a[i] = 0x33440000 + i;
+    const XtrCallbackState original = g->frame;
+    g->course_valid = true;
+    g->frame.pc = XTR_RACE_RUNSEG_ENTER;
+    xtr_menu_push(&g->frame, m, 0x874190);
+    program_ok(xtr_race_program_start(&program));
+    CHECK(racing && release && g->entered == 1 && g->published == 1 && !g->closed);
+    CHECK(xtr_front_heap_contains(&g->heap, XTR_RACE_LOW_BASE, XTR_RACE_LOW_BYTES));
+    xtr_menu_return(&g->frame, m);
+    CHECK(g->frame.pc == XTR_RACE_LIFECYCLE_RETURN);
+    const XtrRaceLifecycle life = lifecycle(g);
+    xtr_race_lifecycle_return(&g->frame, m, &life);
+    CHECK(g->frame.pc == XTR_RACE_RUNSEG_RETURN);
+    program_ok(xtr_race_program_return(&program));
+    CHECK(!racing && g->closed == 1 && g->frame.pc == 0x874194);
+    CHECK(!memcmp(g->frame.d, original.d, sizeof original.d));
+    CHECK(!memcmp(g->frame.a, original.a, sizeof original.a));
+
+    /* If the course callback declines the race, return without publishing
+       a frame or taking display ownership a second time. */
+    g->course_valid = false;
+    release = false;
+    g->frame.pc = XTR_RACE_RUNSEG_ENTER;
+    xtr_menu_push(&g->frame, m, 0x874190);
+    program_ok(xtr_race_program_start(&program));
+    CHECK(!racing && release && g->frame.pc == 0x874194);
+    CHECK(g->entered == 1 && g->published == 1 && g->closed == 1);
+    CHECK(!memcmp(g->frame.d, original.d, sizeof original.d));
+    CHECK(!memcmp(g->frame.a, original.a, sizeof original.a));
+    CHECK(xtr_front_heap_contains(&g->heap, XTR_RACE_FAST_BASE, XTR_RACE_FAST_BYTES));
+    CHECK(!xtr_front_heap_contains(&g->heap, XTR_RACE_LOW_BASE, XTR_RACE_LOW_BYTES));
+    xtr_race_audio_destroy(&audio);
+    g->program = NULL;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 4);
@@ -127,7 +223,7 @@ int main(int argc, char **argv)
     CHECK(xtr_front_heap_release_race_image(&g.heap, &g.frame) == XTR_FRONT_HEAP_OK);
     CHECK(!xtr_front_heap_contains(&g.heap, XTR_RACE_LOW_BASE, XTR_RACE_LOW_BYTES));
     CHECK(xtr_front_heap_contains(&g.heap, XTR_RACE_FAST_BASE, XTR_RACE_FAST_BYTES));
-    image_ok(xtr_race_image_install(&race, &g.heap, &g.storage));
+    exercise_entry(&g, &race);
     xtr_race_image_close(&race);
     xtr_front_heap_destroy(&g.heap);
     xtr_storage_destroy(&g.storage);

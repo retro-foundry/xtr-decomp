@@ -17,10 +17,8 @@ public:
     RaceAudio(const RaceAudio&) = delete;
     RaceAudio& operator=(const RaceAudio&) = delete;
 
-    void install(abi::CallbackIO& io) { require(xtr_race_audio_install(&audio_, &io.memory().native_data())); }
     void update(abi::CallbackIO& io) { require(xtr_race_audio_schedule(&audio_, &io.memory().native_data())); }
     void commit(abi::CallbackIO& io) { require(xtr_race_audio_commit(&audio_, &io.memory().native_data())); }
-    void reset() noexcept { xtr_race_audio_reset(&audio_); }
     XtrRaceAudio& native_data() noexcept { return audio_; }
 
     void mix(const abi::HostStorage& memory, bool playing, std::int16_t* pcm) {

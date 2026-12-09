@@ -16,6 +16,7 @@
 #include "race_session.h"
 #include "race_heap.h"
 #include "race_lifecycle.h"
+#include "race_program.h"
 #include "race_loop.h"
 #include "race_effect_tick.h"
 #include "race_object_motion.h"
@@ -972,32 +973,17 @@ private:
         throw FatalError{"unterminated FrontEnd credit page", cpu_.a[0]};
     }
 
-    void begin_race() {
-        if (!race_image_.data.entry)
-            throw FatalError{"No compatible cold Race program staged beside FrontEnd.xtrp", cpu_.pc};
-        require_image(xtr_race_image_install(&race_image_, &services_->native_heap(), &ram_.native_data()));
-        race_audio_.install(runtime_);
-        // Recreate the RunSeg return frame, retaining the live menu call
-        // context. Race gets its parameters from the shared library, not
-        // from a register snapshot or a different game's RAM.
-        for (int i = 6; i >= 0; --i) runtime_.push32(cpu_, cpu_.a[i]);
-        for (int i = 7; i >= 0; --i) runtime_.push32(cpu_, cpu_.d[i]);
-        cpu_.d[4] = XTR_RACE_LOW_BASE;
-        cpu_.d[5] = XTR_RACE_FAST_BASE;
-        cpu_.d[6] = XTR_RACE_FAST_BYTES;
-        cpu_.d[7] = XTR_RACE_LOW_BYTES;
-        for (int i = 7; i >= 4; --i) runtime_.push32(cpu_, cpu_.d[i]);
-        cpu_.a[0] = XTR_RACE_FAST_BASE;
-        cpu_.a[6] = xtr::FrontendServices::exec_base;
-        runtime_.push32(cpu_, 0x9fb3d4);
-        cpu_.pc = race_image_.data.entry;
-        race_started_ = true;
-        awaiting_race_release_ = true;
-        for (unsigned limit = 18000000; race_started_ && cpu_.pc != XTR_RACE_FRAME_PUBLISHED; --limit) {
-            if (!limit) throw FatalError{"XTR race did not start or return", cpu_.pc};
-            step();
-        }
-        if (cpu_.pc == xtr::race_publish) acquire_race_frame();
+    XtrRaceProgram race_program() {
+        return {menu_memory(), &cpu_, &race_image_, &services_->native_heap(),
+            &ram_.native_data(), &race_audio_.native_data(), &race_started_, &awaiting_race_release_,
+            [](void* ctx) { static_cast<Frontend*>(ctx)->step(); },
+            [](void* ctx) { static_cast<Frontend*>(ctx)->acquire_race_frame(); },
+        };
+    }
+
+    static void require_race_program(XtrRaceProgramFault fault) {
+        if (fault.out_of_memory) throw std::bad_alloc{};
+        if (fault.reason) throw FatalError{fault.reason, fault.address};
     }
 
     void clear_race_keyboard() {
@@ -1112,30 +1098,6 @@ private:
             [](void* ctx) { static_cast<Frontend*>(ctx)->release_registered_race_heap(); },
             [](void* ctx) { static_cast<Frontend*>(ctx)->leave_race_display(); },
         };
-    }
-
-    void start_race_lifecycle() {
-        // Preserve the return frame across the translated field loop.
-        for (int i = 6; i >= 0; --i) push_data32(runtime_, cpu_, cpu_.a[i]);
-        for (int i = 7; i >= 0; --i) push_data32(runtime_, cpu_, cpu_.d[i]);
-        runtime_.write32(0x8df1b8, cpu_.a[7]);
-        u32 cursor = 0x8dce46;
-        for (auto& reg : cpu_.d) { reg = runtime_.read32(cursor); cursor += 4; }
-        for (unsigned i = 0; i < 7; ++i) { cpu_.a[i] = runtime_.read32(cursor); cursor += 4; }
-
-        const auto lifecycle = race_lifecycle();
-        if (xtr_race_enter(&lifecycle)) {
-            push_data32(runtime_, cpu_, 0x90fb6c);
-            cpu_.pc = XTR_RACE_SESSION_BEGIN;
-        } else {
-            return_from_race_lifecycle();
-        }
-    }
-
-    void return_from_race_lifecycle() {
-        for (auto& reg : cpu_.d) reg = pop_data32(runtime_, cpu_);
-        for (unsigned i = 0; i < 7; ++i) cpu_.a[i] = pop_data32(runtime_, cpu_);
-        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void acquire_race_frame() {
@@ -1589,7 +1551,7 @@ private:
         cpu_.d[1] = 0x87856c;
         cpu_.d[2] = cpu_.d[3] = 0;
         sem::logic_flags32(cpu_, 0);
-        menu_call_then(0x9fb2dc, 0x874190); // RunSeg consumes the displaced sound-release call.
+        menu_call_then(XTR_RACE_RUNSEG_ENTER, 0x874190); // Skip the displaced sound-release call on return.
     }
 
     void show_race_launch_error() {
@@ -1828,14 +1790,15 @@ private:
             if (fault.reason) throw FatalError{fault.reason, fault.address};
             return true;
         }
-        case 0x8dce40:
-        case 0x90fb24:
-            start_race_lifecycle();
-            return true;
-        case 0x90fb6c: {
+        case XTR_RACE_IMAGE_ENTRY:
+        case XTR_RACE_LIFECYCLE_ENTER: {
             const auto lifecycle = race_lifecycle();
-            xtr_race_leave(&lifecycle);
-            return_from_race_lifecycle();
+            xtr_race_lifecycle_start(&cpu_, menu_memory(), &lifecycle);
+            return true;
+        }
+        case XTR_RACE_LIFECYCLE_RETURN: {
+            const auto lifecycle = race_lifecycle();
+            xtr_race_lifecycle_return(&cpu_, menu_memory(), &lifecycle);
             return true;
         }
         case 0x8dd8b6:
@@ -2271,16 +2234,9 @@ private:
             stop_race_module();
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x9fb3d4: {
-            // Unwind the matching RunSeg call frame. The Race's own cleanup
-            // and result writes have already run in the static fragment.
-            for (unsigned i = 4; i <= 7; ++i) cpu_.d[i] = runtime_.pop32(cpu_);
-            race_audio_.reset();
-            services_->release_race_program(cpu_);
-            for (auto& reg : cpu_.d) reg = runtime_.pop32(cpu_);
-            for (unsigned i = 0; i <= 6; ++i) cpu_.a[i] = runtime_.pop32(cpu_);
-            cpu_.pc = sem::add<32>(cpu_, runtime_.pop32(cpu_), 4);
-            race_started_ = false;
+        case XTR_RACE_RUNSEG_RETURN: {
+            const auto program = race_program();
+            require_race_program(xtr_race_program_return(&program));
             return true;
         }
         case 0x91ca64: { // Set the timed player message slot, without drawing legacy hardware sprites.
@@ -2390,9 +2346,11 @@ private:
         case xtr::FrontendServices::exec_base - 0x27c: // No guest instruction cache.
         case 0x870d8c: // Track preview title frame.
             break;
-        case 0x9fb2dc:
-            begin_race();
+        case XTR_RACE_RUNSEG_ENTER: {
+            const auto program = race_program();
+            require_race_program(xtr_race_program_start(&program));
             return true;
+        }
         default:
             return false;
         }

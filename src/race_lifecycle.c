@@ -1,4 +1,6 @@
 #include "race_lifecycle.h"
+#include "menu_callback.h"
+#include "race_session.h"
 
 bool xtr_race_enter(const XtrRaceLifecycle *race)
 {
@@ -25,6 +27,32 @@ void xtr_race_leave(const XtrRaceLifecycle *race)
     race->release_workspace(context);
     race->release_heap(context);
     race->leave_display(context);
+}
+
+static void restore_frame(XtrCallbackState *f, XtrMenuMemory m)
+{
+    for (unsigned i = 0; i < 8; ++i) f->d[i] = xtr_menu_pop(f, m);
+    for (unsigned i = 0; i < 7; ++i) f->a[i] = xtr_menu_pop(f, m);
+    xtr_menu_return(f, m);
+}
+
+void xtr_race_lifecycle_start(XtrCallbackState *f, XtrMenuMemory m, const XtrRaceLifecycle *race)
+{
+    /* The cold Race image has its initial registers in an inline table. */
+    for (unsigned i = 7; i-- > 0;) xtr_menu_push(f, m, f->a[i]);
+    for (unsigned i = 8; i-- > 0;) xtr_menu_push(f, m, f->d[i]);
+    xtr_menu_write32(m, 0x8df1b8, f->a[7]);
+    uint32_t cursor = 0x8dce46;
+    for (unsigned i = 0; i < 8; ++i, cursor += 4) f->d[i] = xtr_menu_read32(m, cursor);
+    for (unsigned i = 0; i < 7; ++i, cursor += 4) f->a[i] = xtr_menu_read32(m, cursor);
+    if (xtr_race_enter(race)) xtr_menu_call_then(f, m, XTR_RACE_SESSION_BEGIN, XTR_RACE_LIFECYCLE_RETURN);
+    else restore_frame(f, m);
+}
+
+void xtr_race_lifecycle_return(XtrCallbackState *f, XtrMenuMemory m, const XtrRaceLifecycle *race)
+{
+    xtr_race_leave(race);
+    restore_frame(f, m);
 }
 
 uint16_t xtr_race_display_handoff(uint16_t ownership, bool resume)

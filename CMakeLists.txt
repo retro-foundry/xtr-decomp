@@ -40,7 +40,7 @@ add_library(xtr_race_rules STATIC
     src/race_projection.c src/race_raster.c src/race_render_live.c src/race_scene.c src/race_sprite.c
     src/race_sprite_view.c src/race_sprite_art.c src/race_standings.c src/race_checkpoints.c
     src/race_results.c src/race_progress.c src/race_export.c src/race_setup.c src/race_startup.c
-    src/race_heap.c src/race_lifecycle.c src/race_session.c src/race_field.c src/race_loop.c
+    src/race_heap.c src/race_lifecycle.c src/race_program.c src/race_session.c src/race_field.c src/race_loop.c
     src/race_palette.c src/race_object_motion.c src/race_effects.c src/race_effect_tick.c src/race_projectile_pool.c
     src/race_items.c src/race_weapon_step.c src/race_item_contact.c src/race_hit_step.c src/race_arena.c src/race_track_contact.c)
 target_compile_features(xtr_race_rules PUBLIC c_std_11)
@@ -61,7 +61,7 @@ if(XTR_BUILD_TESTS)
   add_test(NAME xtr_program_data COMMAND xtr_program_data_test
     "${CMAKE_CURRENT_SOURCE_DIR}/data/FrontEnd.xtrp" "${CMAKE_CURRENT_SOURCE_DIR}/data/Race.xtrp")
   add_executable(xtr_cold_boot_test tests/cold_boot.c)
-  target_link_libraries(xtr_cold_boot_test PRIVATE xtr_menu_rules)
+  target_link_libraries(xtr_cold_boot_test PRIVATE xtr_menu_rules xtr_race_rules)
   add_test(NAME xtr_cold_boot COMMAND xtr_cold_boot_test "${CMAKE_CURRENT_SOURCE_DIR}/data/FrontEnd.xtrp"
     "${CMAKE_CURRENT_SOURCE_DIR}/data/Race.xtrp" "${CMAKE_CURRENT_SOURCE_DIR}/data/assets")
   add_executable(xtr_asset_arena_test tests/asset_arena.c)
