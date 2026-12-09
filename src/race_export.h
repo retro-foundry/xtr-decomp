@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "race_effects.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -24,6 +26,7 @@ typedef struct { uint16_t driver; bool unfinished_human; } XtrResultGridSlot;
 
 XtrDriverResult xtr_export_driver_result(uint32_t previous_total, uint16_t unfinished, XtrCarResult car);
 size_t xtr_finishers_first(const XtrResultGridSlot *grid, size_t count, uint16_t *order, uint16_t *deferred);
+bool xtr_publish_race_results(XtrEffectMemory memory, unsigned *deferred);
 
 #ifdef __cplusplus
 }

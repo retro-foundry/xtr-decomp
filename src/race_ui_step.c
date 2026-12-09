@@ -62,7 +62,7 @@ static void toggle_pause(XtrCallbackState *f, XtrEffectMemory m)
     }
 }
 
-static bool update_hud(XtrCallbackState *f, XtrEffectMemory m)
+bool xtr_race_update_hud(XtrCallbackState *f, XtrEffectMemory m)
 {
     XtrHudUpdate update;
     if (!xtr_update_race_hud(m, &update)) return false;
@@ -76,7 +76,7 @@ static bool update_hud(XtrCallbackState *f, XtrEffectMemory m)
     return true;
 }
 
-static bool update_best_lap(XtrCallbackState *f, XtrEffectMemory m)
+bool xtr_race_update_best_lap(XtrCallbackState *f, XtrEffectMemory m)
 {
     XtrBestLapStrip strip;
     if (!xtr_update_best_lap_strip(m, &strip)) return false;
@@ -134,10 +134,10 @@ XtrEffectFault xtr_race_ui_step(XtrCallbackState *f, const XtrDisplayConfig *dis
     case XTR_UI_PAUSE_REFRESH:
         return xtr_display_refresh(f, display);
     case XTR_UI_HUD:
-        if (!update_hud(f, m)) return (XtrEffectFault){"invalid XTR race HUD roster", f->pc};
+        if (!xtr_race_update_hud(f, m)) return (XtrEffectFault){"invalid XTR race HUD roster", f->pc};
         break;
     case XTR_UI_BEST_LAP:
-        if (!update_best_lap(f, m)) return (XtrEffectFault){"invalid XTR best-lap summary strip", f->pc};
+        if (!xtr_race_update_best_lap(f, m)) return (XtrEffectFault){"invalid XTR best-lap summary strip", f->pc};
         break;
     default: return (XtrEffectFault){"invalid XTR race UI entry", f->pc};
     }

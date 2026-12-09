@@ -1048,6 +1048,19 @@ indexed frames, telemetry and PCM in Cup, Single Race (Turbo Nutter),
 Season, two-player Death Match and four-player split-screen.
 The Road and Space Port first frames still match the Amiga captures.
 
+`src/race_session.c` owns the ordered startup and exit of the live
+race. It initializes the artwork and HUD, starts sound through the
+host, exports the results, and releases the draw banks before returning
+to the menu. The production scene no longer chains those steps through
+the C++ entry dispatcher. The host still supplies allocation, the
+Fast-pool query, audio transport and optional result tracing.
+
+`src/race_export.c` copies the return snapshot and updates driver records
+and grid order, including the original unfinished-human ordering and
+solo rank-zero write. The original Road DNF and restart comparison
+passed. The retained complete Tortoise Cup matched all 23 artifacts,
+including all four starts and heap exits, the trophy, and menu return.
+
 The framebuffer workset now uses a C allocation and clear plan. It
 preserves the original bank order, both pool choices and the
 per-buffer metadata prefix. The host clears the byte buffers directly.

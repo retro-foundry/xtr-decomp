@@ -89,4 +89,5 @@ keyboard bindings listed in Change Controls.
 Two-player Death Match is replay-tested through arena selection,
 driving, quitting to scores, and starting another match.
 Complete seasons, other cups and modes are not yet fully qualified.
-The original Amiga serial link-up has no SDL transport.
+The original Amiga serial link-up is outside the port's scope. Local
+split-screen does not use it.

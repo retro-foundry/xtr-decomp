@@ -18,6 +18,8 @@ enum {
 
 /* Inputs are the current logical joystick word and its Fire state. */
 XtrEffectFault xtr_race_ui_step(XtrCallbackState *frame, const XtrDisplayConfig *display, uint16_t stick, bool fire);
+bool xtr_race_update_hud(XtrCallbackState *frame, XtrEffectMemory memory);
+bool xtr_race_update_best_lap(XtrCallbackState *frame, XtrEffectMemory memory);
 
 #ifdef __cplusplus
 }

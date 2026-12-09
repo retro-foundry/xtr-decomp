@@ -3,7 +3,7 @@
 #include "native_frame_oracle.hpp"
 #include "race_ui_step.h"
 #include "race_hud.h"
-#include "race_setup_abi.hpp"
+#include "race_session.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <array>
@@ -213,10 +213,10 @@ void verify_cold_setup(Fixture& original, Fixture& native) {
         }
         auto a = original.initialize_cpu(count);
         auto b = native.initialize_cpu(count);
-        a.pc = b.pc = xtr::race_defaults_entry;
+        a.pc = b.pc = XTR_RACE_DEFAULTS;
         for (unsigned i = 0; i < 1900 && a.pc != stop; ++i) original.runtime.step_block(a);
         check(a.pc == stop, "Original Race defaults did not return");
-        xtr::seed_race_defaults(b, native.memory);
+        run_native_frame(b, [&](auto* frame) { xtr_race_session_defaults(frame, native.memory); return true; });
         b.pc = native.runtime.pop32(b);
         compare_cpu(a, b, "Race defaults");
         const Example sample{false, false, false, 0, 0, 1, 8, 0, 68, count};
@@ -226,8 +226,8 @@ void verify_cold_setup(Fixture& original, Fixture& native) {
 
         a = original.initialize_cpu(count);
         b = native.initialize_cpu(count);
-        a.pc = b.pc = xtr::race_art_setup_entry;
-        std::vector<u32> old_calls, new_calls;
+        a.pc = b.pc = XTR_RACE_ART_SETUP;
+        std::vector<u32> old_calls;
         for (auto* f : {&original, &native}) {
             f->ram.write16(0x8dce9a, ownership[count]);
             fill(*f, 0x8dd8d6, 18, count);
@@ -238,10 +238,6 @@ void verify_cold_setup(Fixture& original, Fixture& native) {
             seen.push_back(call);
             cpu.d[0] = free;
             sem::logic_flags32(cpu, free);
-        };
-        const auto clear = [](Fixture& f, M68kState& cpu) {
-            for (u32 i = 0; i < 18; ++i) f.ram.write8(0x8dd8d6 + i, 0);
-            sem::logic_flags32(cpu, 0);
         };
         for (unsigned i = 0; i < 512 && a.pc != stop; ++i) {
             if (a.pc == 0x8dda60 || a.pc == 0x8ddb00) old_calls.push_back(a.pc);
@@ -255,12 +251,28 @@ void verify_cold_setup(Fixture& original, Fixture& native) {
             } else original.runtime.step_block(a);
         }
         check(a.pc == stop, "Original Race art setup did not return");
-        xtr::bind_race_art(b, native.memory, exec, [&](bool resume) {
-            new_calls.push_back(resume ? 0x8ddb00 : 0x8dda60);
-            xtr::handoff_race_display(native.runtime, b, resume, [&] { clear(native, b); });
-        }, [&](u32 pc) { query(b, pc, new_calls); });
+        struct QueryProbe {
+            Fixture& fixture;
+            u32 available, exec;
+            u16 ownership;
+            unsigned calls;
+        } probe{native, free, exec, ownership[count], 0};
+        run_native_frame(b, [&](auto* frame) {
+            xtr_race_session_bind_art(frame, native.memory, [](void* opaque, XtrCallbackState* f, u32 pc) {
+                auto& p = *static_cast<QueryProbe*>(opaque);
+                check(pc == p.exec - 0xd8 && f->a[6] == p.exec && f->d[1] == 0x20004,
+                      "C queried the wrong memory pool");
+                check(p.fixture.runtime.read16(0x8dce9a) == (p.ownership & 0x8000u ? p.ownership : 0) &&
+                      p.fixture.runtime.read16(0x8e144c) == 0, "C queried before releasing display ownership");
+                f->d[0] = p.available;
+                xtr_callback_test(f, 32, p.available);
+                ++p.calls;
+            }, &probe);
+            return true;
+        });
         b.pc = native.runtime.pop32(b);
-        check(old_calls == new_calls, "Race art service order differs");
+        check(old_calls == std::vector<u32>{0x8dda60, 0x8ddb00, 0x8dda60, exec - 0xd8, 0x8ddb00} &&
+              probe.calls == 1, "Race art service order differs");
         compare_cpu(a, b, "Race art");
         for (const auto [address, size] : {std::pair{0x8e1400u, 0x2dau}, {0x900f34u, 96u}, {0x905370u, 40u},
                   {0x8dce9au, 2u}, {0x8dd8d6u, 18u}})
