@@ -6,7 +6,7 @@
 namespace xtr {
 constexpr u32 item_contact_end = 0x914a16;
 
-inline bool primary_item_contact(M68kState& cpu, XtrEffectMemory memory, u32 entry) {
+inline bool primary_item_contact(CallbackFrame& cpu, XtrEffectMemory memory, u32 entry) {
     constexpr u32 load_count = 0x9145c4, resume = 0x914618;
     if (entry == load_count) {
         const auto* p = memory.memory(memory.context, 0x9047e4, 2);
@@ -46,7 +46,7 @@ inline bool primary_item_contact(M68kState& cpu, XtrEffectMemory memory, u32 ent
     return true;
 }
 
-inline bool raise_primary_debris(M68kState& cpu, XtrEffectMemory memory) {
+inline bool raise_primary_debris(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrEffectSpawn spawn{};
     u16 speed{};
     if (!xtr_raise_primary_debris(memory, cpu.a[1], cpu.a[4], &spawn, &speed)) return false;
@@ -76,7 +76,7 @@ inline ItemHitRoute item_hit_route(u32 entry) {
 }
 
 template<class Call, class Notice = decltype(&queue_race_notice)>
-bool primary_item_response(M68kState& cpu, XtrEffectMemory memory, u32 entry, Call call,
+bool primary_item_response(CallbackFrame& cpu, XtrEffectMemory memory, u32 entry, Call call,
                            Notice notice = queue_race_notice) {
     const auto route = item_hit_route(entry);
     XtrItemHit hit{};
@@ -91,8 +91,8 @@ bool primary_item_response(M68kState& cpu, XtrEffectMemory memory, u32 entry, Ca
         if (!raise_primary_debris(cpu, memory)) return false;
         if (xtr_apply_grounded_item_hit(memory, cpu.a[4])) {
             cpu.d[2] = cpu.d[0];
-            cpu.d[4] = arecomp::sign_extend_16(cpu.d[4]);
-            cpu.d[5] = arecomp::sign_extend_16(cpu.d[5]);
+            cpu.d[4] = abi::sign_extend_16(cpu.d[4]);
+            cpu.d[5] = abi::sign_extend_16(cpu.d[5]);
             cpu.x = 0;
             sem::logic_flags32(cpu, cpu.d[0]);
         } else {

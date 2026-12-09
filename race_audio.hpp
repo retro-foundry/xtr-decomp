@@ -1,6 +1,6 @@
 #pragma once
 
-#include "amiga_recomp/runtime.hpp"
+#include "native_callback.hpp"
 #include "race_sfx.h"
 
 #include <algorithm>
@@ -16,9 +16,9 @@ class RaceAudio {
 public:
     static constexpr unsigned sample_rate = 48000;
     using Field = std::array<std::int16_t, (sample_rate / 50) * 2>;
-    static constexpr arecomp::u32 mailbox = 0xa00000;
+    static constexpr abi::u32 mailbox = XTR_SOUND_MAILBOX;
 
-    void install(arecomp::Runtime& rt) {
+    void install(abi::CallbackIO& rt) {
         reset();
         for (unsigned i = 0; i < voices_.size(); ++i) {
             rt.write32(0x9202e2 + 4 * i, slot(i));
@@ -37,8 +37,8 @@ public:
             if (mask & (1u << (voices_.size() - 1 - i))) voices_[i].sample.clear();
     }
 
-    void update(arecomp::Runtime& rt) {
-        using namespace arecomp;
+    void update(abi::CallbackIO& rt) {
+        using namespace abi;
         const auto cars = rt.read32(0x9202ac);
         XtrSfxFrame frame{};
         frame.bank = rt.read32(0x920304);
@@ -83,8 +83,8 @@ public:
         commit(rt);
     }
 
-    void commit(arecomp::Runtime& rt) {
-        using namespace arecomp;
+    void commit(abi::CallbackIO& rt) {
+        using namespace abi;
         if (!rt.read16(0x9202fe)) return;
         const auto pending = rt.read16(0x9202fc);
         for (unsigned i = 0; i < voices_.size(); ++i) {
@@ -98,7 +98,7 @@ public:
             voice.sample.resize(words * 2u);
             for (u32 pos = 0; pos < voice.sample.size();) {
                 const auto offset = address + pos;
-                const auto n = std::min<u32>(words * 2u - pos, GuestMemory::kPageSize - (offset & GuestMemory::kPageMask));
+                const auto n = std::min<u32>(words * 2u - pos, HostStorage::kPageSize - (offset & HostStorage::kPageMask));
                 const auto* bytes = rt.memory().host_ptr(offset);
                 if (!bytes || !rt.memory().is_ram(offset)) throw FatalError{"invalid XTR sound sample data", offset};
                 std::copy_n(bytes, n, voice.sample.data() + pos);
@@ -116,15 +116,15 @@ public:
         rt.write8(0x920301, 0);
     }
 
-    Field mix(const arecomp::GuestMemory& memory, bool playing) {
+    Field mix(const abi::HostStorage& memory, bool playing) {
         Field result{};
         if (!playing) return result;
-        std::array<arecomp::u64, 4> step{};
+        std::array<abi::u64, 4> step{};
         std::array<bool, 4> loop{};
         for (unsigned i = 0; i < voices_.size(); ++i) {
             if (voices_[i].sample.empty()) continue;
             const auto period = memory.peek16(slot(i) + 6);
-            if (period) step[i] = (3546895ull << 32) / (arecomp::u64(sample_rate) * period);
+            if (period) step[i] = (3546895ull << 32) / (abi::u64(sample_rate) * period);
             loop[i] = memory.peek16(slot(i) + 4) > 1;
         }
         for (unsigned frame = 0; frame < result.size(); frame += 2) {
@@ -136,7 +136,7 @@ public:
                 const int signed_sample = byte < 128 ? byte : byte - 256;
                 stereo[i == 1 || i == 2] += signed_sample * static_cast<int>(voice.gain);
                 voice.phase += step[i];
-                const auto end = arecomp::u64(voice.sample.size()) << 32;
+                const auto end = abi::u64(voice.sample.size()) << 32;
                 if (voice.phase >= end) {
                     if (loop[i]) voice.phase %= end;
                     else voice.sample.clear();
@@ -149,22 +149,22 @@ public:
     }
 
 private:
-    static bool read_descriptor(void* context, arecomp::u32 address, XtrSfxSample* sample) noexcept {
+    static bool read_descriptor(void* context, abi::u32 address, XtrSfxSample* sample) noexcept {
         try {
-            auto& rt = *static_cast<arecomp::Runtime*>(context);
+            auto& rt = *static_cast<abi::CallbackIO*>(context);
             *sample = {rt.read16(address + 4), rt.read16(address + 8), rt.read8(address + 10)};
             return true;
-        } catch (const arecomp::GuestFault&) {
+        } catch (const abi::MemoryFault&) {
             return false;
         }
     }
 
     // Soft voice records for the original scheduler's period/length updates.
     // These live in ordinary RAM, not in a custom-chip address space.
-    static constexpr arecomp::u32 slot(unsigned i) noexcept { return mailbox + i * 16; }
+    static constexpr abi::u32 slot(unsigned i) noexcept { return mailbox + i * 16; }
     struct Voice {
-        std::vector<arecomp::u8> sample;
-        arecomp::u64 phase{};
+        std::vector<abi::u8> sample;
+        abi::u64 phase{};
         unsigned gain{};
     };
     std::array<Voice, 4> voices_{};

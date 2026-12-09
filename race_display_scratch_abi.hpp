@@ -1,13 +1,13 @@
 #pragma once
 
-#include "amiga_recomp/semantics.hpp"
+#include "native_callback.hpp"
 #include "race_display_scratch.h"
 
 namespace xtr {
-constexpr arecomp::u32 build_display_scratch_entry = 0x91a91a;
-constexpr arecomp::u32 fill_gradient_scratch_entry = 0x91aa58;
+constexpr abi::u32 build_display_scratch_entry = 0x91a91a;
+constexpr abi::u32 fill_gradient_scratch_entry = 0x91aa58;
 
-inline bool build_display_scratch(arecomp::M68kState& cpu, XtrEffectMemory memory) {
+inline bool build_display_scratch(abi::CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrDisplayScratch out;
     if (!xtr_build_display_scratch(memory, cpu.a[2], cpu.a[3], &out)) return false;
     cpu.a[0] = out.tail_source;
@@ -19,11 +19,11 @@ inline bool build_display_scratch(arecomp::M68kState& cpu, XtrEffectMemory memor
     cpu.d[3] = out.rows;
     cpu.d[7] = 0xffff;
     cpu.x = out.extend;
-    arecomp::sem::logic_flags32(cpu, out.last_word);
+    abi::sem::logic_flags32(cpu, out.last_word);
     return true;
 }
 
-inline bool fill_gradient_scratch(arecomp::M68kState& cpu, XtrEffectMemory memory) {
+inline bool fill_gradient_scratch(abi::CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrGradientScratch out;
     if (!xtr_fill_gradient_scratch(memory, &out)) return false;
     cpu.a[0] = out.end;
@@ -36,7 +36,7 @@ inline bool fill_gradient_scratch(arecomp::M68kState& cpu, XtrEffectMemory memor
     cpu.d[6] = out.long_counter ? out.row_counter : (cpu.d[6] & 0xffff0000u) | out.row_counter;
     cpu.d[7] |= 0xffffu;
     cpu.x = 0;
-    arecomp::sem::logic_flags32(cpu, out.flag_value);
+    abi::sem::logic_flags32(cpu, out.flag_value);
     return true;
 }
 }

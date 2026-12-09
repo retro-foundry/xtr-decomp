@@ -1,18 +1,18 @@
 #pragma once
 
-#include "amiga_recomp/semantics.hpp"
+#include "native_callback.hpp"
 #include "race_start_signal.h"
 
 namespace xtr {
-constexpr arecomp::u32 install_start_palette = 0x91c762;
-constexpr arecomp::u32 restore_start_palette = 0x91c8ae;
-constexpr arecomp::u32 sample_start_grid = 0x91c926;
-constexpr arecomp::u32 broadcast_start_cue = 0x91c98a;
-constexpr arecomp::u32 show_start_signal = 0x91c9aa;
-constexpr arecomp::u32 clear_start_signal = 0x91ca12;
+constexpr abi::u32 install_start_palette = 0x91c762;
+constexpr abi::u32 restore_start_palette = 0x91c8ae;
+constexpr abi::u32 sample_start_grid = 0x91c926;
+constexpr abi::u32 broadcast_start_cue = 0x91c98a;
+constexpr abi::u32 show_start_signal = 0x91c9aa;
+constexpr abi::u32 clear_start_signal = 0x91ca12;
 
-inline bool run_start_signal_action(arecomp::M68kState& cpu, XtrEffectMemory memory) {
-    using namespace arecomp;
+inline bool run_start_signal_action(abi::CallbackFrame& cpu, XtrEffectMemory memory) {
+    using namespace abi;
     const auto entry = cpu.pc;
     if (entry == sample_start_grid) {
         XtrLaunchGrid grid;

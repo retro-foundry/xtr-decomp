@@ -1364,7 +1364,29 @@ Season and Turbo Nutter pause replays matched 2,208 consecutive fields,
 including audio and sampled state. The two-player Death Match starts,
 driving and scores also passed.
 
-The SDL bridge still uses the original data banks, address-based state and
-the framework's C++ memory/ABI library. Removing translated code does not
-verify all courses, competition endings or the unsupported Amiga serial
-link-up.
+## Standalone build without the framework runtime
+
+The live data now resides in three explicitly bounded C storage regions.
+The original offsets still address big-endian records and the SDL sound
+mailbox, but no CPU, MMIO, interrupt state or bus dispatcher is needed.
+The callback frame carries arguments, return addresses and only the
+condition bits used by the lifted code. A shared C header computes
+fixed-width results and flags for those callbacks. The original-code
+tests bind the same callback implementations to the reference runtime
+without linking it into the game.
+
+The storage oracle checks aligned and packed fields, the three region
+seams, callback returns, and invalid spans. The arithmetic oracle
+matches more than 112,000 cases against the reference helpers.
+Normal CMake builds do not add the framework subdirectory or fetch a
+compiler, even with no framework checkout in the workspace.
+
+All 66 tests passed. Five paired replays matched 2,608 consecutive
+fields, including graphics, PCM, tracker and sampled state. The
+four-race Tortoise Cup, four independent local inputs, Death Match,
+both course failure paths, and Setup save/reload passed. Road Circuit
+1 and Kiwi Space Port 1 still match all original opening indices.
+
+The C++ bridge and the original packed data layouts are still present.
+Removing the framework runtime does not verify all courses, competition
+endings or the unsupported Amiga serial link-up.

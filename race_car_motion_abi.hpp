@@ -13,7 +13,7 @@ constexpr u32 car_frame_end = 0x917100, car_roster = 0x8e16da, car_bytes = 0xe2;
 
 enum class CarFrameStatus { error, finished, running };
 
-inline CarFrameStatus begin_car_frame(M68kState& cpu, XtrEffectMemory memory) {
+inline CarFrameStatus begin_car_frame(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrCarFrame frame{};
     if (!xtr_begin_car_frame(memory, &frame)) return CarFrameStatus::error;
     if (frame.finish_request == 1) {
@@ -26,7 +26,7 @@ inline CarFrameStatus begin_car_frame(M68kState& cpu, XtrEffectMemory memory) {
     return CarFrameStatus::running;
 }
 
-inline bool prepare_car_driver(M68kState& cpu, XtrEffectMemory memory) {
+inline bool prepare_car_driver(CallbackFrame& cpu, XtrEffectMemory memory) {
     constexpr u32 entries[] = {0x915646, 0x9152a4, 0x915304, 0x915362, 0x91548a,
                                0x91554a, 0x9153fa, 0x9154ea, 0x9155a8, 0x916246};
     XtrCarDriverStep step{};
@@ -39,7 +39,7 @@ inline bool prepare_car_driver(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline void finish_car_driver(M68kState& cpu, XtrEffectMemory memory, u32 saved_count) {
+inline void finish_car_driver(CallbackFrame& cpu, XtrEffectMemory memory, u32 saved_count) {
     const auto lap = xtr_tick_car_lap_clock(memory, cpu.a[4]);
     cpu.d[7] = saved_count;
     sem::logic_flags16(cpu, lap.lap);
@@ -56,7 +56,7 @@ inline void finish_car_driver(M68kState& cpu, XtrEffectMemory memory, u32 saved_
     cpu.pc = remaining != 0xffff ? car_driver_start : car_frame_end;
 }
 
-inline bool dispatch_car_motion(M68kState& cpu, XtrEffectMemory memory) {
+inline bool dispatch_car_motion(CallbackFrame& cpu, XtrEffectMemory memory) {
     constexpr u32 entry[] = {car_traction, 0x9166e8, car_spin, car_flight, 0x916524, 0x9166f4,
                              0x916638, 0x9164a4, 0x9166b0, 0x9163d2};
     const auto offset = sem::sub<16>(cpu, 0, cpu.d[0]);
@@ -71,7 +71,7 @@ inline bool dispatch_car_motion(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline void update_car_flight(M68kState& cpu, XtrEffectMemory memory) {
+inline void update_car_flight(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto flight = xtr_tick_car_flight(memory, cpu.a[4], cpu.pc == car_land_bounce);
     cpu.x = flight.extend;
     switch (flight.step) {
@@ -95,19 +95,19 @@ inline void update_car_flight(M68kState& cpu, XtrEffectMemory memory) {
     }
 }
 
-inline void update_car_spin(M68kState& cpu, XtrEffectMemory memory) {
+inline void update_car_spin(CallbackFrame& cpu, XtrEffectMemory memory) {
     cpu.d[4] = xtr_tick_car_spin(memory, cpu.a[4]);
     sem::sub<32>(cpu, cpu.d[4], 0x200);
     cpu.pc = cpu.n ? car_reset_mode : car_traction;
 }
 
-inline void reset_car_motion_mode(M68kState& cpu, XtrEffectMemory memory) {
+inline void reset_car_motion_mode(CallbackFrame& cpu, XtrEffectMemory memory) {
     xtr_clear_car_mode(memory, cpu.a[4]);
     sem::logic_flags16(cpu, 0);
     cpu.pc = car_traction;
 }
 
-inline void dispatch_car_contact(M68kState& cpu, XtrEffectMemory memory) {
+inline void dispatch_car_contact(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto ticks = xtr_car_contact_window(memory, cpu.a[4]);
     sem::logic_flags16(cpu, ticks);
     if (!ticks) {

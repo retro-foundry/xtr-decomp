@@ -105,13 +105,15 @@ def framework_source(build, provided):
 
 def build_native(args):
     build = args.build_dir.resolve()
-    framework = framework_source(build, args.framework_dir)
     suffix = '.exe' if os.name == 'nt' else ''
     jobs = str(args.jobs)
     compilers = [f'-DCMAKE_{lang}_COMPILER={shutil.which(name) or name}'
                  for lang, name in (('C', args.cc), ('CXX', args.cxx)) if name]
     native = build / 'native'
-    options = [f'-DXTR_FRAMEWORK_DIR={framework}', f'-DXTR_BUILD_TESTS={"ON" if args.test else "OFF"}']
+    options = [f'-DXTR_BUILD_TESTS={"ON" if args.test else "OFF"}']
+    if args.test:
+        framework = framework_source(build, args.framework_dir)
+        options.append(f'-DXTR_FRAMEWORK_DIR={framework}')
     if args.test and args.arecomp is None:
         compiler = build / 'compiler'
         run('cmake', '-S', framework, '-B', compiler, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
@@ -142,7 +144,7 @@ def build_native(args):
              'xtr_race_checkpoints_test', 'xtr_race_results_test', 'xtr_race_export_test',
              'xtr_race_setup_test', 'xtr_race_heap_test', 'xtr_race_lifecycle_test',
              'xtr_race_field_test', 'xtr_race_palette_test', 'xtr_race_object_motion_test',
-             'xtr_race_effects_test', 'xtr_projectile_oracle_test', 'xtr_item_oracle_test',
+             'xtr_race_effects_test', 'xtr_native_callback_oracle_test', 'xtr_projectile_oracle_test', 'xtr_item_oracle_test',
              'xtr_arena_oracle_test', 'xtr_track_contact_oracle_test', 'xtr_car_motion_oracle_test',
              'xtr_control_scan_oracle_test', 'xtr_start_signal_oracle_test', 'xtr_hud_oracle_test',
              'xtr_pause_oracle_test', 'xtr_display_scratch_oracle_test', 'xtr_menu_frontend_oracle_test',

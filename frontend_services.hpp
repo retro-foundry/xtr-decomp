@@ -1,8 +1,7 @@
 #pragma once
 
-#include "amiga_recomp/runtime.hpp"
-#include "amiga_recomp/semantics.hpp"
 
+#include "native_callback.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -18,18 +17,17 @@
 
 namespace xtr {
 class FrontendServices {
-    using Word = arecomp::u32;
-    using Byte = arecomp::u8;
-    using Cpu = arecomp::M68kState;
-    using Runtime = arecomp::Runtime;
-    using Fatal = arecomp::FatalError;
+    using Word = abi::u32;
+    using Byte = abi::u8;
+    using Cpu = abi::CallbackFrame;
+    using Fatal = abi::FatalError;
 
 public:
     static constexpr Word exec_base = 0x86a000;
     static constexpr Word racing_library = 0x86a066;
 
-    FrontendServices(Runtime& runtime, const std::filesystem::path& asset_root,
-                     std::span<const arecomp::u16> entropy = {}, std::optional<Word> replay_entropy = {},
+    FrontendServices(abi::CallbackIO& runtime, const std::filesystem::path& asset_root,
+                     std::span<const abi::u16> entropy = {}, std::optional<Word> replay_entropy = {},
                      std::filesystem::path save_dir = {})
         : runtime_(runtime), assets_(std::filesystem::canonical(asset_root)), save_dir_(std::move(save_dir)),
           entropy_(entropy),
@@ -44,7 +42,7 @@ public:
         case 0x87bfb0: { // FrontEnd RNG formerly took a word from VHPOSR.
             const auto word = frontend_entropy();
             cpu.d[1] = (cpu.d[1] & 0xffff0000u) | word;
-            arecomp::sem::logic_flags16(cpu, word);
+            abi::sem::logic_flags16(cpu, word);
             cpu.pc += 6;
             ++calls_;
             return true;
@@ -100,10 +98,10 @@ public:
     unsigned calls() const noexcept { return calls_; }
     bool matched_entropy() const noexcept { return entropy_read_ == entropy_.size(); }
 
-    arecomp::u16 frontend_entropy() {
+    abi::u16 frontend_entropy() {
         if (!entropy_.empty() && entropy_read_ >= entropy_.size())
             throw Fatal{"more FrontEnd entropy reads than the original witness", 0x87bfb0};
-        return entropy_.empty() ? static_cast<arecomp::u16>(random_()) : entropy_[entropy_read_++];
+        return entropy_.empty() ? static_cast<abi::u16>(random_()) : entropy_[entropy_read_++];
     }
 
     bool read_startup_setting(std::string_view name, Byte* dest, Word bytes) const {
@@ -220,7 +218,7 @@ private:
     public:
         Arena(Word begin, Word end) : head_(begin - 8), free_{{begin, end - begin}} {}
 
-        void allocate(Runtime& runtime, Cpu& cpu, bool recoverable = false) {
+        void allocate(abi::CallbackIO& runtime, Cpu& cpu, bool recoverable = false) {
             const Word requested = cpu.d[0];
             const Word size = aligned(requested);
             const bool reverse = (cpu.d[1] & 0x40000u) != 0;
@@ -269,7 +267,7 @@ private:
                 const auto prior = std::prev(next);
                 if (prior->first + prior->second == base) {
                     base = prior->first;
-                    total = arecomp::sem::add<32>(cpu, prior->second, size);
+                    total = abi::sem::add<32>(cpu, prior->second, size);
                     free_.erase(prior);
                 }
             }
@@ -278,13 +276,13 @@ private:
             cpu.a[1] = base;
             if (next == free_.end()) {
                 cpu.d[1] = 0;
-                arecomp::sem::logic_flags32(cpu, 0);
+                abi::sem::logic_flags32(cpu, 0);
             } else {
                 cpu.d[1] = base + total;
-                arecomp::sem::cmp32(cpu, cpu.d[1], next->first);
+                abi::sem::cmp32(cpu, cpu.d[1], next->first);
                 if (cpu.z) {
                     cpu.d[1] = next->second;
-                    total = arecomp::sem::add<32>(cpu, total, next->second);
+                    total = abi::sem::add<32>(cpu, total, next->second);
                     free_.erase(next);
                 }
             }
@@ -330,7 +328,7 @@ private:
 
     static void result(Cpu& cpu, Word value) noexcept {
         cpu.d[0] = value;
-        arecomp::sem::logic_flags32(cpu, value);
+        abi::sem::logic_flags32(cpu, value);
     }
 
     void allocate(Cpu& cpu, bool recoverable = false) {
@@ -489,7 +487,7 @@ private:
         constexpr Word table = 0x88096c, stride = 36, capacity = (0x882d6c - table) / stride;
         if (cpu.d[0] != stride || cpu.a[0] != table)
             throw Fatal{"unexpected XTR track catalogue table", cpu.pc};
-        const bool deathmatch = static_cast<arecomp::u16>(cpu.d[1]) == 4;
+        const bool deathmatch = static_cast<abi::u16>(cpu.d[1]) == 4;
         const unsigned mask = deathmatch ? 0x44 : 0xf0;
         const unsigned expected = deathmatch ? 0x44 : 0x30;
         std::vector<std::string> names;
@@ -517,12 +515,12 @@ private:
         result(cpu, static_cast<Word>(names.size()));
     }
 
-    Runtime& runtime_;
+    abi::CallbackIO& runtime_;
     std::filesystem::path assets_;
     std::filesystem::path save_dir_;
     Arena low_{0xf158, 0x1f0000};
     Arena fast_{0x886d10, 0x9f1000};
-    std::span<const arecomp::u16> entropy_;
+    std::span<const abi::u16> entropy_;
     std::size_t entropy_read_ = 0;
     std::mt19937 random_;
     unsigned calls_ = 0;

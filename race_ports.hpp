@@ -1,11 +1,11 @@
 #pragma once
 
-#include "amiga_recomp/runtime.hpp"
+#include "native_callback.hpp"
 #include "chunky.hpp"
 
 namespace xtr {
 struct RaceInput {
-    arecomp::u16 joystick{};
+    abi::u16 joystick{};
     bool fire{};
 
     void set(bool left, bool right, bool up, bool down, bool trigger) noexcept {
@@ -15,9 +15,9 @@ struct RaceInput {
     }
 };
 
-inline bool race_port(arecomp::Runtime& rt, arecomp::M68kState& cpu,
+inline bool race_port(abi::CallbackIO& rt, abi::CallbackFrame& cpu,
                       Palette& palette, const RaceInput& input, bool sound = false) {
-    using namespace arecomp;
+    using namespace abi;
     switch (cpu.pc) {
     case 0x91dc80:
     case 0x91dcc8: {

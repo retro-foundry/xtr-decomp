@@ -1,15 +1,15 @@
 #pragma once
 
+#include "native_callback.hpp"
 #include "race_projectile_pool.h"
-#include "amiga_recomp/semantics.hpp"
 
 // Calling convention at the few entry points still used by translated code.
 // The lists, motion, and spawn rules live in race_projectile_pool.c.
 namespace xtr {
-using arecomp::M68kState;
-using arecomp::u16;
-using arecomp::u32;
-namespace sem = arecomp::sem;
+using abi::CallbackFrame;
+using abi::u16;
+using abi::u32;
+namespace sem = abi::sem;
 
 inline void effect_word(u32& reg, u16 value) {
     reg = (reg & 0xffff0000u) | value;
@@ -19,7 +19,7 @@ inline u32 sprite_position_register(u32 position) {
     return (position << 16) | (position >> 17);
 }
 
-inline void apply_projectile_launch(M68kState& cpu, XtrEffectMemory memory, const XtrProjectileLaunch& launch) {
+inline void apply_projectile_launch(CallbackFrame& cpu, XtrEffectMemory memory, const XtrProjectileLaunch& launch) {
     cpu.a[5] = launch.sprite;
     if (launch.full) {
         effect_word(cpu.d[0], launch.previous_last);
@@ -37,14 +37,14 @@ inline void apply_projectile_launch(M68kState& cpu, XtrEffectMemory memory, cons
     sem::logic_flags16(cpu, cpu.d[1]);
 }
 
-inline bool launch_projectile_sprite(M68kState& cpu, XtrEffectMemory memory, bool forward) {
+inline bool launch_projectile_sprite(CallbackFrame& cpu, XtrEffectMemory memory, bool forward) {
     XtrProjectileLaunch launch{};
     if (!xtr_launch_projectile_sprite(memory, cpu.a[4], forward, &launch)) return false;
     apply_projectile_launch(cpu, memory, launch);
     return true;
 }
 
-inline void apply_projectile_allocation(M68kState& cpu, XtrEffectMemory memory,
+inline void apply_projectile_allocation(CallbackFrame& cpu, XtrEffectMemory memory,
                                         const XtrProjectileAllocation& allocation) {
     cpu.a[3] = allocation.slot;
     sem::add<16>(cpu, allocation.previous_last, 1);
@@ -53,7 +53,7 @@ inline void apply_projectile_allocation(M68kState& cpu, XtrEffectMemory memory,
     sem::logic_flags<32>(cpu, position);
 }
 
-inline bool allocate_projectile(M68kState& cpu, XtrEffectMemory memory) {
+inline bool allocate_projectile(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrProjectileAllocation allocation{};
     if (!xtr_allocate_projectile(memory, cpu.a[4], cpu.a[5], static_cast<u16>(cpu.d[6]),
                                   static_cast<u16>(cpu.d[5]), &allocation))
@@ -62,7 +62,7 @@ inline bool allocate_projectile(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool mark_primary_sprite_boundary(M68kState& cpu, XtrEffectMemory memory) {
+inline bool mark_primary_sprite_boundary(CallbackFrame& cpu, XtrEffectMemory memory) {
     bool extend;
     if (!xtr_mark_primary_sprite_boundary(memory, &extend)) return false;
     cpu.x = extend;
@@ -70,7 +70,7 @@ inline bool mark_primary_sprite_boundary(M68kState& cpu, XtrEffectMemory memory)
     return true;
 }
 
-inline bool land_moving_projectile(M68kState& cpu, XtrEffectMemory memory) {
+inline bool land_moving_projectile(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto* owner = memory.memory(memory.context, cpu.a[2] + 30, 4);
     cpu.a[4] = u32(owner[0]) << 24 | u32(owner[1]) << 16 | u32(owner[2]) << 8 | owner[3];
     XtrProjectileLaunch launch{};
@@ -86,7 +86,7 @@ inline bool land_moving_projectile(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool spawn_projectile_effect(M68kState& cpu, XtrEffectMemory memory, u32 entry) {
+inline bool spawn_projectile_effect(CallbackFrame& cpu, XtrEffectMemory memory, u32 entry) {
     constexpr u32 position_effect = 0x914eb0;
     XtrEffectSpawn spawn{};
     const bool new_effect = entry == position_effect;
@@ -106,7 +106,7 @@ inline bool spawn_projectile_effect(M68kState& cpu, XtrEffectMemory memory, u32 
     return true;
 }
 
-inline bool break_track_sprite(M68kState& cpu, XtrEffectMemory memory, bool fade) {
+inline bool break_track_sprite(CallbackFrame& cpu, XtrEffectMemory memory, bool fade) {
     XtrTrackDebris debris{};
     if (!xtr_break_track_sprite(memory, cpu.a[1], cpu.a[2], cpu.a[4], fade, &debris)) return false;
     cpu.a[1] = debris.spawn.controller;
@@ -129,7 +129,7 @@ inline bool break_track_sprite(M68kState& cpu, XtrEffectMemory memory, bool fade
     return true;
 }
 
-inline void finish_dust_emission(M68kState& cpu, XtrEffectMemory memory, const XtrTrailEmission& emission,
+inline void finish_dust_emission(CallbackFrame& cpu, XtrEffectMemory memory, const XtrTrailEmission& emission,
                                 unsigned side_bit) {
     cpu.a[3] = emission.bank;
     if (emission.action == XTR_TRAIL_FULL) {
@@ -150,7 +150,7 @@ inline void finish_dust_emission(M68kState& cpu, XtrEffectMemory memory, const X
     }
 }
 
-inline bool emit_car_trail(M68kState& cpu, XtrEffectMemory memory) {
+inline bool emit_car_trail(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrTrailEmission emission{};
     if (!xtr_emit_car_trail(memory, cpu.a[4], cpu.d[0], cpu.d[1], &emission)) return false;
     cpu.a[2] = emission.record;
@@ -168,7 +168,7 @@ inline bool emit_car_trail(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool emit_surface_spray(M68kState& cpu, XtrEffectMemory memory) {
+inline bool emit_surface_spray(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrSurfaceSpray spray{};
     if (!xtr_emit_surface_spray(memory, cpu.a[4], cpu.a[1], cpu.d[0], cpu.d[1], static_cast<u16>(cpu.d[4]), &spray))
         return false;
@@ -193,7 +193,7 @@ inline bool emit_surface_spray(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool trigger_car_wreck(M68kState& cpu, XtrEffectMemory memory) {
+inline bool trigger_car_wreck(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrCarWreck wreck{};
     if (!xtr_trigger_car_wreck(memory, cpu.a[4], &wreck)) return false;
     cpu.a[0] = memory.vectors;
@@ -213,12 +213,12 @@ inline bool trigger_car_wreck(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline void set_quiet_wreck_mode(M68kState& cpu, XtrEffectMemory memory) {
+inline void set_quiet_wreck_mode(CallbackFrame& cpu, XtrEffectMemory memory) {
     xtr_set_quiet_wreck_mode(memory, cpu.a[4]);
     sem::logic_flags<32>(cpu, 0);
 }
 
-inline void clear_car_collision_motion(M68kState& cpu, XtrEffectMemory memory) {
+inline void clear_car_collision_motion(CallbackFrame& cpu, XtrEffectMemory memory) {
     cpu.a[0] = memory.vectors;
     xtr_clear_car_collision_motion(memory, cpu.a[4], &cpu.d[0], &cpu.d[1]);
     sem::logic_flags<32>(cpu, 0);

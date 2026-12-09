@@ -6,15 +6,15 @@
 namespace xtr {
 constexpr u32 item_steering = 0x9162d8, item_forced_motion = 0x91633e;
 
-inline void item_draw_registers(M68kState& cpu, const XtrItemSelection& selection) {
+inline void item_draw_registers(CallbackFrame& cpu, const XtrItemSelection& selection) {
     cpu.a[2] = selection.table;
     cpu.d[3] = selection.item;
-    cpu.d[4] = arecomp::sign_extend_16(cpu.d[4]);
-    cpu.d[5] = arecomp::sign_extend_16(cpu.d[5]);
+    cpu.d[4] = abi::sign_extend_16(cpu.d[4]);
+    cpu.d[5] = abi::sign_extend_16(cpu.d[5]);
     cpu.x = 1; // The final shift of the range-39 random draw.
 }
 
-inline bool collect_surface_pickup(M68kState& cpu, XtrEffectMemory memory, XtrSurfacePickup* result = nullptr) {
+inline bool collect_surface_pickup(CallbackFrame& cpu, XtrEffectMemory memory, XtrSurfacePickup* result = nullptr) {
     XtrSurfacePickup pickup{};
     if (!xtr_collect_surface_pickup(memory, cpu.a[4], cpu.d[0], cpu.d[1], &pickup)) return false;
     if (pickup.step == XTR_PICKUP_MISSING) {
@@ -33,9 +33,9 @@ inline bool collect_surface_pickup(M68kState& cpu, XtrEffectMemory memory, XtrSu
     return true;
 }
 
-inline bool tick_race_item(M68kState& cpu, XtrEffectMemory memory, bool forced) {
+inline bool tick_race_item(CallbackFrame& cpu, XtrEffectMemory memory, bool forced) {
     XtrItemSelection selection{};
-    if (!xtr_tick_race_item(memory, cpu.a[4], forced, static_cast<arecomp::u8>(cpu.d[6]), &selection))
+    if (!xtr_tick_race_item(memory, cpu.a[4], forced, static_cast<abi::u8>(cpu.d[6]), &selection))
         return false;
     if (forced) cpu.d[0] = 0;
     effect_word(cpu.d[forced ? 1 : 3], selection.state);
@@ -66,7 +66,7 @@ inline bool tick_race_item(M68kState& cpu, XtrEffectMemory memory, bool forced) 
     return true;
 }
 
-inline bool redraw_race_item(M68kState& cpu, XtrEffectMemory memory) {
+inline bool redraw_race_item(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrItemSelection selection{};
     if (!xtr_redraw_race_item(memory, cpu.a[4], &selection)) return false;
     item_draw_registers(cpu, selection);
@@ -76,7 +76,7 @@ inline bool redraw_race_item(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool fire_item_volley(M68kState& cpu, XtrEffectMemory memory, unsigned item) {
+inline bool fire_item_volley(CallbackFrame& cpu, XtrEffectMemory memory, unsigned item) {
     XtrItemVolley volley{};
     if (!xtr_fire_item_volley(memory, cpu.a[4], item, &volley)) return false;
     cpu.pc = item_steering;
@@ -105,7 +105,7 @@ inline bool fire_item_volley(M68kState& cpu, XtrEffectMemory memory, unsigned it
     return true;
 }
 
-inline bool fire_single_item(M68kState& cpu, XtrEffectMemory memory, unsigned item) {
+inline bool fire_single_item(CallbackFrame& cpu, XtrEffectMemory memory, unsigned item) {
     XtrSingleItem shot{};
     if (!xtr_fire_single_item(memory, cpu.a[4], item, &shot)) return false;
     effect_word(cpu.d[6], static_cast<u16>(item));
@@ -135,8 +135,8 @@ inline bool fire_single_item(M68kState& cpu, XtrEffectMemory memory, unsigned it
     case 2: case 12:
         if (shot.race_mode & 0x8000u) {
             cpu.d[0] = shot.waypoint;
-            cpu.d[4] = arecomp::sign_extend_16(cpu.d[4]);
-            cpu.d[5] = arecomp::sign_extend_16(cpu.d[5]);
+            cpu.d[4] = abi::sign_extend_16(cpu.d[4]);
+            cpu.d[5] = abi::sign_extend_16(cpu.d[5]);
             cpu.x = shot.draw_range != 1;
         } else {
             effect_word(cpu.d[2], shot.waypoint);
@@ -156,7 +156,7 @@ inline bool fire_single_item(M68kState& cpu, XtrEffectMemory memory, unsigned it
     return true;
 }
 
-inline bool fire_homing_item(M68kState& cpu, XtrEffectMemory memory) {
+inline bool fire_homing_item(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrHomingItem item{};
     if (!xtr_fire_homing_item(memory, cpu.a[4], &item)) return false;
     effect_word(cpu.d[6], 3);
@@ -197,7 +197,7 @@ inline bool fire_homing_item(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline void apply_planted_explosion(M68kState& cpu, XtrEffectMemory memory, const XtrPlantedItem& item) {
+inline void apply_planted_explosion(CallbackFrame& cpu, XtrEffectMemory memory, const XtrPlantedItem& item) {
     cpu.a[2] = item.slot;
     cpu.a[1] = item.release.sprite;
     cpu.x = item.release.previous_last == 0;
@@ -213,7 +213,7 @@ inline void apply_planted_explosion(M68kState& cpu, XtrEffectMemory memory, cons
     if (item.refused) apply_projectile_launch(cpu, memory, item.launch);
 }
 
-inline bool tick_planted_item(M68kState& cpu, XtrEffectMemory memory) {
+inline bool tick_planted_item(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrPlantedItem item{};
     if (!xtr_tick_planted_item(memory, cpu.a[4], static_cast<u16>(cpu.d[6]), &item)) return false;
     cpu.pc = item_steering;
@@ -223,7 +223,7 @@ inline bool tick_planted_item(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool clear_recovery_item(M68kState& cpu, XtrEffectMemory memory) {
+inline bool clear_recovery_item(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrRecoveryItem recovery{};
     if (!xtr_clear_recovery_item(memory, cpu.a[4], static_cast<u16>(cpu.d[6]), &recovery)) return false;
     effect_word(cpu.d[0], recovery.item);
@@ -245,7 +245,7 @@ inline bool clear_recovery_item(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool start_timed_item(M68kState& cpu, XtrEffectMemory memory, unsigned item) {
+inline bool start_timed_item(CallbackFrame& cpu, XtrEffectMemory memory, unsigned item) {
     XtrTimedItem effect{};
     effect_word(cpu.d[6], static_cast<u16>(item));
     if (!xtr_start_timed_item(memory, cpu.a[4], cpu.a[5], static_cast<u16>(cpu.d[5]), item, &effect))
@@ -258,14 +258,14 @@ inline bool start_timed_item(M68kState& cpu, XtrEffectMemory memory, unsigned it
     return true;
 }
 
-inline void start_item_jump(M68kState& cpu, XtrEffectMemory memory) {
+inline void start_item_jump(CallbackFrame& cpu, XtrEffectMemory memory) {
     xtr_start_item_jump(memory, cpu.a[4]);
     cpu.d[0] = 0;
     sem::logic_flags<32>(cpu, 0);
     cpu.pc = item_forced_motion;
 }
 
-inline void tick_item_jump(M68kState& cpu, XtrEffectMemory memory) {
+inline void tick_item_jump(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto motion = xtr_tick_item_jump(memory, cpu.a[4]);
     cpu.d[0] = sem::add<32>(cpu, motion.previous, 1);
     sem::cmp<32>(cpu, cpu.d[0], motion.field);
@@ -280,12 +280,12 @@ inline void tick_item_jump(M68kState& cpu, XtrEffectMemory memory) {
     }
 }
 
-inline void start_held_marker(M68kState& cpu, XtrEffectMemory memory) {
+inline void start_held_marker(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto previous = xtr_start_held_marker(memory, cpu.a[4]);
     if (previous & 0x8000u) effect_word(cpu.d[0], previous);
     else {
         cpu.d[0] = 0xe2u * previous;
-        cpu.a[2] = 0x8e16da + arecomp::sign_extend_16(cpu.d[0]);
+        cpu.a[2] = 0x8e16da + abi::sign_extend_16(cpu.d[0]);
     }
     const auto* owner = memory.memory(memory.context, 0x903b1a, 2);
     effect_word(cpu.d[0], static_cast<u16>(u16(owner[0]) << 8 | owner[1]));

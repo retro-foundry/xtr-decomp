@@ -8,7 +8,7 @@ constexpr u32 recovery_rise = 0x9163d2, recovery_begin = 0x9163e8;
 constexpr u32 recovery_travel = 0x9164a4, recovery_drop = 0x916524, recovery_wait = 0x916638;
 constexpr u32 recovery_hazard = 0x9166b0, recovery_delay = 0x9166f4, recovery_driver_tail = 0x916ef6;
 
-inline void update_recovery_hold(M68kState& cpu, XtrEffectMemory memory) {
+inline void update_recovery_hold(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto mode = cpu.pc == recovery_rise ? XTR_RECOVERY_RISE :
                       cpu.pc == recovery_wait ? XTR_RECOVERY_WAIT : XTR_RECOVERY_DELAY;
     const auto hold = xtr_tick_recovery_hold(memory, cpu.a[4], mode);
@@ -24,7 +24,7 @@ inline void update_recovery_hold(M68kState& cpu, XtrEffectMemory memory) {
     cpu.pc = hold.depart ? recovery_begin : recovery_driver_tail;
 }
 
-inline bool update_hazard_recovery(M68kState& cpu, XtrEffectMemory memory) {
+inline bool update_hazard_recovery(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto tick = xtr_tick_hazard_clock(memory, cpu.a[4]);
     effect_word(cpu.d[4], sem::sub<16>(cpu, tick.before, 1));
     if (tick.effect == XTR_HAZARD_BURST) {
@@ -48,7 +48,7 @@ inline bool update_hazard_recovery(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline void update_return_travel(M68kState& cpu, XtrEffectMemory memory) {
+inline void update_return_travel(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto travel = xtr_tick_return_travel(memory, cpu.a[4]);
     cpu.a[0] = travel.vector_table;
     cpu.d[0] = travel.z_vector;
@@ -60,14 +60,14 @@ inline void update_return_travel(M68kState& cpu, XtrEffectMemory memory) {
     cpu.pc = travel.old_ticks == 1 ? recovery_drop : recovery_driver_tail;
 }
 
-inline void begin_track_return(M68kState& cpu, XtrEffectMemory memory) {
+inline void begin_track_return(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto plan = xtr_start_car_return(memory, cpu.a[4]);
     cpu.d[4] = plan.angle_division;
-    if (plan.arena) cpu.d[5] = arecomp::sign_extend_16(cpu.d[5]);
+    if (plan.arena) cpu.d[5] = abi::sign_extend_16(cpu.d[5]);
     update_return_travel(cpu, memory);
 }
 
-inline bool update_return_drop(M68kState& cpu, XtrEffectMemory memory) {
+inline bool update_return_drop(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrReturnDrop drop{};
     if (!xtr_tick_return_drop(memory, cpu.a[4], cpu.a[5], &drop)) return false;
     cpu.pc = recovery_driver_tail;

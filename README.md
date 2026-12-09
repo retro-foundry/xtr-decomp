@@ -7,8 +7,9 @@ framework, starting from its verified Windows build at `c91177a0`.
 
 This recompilation-first port now builds the SDL game without generating
 or linking translated 68000 code. It does not run a CPU interpreter or
-Amiga chipset. The C game rules still use a C++ bridge for original data
-layouts and callback addresses. Whole-game coverage is outstanding.
+Amiga chipset, and the game no longer needs the Amiga framework to build.
+Its C storage and rules still use the original data layouts behind a C++
+bridge. Whole-game coverage is outstanding.
 
 The SDL window, direct chunky presentation and keyboard mapping live in C,
 as do the starting lights,
@@ -52,12 +53,12 @@ If the game catches a fatal error, it saves the latest diagnostic as
 `%APPDATA%\Retro Foundry\XTR`. The report includes the course, engine,
 game code location and car states, and is never sent automatically.
 
-The build uses the parent framework when checked out as its submodule.
-A standalone clone fetches only the pinned `baseline-toolchain` branch
-from this repository, using the same Git credentials as the clone.
-This branch supplies the shared memory and ABI runtime used by the game,
-and the recompiler source used by the optional tests. To use a local
-framework instead, pass `--framework-dir`.
+A normal build uses this checkout and the SDL3 SDK. It does not fetch a
+toolchain branch or use the parent framework. For `--test`, a submodule
+checkout uses the live framework to compare against original routines.
+A standalone checkout fetches the pinned `baseline-toolchain` branch
+for those tests only. Pass `--framework-dir` to use a local framework
+checkout for the comparison tests instead.
 
 `recomp/frontend.toml` and `recomp/lifts.toml` retain the baseline
 instruction boundaries and the sites owned by native routines. The

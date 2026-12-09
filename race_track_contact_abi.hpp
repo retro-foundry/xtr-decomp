@@ -4,15 +4,15 @@
 #include "race_track_contact.h"
 
 namespace xtr {
-using arecomp::M68kState;
-using arecomp::u16;
-using arecomp::u32;
+using abi::CallbackFrame;
+using abi::u16;
+using abi::u32;
 constexpr u32 track_contact_start = 0x9141ae, track_contact_resume = 0x914228;
 constexpr u32 track_contact_response = 0x914366, track_contact_finished = 0x9145c4;
 constexpr u32 track_wall_retry = 0x913a62, track_hold_position = 0x915210;
 constexpr u32 track_wreck = 0x91505e, track_return = 0x914a16;
 
-inline XtrTrackContactResult scan_track_contact(M68kState& cpu, XtrEffectMemory memory, unsigned* glances = nullptr) {
+inline XtrTrackContactResult scan_track_contact(CallbackFrame& cpu, XtrEffectMemory memory, unsigned* glances = nullptr) {
     XtrTrackContact scan{
         .probe_x = cpu.d[2], .probe_z = cpu.d[3], .axis_limit = cpu.d[4],
         .distance = cpu.d[5], .radius_squared = cpu.d[6], .art = cpu.a[0],
@@ -39,7 +39,7 @@ inline XtrTrackContactResult scan_track_contact(M68kState& cpu, XtrEffectMemory 
     return result;
 }
 
-inline bool respond_to_track_contact(M68kState& cpu, XtrEffectMemory memory, XtrTrackResponseKind* observed = nullptr) {
+inline bool respond_to_track_contact(CallbackFrame& cpu, XtrEffectMemory memory, XtrTrackResponseKind* observed = nullptr) {
     const auto response = xtr_track_response(memory, cpu.a[1], cpu.a[2], cpu.a[4]);
     if (observed) *observed = response.kind;
     if (response.kind != XTR_TRACK_VALUE) effect_word(cpu.d[2], response.type);
@@ -77,8 +77,8 @@ inline bool respond_to_track_contact(M68kState& cpu, XtrEffectMemory memory, Xtr
         if (!break_track_sprite(cpu, memory, false)) return false;
         if (xtr_spin_from_track_hit(memory, cpu.a[4])) {
             cpu.d[2] = cpu.d[0];
-            cpu.d[4] = arecomp::sign_extend_16(cpu.d[4]);
-            cpu.d[5] = arecomp::sign_extend_16(cpu.d[5]);
+            cpu.d[4] = abi::sign_extend_16(cpu.d[4]);
+            cpu.d[5] = abi::sign_extend_16(cpu.d[5]);
             cpu.x = 0;
             sem::logic_flags32(cpu, cpu.d[0]);
         } else {

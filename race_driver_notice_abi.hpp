@@ -6,7 +6,7 @@
 namespace xtr {
 constexpr u32 wrong_way_entry = 0x916ef6;
 
-inline bool update_wrong_way(M68kState& cpu, XtrEffectMemory memory) {
+inline bool update_wrong_way(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrWrongWayStep step{};
     if (!xtr_tick_wrong_way(memory, cpu.a[4], cpu.x != 0, &step)) return false;
     if (step.checked_heading) {

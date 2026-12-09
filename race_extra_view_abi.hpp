@@ -7,7 +7,7 @@ namespace xtr {
 constexpr u32 extra_view_entry = 0x917120, car_frame_progress = 0x91710e, race_progress = 0x91758a;
 constexpr u32 extra_view_setup = 0x919a3e, race_roster_setup = 0x919ace;
 
-inline bool update_extra_view(M68kState& cpu, XtrEffectMemory memory) {
+inline bool update_extra_view(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrExtraView view{};
     if (!xtr_update_extra_view(memory, &view)) return false;
     cpu.a[0] = memory.vectors;
@@ -55,7 +55,7 @@ inline bool update_extra_view(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool prepare_extra_view(M68kState& cpu, XtrEffectMemory memory) {
+inline bool prepare_extra_view(CallbackFrame& cpu, XtrEffectMemory memory) {
     const auto views = xtr_prepare_extra_view(memory);
     cpu.a[4] = XTR_EXTRA_VIEW_CONFIG;
     sem::cmp<16>(cpu, views, XTR_RACE_MAX_LOCAL_VIEWS);
@@ -67,7 +67,7 @@ inline bool prepare_extra_view(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline CarFrameStatus finish_car_frame(M68kState& cpu, XtrEffectMemory memory) {
+inline CarFrameStatus finish_car_frame(CallbackFrame& cpu, XtrEffectMemory memory) {
     if (cpu.pc == car_frame_end && xtr_extra_view_enabled(memory) && !update_extra_view(cpu, memory))
         return CarFrameStatus::error;
     const auto checkpoints = xtr_race_checkpoint_count(memory);

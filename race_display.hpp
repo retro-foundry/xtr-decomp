@@ -20,18 +20,18 @@ public:
             light_palette_[i] = rgb[i * 3] << 16 | rgb[i * 3 + 1] << 8 | rgb[i * 3 + 2];
     }
 
-    static void start_palette(const arecomp::GuestMemory& ram, Palette& palette) {
+    static void start_palette(const abi::HostStorage& ram, Palette& palette) {
         const auto descriptor = ram.peek32(0x8e1fa2);
         const auto colours = ram.peek32(descriptor + 120);
         if (!descriptor || !colours)
-            throw arecomp::FatalError{"XTR race display has no track palette", descriptor};
+            throw abi::FatalError{"XTR race display has no track palette", descriptor};
         for (unsigned i = 0; i < 256; ++i)
             palette[i] = ram.peek32(colours + i * 4) & 0xffffff;
     }
 
     void compose(Screen& screen, std::span<const std::uint8_t> pixels, const Palette& palette,
-                 const arecomp::GuestMemory& ram) const {
-        using arecomp::u32;
+                 const abi::HostStorage& ram) const {
+        using abi::u32;
         if (race_view_count(ram) > 1) {
             compose_split(screen, pixels, palette, ram);
             return;
@@ -76,9 +76,9 @@ private:
     enum { item_types = 20, item_width = 16, item_height = 15 };
 
     void compose_split(Screen& screen, std::span<const std::uint8_t> pixels, const Palette& palette,
-                       const arecomp::GuestMemory& ram) const {
+                       const abi::HostStorage& ram) const {
         if (pixels.size() != screen.size())
-            throw arecomp::FatalError{"invalid XTR split-screen frame", race_publish};
+            throw abi::FatalError{"invalid XTR split-screen frame", race_publish};
         const auto layout = split_view_layout(ram);
         const auto sky = ram.peek32(0x900f2c), ground = ram.peek32(0x900f30);
         const auto sky_rows = std::max(0, int(layout.rows) - int(ram.peek16(0x8e14da)));
@@ -124,7 +124,7 @@ private:
         if (ram.peek16(0x8e151c) == 1) draw_options(screen, ram);
     }
 
-    void draw_arena_scores(Screen& screen, const arecomp::GuestMemory& ram, arecomp::u32 car,
+    void draw_arena_scores(Screen& screen, const abi::HostStorage& ram, abi::u32 car,
                            int top, int height, int right) const {
         const auto mode = static_cast<std::int16_t>(ram.peek16(pause::lap_times));
         if (mode < 0) return;
@@ -163,8 +163,8 @@ private:
         }
     }
 
-    void draw_item(Screen& screen, const Palette& palette, const arecomp::GuestMemory& ram,
-                   arecomp::u32 player, int left = 0, int top = 0, int height = screen_height) const noexcept {
+    void draw_item(Screen& screen, const Palette& palette, const abi::HostStorage& ram,
+                   abi::u32 player, int left = 0, int top = 0, int height = screen_height) const noexcept {
         // Ship the flat atlas, not the original attached-sprite compositor.
         // The held-item word also changes during the original pickup roulette.
         const int item = static_cast<std::int16_t>(ram.peek16(player + 0x2c));
@@ -181,7 +181,7 @@ private:
                     screen[(top + y + 1) * width + left + 8 + x] = 0xff000000u | palette[colour];
     }
 
-    static void draw_options(Screen& screen, const arecomp::GuestMemory& ram) {
+    static void draw_options(Screen& screen, const abi::HostStorage& ram) {
         constexpr int left = 96, top = 104;
         constexpr auto dark = 0xff0f0000u, light = 0xfff0fdf0u, selected = 0xfff0a200u;
         for (int y = 0; y <= 48; ++y) {
@@ -193,8 +193,8 @@ private:
         }
         const int selection = ram.peek16(pause::row);
         std::uint8_t cells[XTR_PAUSE_ROWS][XTR_PAUSE_COLUMNS];
-        const auto read = [](const void* memory, arecomp::u32 addr) {
-            return static_cast<const arecomp::GuestMemory*>(memory)->peek8(addr);
+        const auto read = [](const void* memory, abi::u32 addr) {
+            return static_cast<const abi::HostStorage*>(memory)->peek8(addr);
         };
         xtr_pause_display_cells({ram.peek32(pause::text), ram.peek16(pause::page), ram.peek16(0x8e14a8),
                                  ram.peek16(0x8e14b4), ram.peek16(0x8e143a), ram.peek16(0x8dfa70),

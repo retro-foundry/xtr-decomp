@@ -1,26 +1,25 @@
 #pragma once
 
-#include "amiga_recomp/runtime.hpp"
-#include "amiga_recomp/semantics.hpp"
+#include "native_callback.hpp"
 #include "race_lifecycle.h"
 #include "race_setup.h"
 
 namespace xtr {
-constexpr arecomp::u32 race_art_setup_entry = 0x91ad0a;
-constexpr arecomp::u32 race_defaults_entry = 0x91af10;
+constexpr abi::u32 race_art_setup_entry = 0x91ad0a;
+constexpr abi::u32 race_defaults_entry = 0x91af10;
 
-inline void seed_race_defaults(arecomp::M68kState& cpu, XtrEffectMemory memory) {
+inline void seed_race_defaults(abi::CallbackFrame& cpu, XtrEffectMemory memory) {
     xtr_seed_race_defaults(memory);
     cpu.a[0] = 0x8e1dea;
     cpu.a[1] = 0x8e16da;
-    cpu.d[6] = arecomp::sem::add<32>(cpu, 7, 1);
+    cpu.d[6] = abi::sem::add<32>(cpu, 7, 1);
     cpu.d[7] |= 0xffffu;
 }
 
 template<class ClearKeyboard>
-void handoff_race_display(arecomp::Runtime& runtime, arecomp::M68kState& cpu, bool resume,
+void handoff_race_display(abi::CallbackIO& runtime, abi::CallbackFrame& cpu, bool resume,
                           ClearKeyboard clear_keyboard) {
-    using namespace arecomp;
+    using namespace abi;
     constexpr u32 ownership = 0x8dce9a;
     const auto before = runtime.read16(ownership);
     const auto after = xtr_race_display_handoff(before, resume);
@@ -33,9 +32,9 @@ void handoff_race_display(arecomp::Runtime& runtime, arecomp::M68kState& cpu, bo
 }
 
 template<class Handoff, class Query>
-void bind_race_art(arecomp::M68kState& cpu, XtrEffectMemory memory, arecomp::u32 exec,
+void bind_race_art(abi::CallbackFrame& cpu, XtrEffectMemory memory, abi::u32 exec,
                    Handoff handoff, Query query) {
-    using namespace arecomp;
+    using namespace abi;
     const auto sync = [&](bool resume) {
         cpu.d[0] = 1;
         sem::logic_flags32(cpu, 1);

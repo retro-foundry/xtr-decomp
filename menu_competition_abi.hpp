@@ -1,24 +1,23 @@
 #pragma once
 
-#include "amiga_recomp/fragment_68020.hpp"
-#include "amiga_recomp/semantics.hpp"
+#include "native_callback.hpp"
 #include "menu_driver_abi.hpp"
 #include "menu_race.h"
 
 namespace xtr {
-constexpr arecomp::u32 competition_open = 0x8737c2, competition_after_music = 0x8737e2;
-constexpr arecomp::u32 competition_opened = 0x8737f8, competition_close = 0x873824;
-constexpr arecomp::u32 competition_step = 0x873862, competition_step_return = 0x873890;
-constexpr arecomp::u32 competition_grid_return = 0x873896, competition_begin_script = 0x873fd6;
-constexpr arecomp::u32 competition_open_script = 0x873fb8, competition_select_course = 0x874030;
-constexpr arecomp::u32 competition_drivers = 0x873ffe, competition_course_picker = 0x87405c;
-constexpr arecomp::u32 competition_preview = 0x874090, competition_advance = 0x8740c2;
+constexpr abi::u32 competition_open = 0x8737c2, competition_after_music = 0x8737e2;
+constexpr abi::u32 competition_opened = 0x8737f8, competition_close = 0x873824;
+constexpr abi::u32 competition_step = 0x873862, competition_step_return = 0x873890;
+constexpr abi::u32 competition_grid_return = 0x873896, competition_begin_script = 0x873fd6;
+constexpr abi::u32 competition_open_script = 0x873fb8, competition_select_course = 0x874030;
+constexpr abi::u32 competition_drivers = 0x873ffe, competition_course_picker = 0x87405c;
+constexpr abi::u32 competition_preview = 0x874090, competition_advance = 0x8740c2;
 
-inline bool run_competition(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMenuMemory memory) {
-    using namespace arecomp;
-    const auto leave = [&] { cpu.pc = pop_ram32_68020(rt, cpu); };
+inline bool run_competition(abi::CallbackIO& rt, abi::CallbackFrame& cpu, XtrMenuMemory memory) {
+    using namespace abi;
+    const auto leave = [&] { cpu.pc = pop_data32(rt, cpu); };
     const auto call = [&](u32 entry, u32 resume) {
-        push_ram32_68020(rt, cpu, resume);
+        push_data32(rt, cpu, resume);
         cpu.pc = entry;
     };
     const auto opened = [&] {
@@ -85,7 +84,7 @@ inline bool run_competition(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMe
         return true;
     case competition_open_script: case competition_select_course: {
         const bool course = cpu.pc == competition_select_course;
-        if (course) push_ram32_68020(rt, cpu, cpu.a[0]);
+        if (course) push_data32(rt, cpu, cpu.a[0]);
         cpu.a[0] = XTR_DRIVER_SETTINGS;
         sem::logic_flags8(cpu, rt.read8(XTR_DRIVER_LINK));
         // Keep the original serial-specific continuation outside the SDL
@@ -108,7 +107,7 @@ inline bool run_competition(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMe
         const u16 screen = cpu.pc == competition_drivers ? 4 : restore_saved_a0 ? 5 : 6;
         cpu.a[1] = xtr_competition_screen(memory, screen);
         sem::logic_flags32(cpu, cpu.a[1]);
-        if (restore_saved_a0) cpu.a[0] = pop_ram32_68020(rt, cpu);
+        if (restore_saved_a0) cpu.a[0] = pop_data32(rt, cpu);
         leave();
         return true;
     }
@@ -122,9 +121,9 @@ inline bool run_competition(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMe
     }
 }
 
-inline arecomp::u32 apply_competition_choice(arecomp::M68kState& cpu, XtrMenuMemory memory,
+inline abi::u32 apply_competition_choice(abi::CallbackFrame& cpu, XtrMenuMemory memory,
                                              XtrCompetitionOption option) {
-    using namespace arecomp;
+    using namespace abi;
     const auto choice = xtr_choose_competition_option(memory, option);
     sem::cmp16(cpu, choice.adjustment, 0);
     if (choice.adjustment) return 0;
@@ -141,12 +140,12 @@ inline arecomp::u32 apply_competition_choice(arecomp::M68kState& cpu, XtrMenuMem
     return choice.next_menu;
 }
 
-inline void adjust_single_opponents(arecomp::M68kState& cpu, XtrMenuMemory memory) {
+inline void adjust_single_opponents(abi::CallbackFrame& cpu, XtrMenuMemory memory) {
     const auto choice = xtr_adjust_single_opponents(memory);
     cpu.a[0] = XTR_DRIVER_SETTINGS;
     cpu.d[0] = (cpu.d[0] & 0xffff0000u) | choice.count;
     cpu.d[1] = (cpu.d[1] & 0xffff0000u) | choice.capacity;
     cpu.x = choice.borrow;
-    arecomp::sem::logic_flags16(cpu, choice.count);
+    abi::sem::logic_flags16(cpu, choice.count);
 }
 }

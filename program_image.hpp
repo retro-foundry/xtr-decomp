@@ -1,7 +1,7 @@
 #pragma once
 
-#include "amiga_recomp/guest_memory.hpp"
 
+#include "native_callback.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -65,12 +65,12 @@ public:
                 throw std::runtime_error("XTR program Hunk lies outside its reserved pools");
     }
 
-    void install(arecomp::GuestMemory& ram) const {
+    void install(abi::HostStorage& ram) const {
         // Validate the complete installation before modifying any guest memory.
         for (const Hunk& hunk : hunks_) {
             const Word end = hunk.start + hunk.size;
             for (Word address = hunk.start; address < end;
-                 address = (address | arecomp::GuestMemory::kPageMask) + 1)
+                 address = (address | abi::HostStorage::kPageMask) + 1)
                 if (!ram.is_ram(address))
                     throw std::runtime_error("Unmapped XTR program Hunk destination");
             if ((hunk.start & ram.address_mask()) != hunk.start ||
@@ -82,7 +82,7 @@ public:
                 throw std::runtime_error("Couldn't install XTR program Hunk");
     }
 
-    void verify(const arecomp::GuestMemory& ram) const {
+    void verify(const abi::HostStorage& ram) const {
         for (const Hunk& hunk : hunks_)
             for (Word i = 0; i < hunk.size; ++i)
                 if (ram.peek8(hunk.start + i) != bytes_[hunk.offset + i])

@@ -1,13 +1,13 @@
 #pragma once
 
-#include "amiga_recomp/semantics.hpp"
+#include "native_callback.hpp"
 #include "race_hud.h"
 
 namespace xtr {
-constexpr arecomp::u32 race_hud_entry = 0x91ddf2;
-constexpr arecomp::u32 race_best_lap_strip_entry = 0x917fde;
+constexpr abi::u32 race_hud_entry = 0x91ddf2;
+constexpr abi::u32 race_best_lap_strip_entry = 0x917fde;
 
-inline bool update_best_lap_strip(arecomp::M68kState& cpu, XtrEffectMemory memory) {
+inline bool update_best_lap_strip(abi::CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrBestLapStrip strip;
     if (!xtr_update_best_lap_strip(memory, &strip)) return false;
     cpu.a[5] = strip.end;
@@ -22,11 +22,11 @@ inline bool update_best_lap_strip(arecomp::M68kState& cpu, XtrEffectMemory memor
         cpu.d[6] |= 0xffffu;
         cpu.x = 0;
     }
-    arecomp::sem::logic_flags<8>(cpu, strip.last_pixel);
+    abi::sem::logic_flags<8>(cpu, strip.last_pixel);
     return true;
 }
 
-inline bool update_race_hud(arecomp::M68kState& cpu, XtrEffectMemory memory) {
+inline bool update_race_hud(abi::CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrHudUpdate update;
     if (!xtr_update_race_hud(memory, &update)) return false;
     // The two callers treat the glyph routines' working registers as scratch.
@@ -36,7 +36,7 @@ inline bool update_race_hud(arecomp::M68kState& cpu, XtrEffectMemory memory) {
     cpu.d[6] = update.car_count;
     cpu.d[7] |= 0xffffu;
     cpu.x = 0;
-    arecomp::sem::logic_flags16(cpu, 0);
+    abi::sem::logic_flags16(cpu, 0);
     return true;
 }
 }

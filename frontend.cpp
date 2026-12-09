@@ -1,3 +1,4 @@
+#include "native_callback.hpp"
 #include "frontend_art.hpp"
 #include "frontend_init_contract.hpp"
 #include "frontend_services.hpp"
@@ -77,7 +78,6 @@
 #include "race_view.hpp"
 #include "sdl_view.h"
 
-#include <amiga_recomp/fragment_68020.hpp>
 #include <SDL3/SDL.h>
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
@@ -99,7 +99,7 @@
 #include <vector>
 
 namespace {
-using namespace arecomp;
+using namespace xtr::abi;
 namespace fs = std::filesystem;
 
 class Frontend {
@@ -115,7 +115,7 @@ public:
 
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
              bool deterministic_replay, fs::path save_dir = {})
-        : ram_(0xffffffff), runtime_(ram_),
+        : runtime_(ram_),
           art_(art), art_path_(art) {
         trace_contacts_ = deterministic_replay &&
             (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"));
@@ -123,11 +123,6 @@ public:
         trace_renderer_ = deterministic_replay && std::getenv("XTR_TEST_RENDER_TRACE");
         trace_standings_ = deterministic_replay && std::getenv("XTR_TEST_STANDINGS_TRACE");
         trace_items_ = deterministic_replay && std::getenv("XTR_TEST_ITEMS");
-        ram_.set_strict_unmapped(true);
-        ram_.add_ram(0, 0x200000, RegionKind::Fast);
-        ram_.add_ram(0x200000, 0x800000, RegionKind::Fast);
-        ram_.add_ram(xtr::RaceAudio::mailbox, GuestMemory::kPageSize, RegionKind::Fast,
-                     PERM_R | PERM_W, "XTR voice controls");
         const auto size = fs::file_size(program_path);
         if (!size || size > 0xa00000) throw std::runtime_error("Invalid FrontEnd program size");
         std::vector<u8> bytes(static_cast<std::size_t>(size));
@@ -231,7 +226,7 @@ public:
             grid.count = runtime_.read16(0x877aec);
             if (first % 2 || grid.count > XTR_DRIVER_PADS || first / 2 + grid.count > XTR_DRIVER_COUNT)
                 throw FatalError{"invalid original driver selection table", 0x877aea};
-            for (unsigned i = 0; i < grid.count; ++i) {
+            for (unsigned i = 0; i < XTR_DRIVER_PADS && i < grid.count; ++i) {
                 const unsigned driver = runtime_.read16(0x877af4 + first + 2 * i);
                 if (driver >= XTR_DRIVER_COUNT) throw FatalError{"invalid original driver index", 0x877af4 + first + 2 * i};
                 grid.players[i] = {driver, runtime_.read8(0x877b0c + first + i) != 0};
@@ -696,7 +691,7 @@ private:
     }
 
     void initialize_frontend() {
-        cpu_.set_sr(0x2000);
+        cpu_.set_ccr(0);
         cpu_.a[7] = menu_stack_top;
         cpu_.pc = dispatcher;
         runtime_.write32(0x8785ec, menu_stack_top);
@@ -716,7 +711,7 @@ private:
         xtr_clear_menu_input(memory);
         xtr_request_first_title(memory);
         cpu_.a[6] = 0xdff000; // Compatibility token for remaining callers.
-        push_ram32_68020(runtime_, cpu_, menu_shutdown);
+        push_data32(runtime_, cpu_, menu_shutdown);
     }
 
     void load_frontend_catalog() {
@@ -792,9 +787,9 @@ private:
                                              0x86e586, 0x86e57c, 0x86e590};
         constexpr std::array<u32, 6> returns{0, 0x86e344, 0x86e35a, 0x86e370, 0x86e386, 0x86e3aa};
         if (action == XTR_MENU_IDLE) {
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
         } else {
-            push_ram32_68020(runtime_, cpu_, returns[action]);
+            push_data32(runtime_, cpu_, returns[action]);
             cpu_.pc = handlers[action];
         }
     }
@@ -814,10 +809,10 @@ private:
         cpu_.d[0] = option.callback;
         sem::logic_flags32(cpu_, option.callback);
         if (option.callback) {
-            push_ram32_68020(runtime_, cpu_, 0x86e5dc);
+            push_data32(runtime_, cpu_, 0x86e5dc);
             cpu_.pc = option.callback;
         } else {
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
         }
     }
 
@@ -1347,8 +1342,8 @@ private:
 
     void start_race_lifecycle() {
         // Preserve the return frame across the translated field loop.
-        for (int i = 6; i >= 0; --i) push_ram32_68020(runtime_, cpu_, cpu_.a[i]);
-        for (int i = 7; i >= 0; --i) push_ram32_68020(runtime_, cpu_, cpu_.d[i]);
+        for (int i = 6; i >= 0; --i) push_data32(runtime_, cpu_, cpu_.a[i]);
+        for (int i = 7; i >= 0; --i) push_data32(runtime_, cpu_, cpu_.d[i]);
         runtime_.write32(0x8df1b8, cpu_.a[7]);
         u32 cursor = 0x8dce46;
         for (auto& reg : cpu_.d) { reg = runtime_.read32(cursor); cursor += 4; }
@@ -1356,7 +1351,7 @@ private:
 
         const auto lifecycle = race_lifecycle();
         if (xtr_race_enter(&lifecycle)) {
-            push_ram32_68020(runtime_, cpu_, 0x90fb6c);
+            push_data32(runtime_, cpu_, 0x90fb6c);
             cpu_.pc = 0x91cb78;
         } else {
             return_from_race_lifecycle();
@@ -1364,9 +1359,9 @@ private:
     }
 
     void return_from_race_lifecycle() {
-        for (auto& reg : cpu_.d) reg = pop_ram32_68020(runtime_, cpu_);
-        for (unsigned i = 0; i < 7; ++i) cpu_.a[i] = pop_ram32_68020(runtime_, cpu_);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        for (auto& reg : cpu_.d) reg = pop_data32(runtime_, cpu_);
+        for (unsigned i = 0; i < 7; ++i) cpu_.a[i] = pop_data32(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void set_race_scene_display(bool active) {
@@ -1394,10 +1389,10 @@ private:
             cpu_.a[1] = runtime_.read32(ptr);
             release_registered_race_block();
         }
-        const auto status = cpu_.sr();
+        const auto flags = cpu_.ccr();
         const auto released = cpu_.d[0];
         cpu_ = saved;
-        cpu_.set_sr(status);
+        cpu_.set_ccr(flags);
         cpu_.d[0] = released;
         if (!wide) sem::logic_flags16(cpu_, 0);
     }
@@ -1415,7 +1410,7 @@ private:
         cpu_.d[0] = 1;
         cpu_.a[6] = 0xdff000;
         sem::logic_flags32(cpu_, 0);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void enter_race_scene() {
@@ -1460,7 +1455,7 @@ private:
         sem::logic_flags16(cpu_, sound);
         call(0x91fa90);
         set_race_scene_display(true);
-        push_ram32_68020(runtime_, cpu_, 0x91cbfe);
+        push_data32(runtime_, cpu_, 0x91cbfe);
         cpu_.pc = xtr::race_field_wait;
     }
 
@@ -1610,7 +1605,7 @@ private:
         runtime_.write16(0x8e14d2, 0);
         cpu_.a[0] = settings;
         sem::logic_flags16(cpu_, 0);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void setup_race_course() {
@@ -1870,7 +1865,7 @@ private:
         }
         call(0x919d54);
         cpu_.a[6] = 0xdff000; // The translated caller retains the register token, without a blitter wait.
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void stage_race_status_art() {
@@ -2181,7 +2176,7 @@ private:
             const auto bytes = layout.clear_bytes[slot];
             if (!bytes) continue;
             const auto start = runtime_.read32(0x902224 + 4u * slot);
-            const auto buffer = render_bytes(start, bytes, PERM_W);
+            const auto buffer = render_bytes(start, bytes);
             std::fill(buffer.begin(), buffer.end(), 0);
             cpu_.a[0] = start + bytes;
         }
@@ -2246,7 +2241,7 @@ private:
         const auto previous_display = runtime_.read32(0x8e146a);
         runtime_.write32(0x8dce92, previous_display);
         sem::logic_flags32(cpu_, previous_display);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void snapshot_race_view() {
@@ -2254,7 +2249,7 @@ private:
         const auto snapshot_pose = [&](u32 car) {
             const auto pose = xtr_draw_pose({
                 runtime_.read16(car + 0x8e), runtime_.read16(car + 0x92), runtime_.read16(car + 0x8a),
-                read_ram16_68020(runtime_, car + 0x5d), read_ram16_68020(runtime_, car + 0x57),
+                read_data16(runtime_, car + 0x5d), read_data16(runtime_, car + 0x57),
                 runtime_.read16(car + 0x52),
             });
             runtime_.write16(car + 0x96, pose.x);
@@ -2283,18 +2278,13 @@ private:
         // The remaining foreground code still uses A6 as its device base.
         // SDL owns publication, so there is no display interrupt to mask.
         cpu_.a[6] = 0xdff000;
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
-    std::span<u8> render_bytes(u32 address, u64 size, u8 permissions) {
-        for (const auto& region : ram_.regions()) {
-            if (region.device || (region.perms & permissions) != permissions || address < region.start ||
-                u64(address - region.start) + size > region.size)
-                continue;
-            if (auto* data = ram_.host_ptr(address))
-                return {data, static_cast<size_t>(size)};
-        }
-        throw FatalError{"XTR render data is outside its mapped RAM", cpu_.pc};
+    std::span<u8> render_bytes(u32 address, u64 size) {
+        if (auto* data = ram_.span(address, size))
+            return {data, static_cast<size_t>(size)};
+        throw FatalError{"XTR render data is outside its storage range", cpu_.pc};
     }
 
     void render_race_viewports() {
@@ -2329,7 +2319,7 @@ private:
         }
         // The still-compiled display callback expects the device base.
         cpu_.a[6] = 0xdff000;
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void render_backdrop(u32 viewport, u32 camera, u16 previous) {
@@ -2340,7 +2330,7 @@ private:
                                             runtime_.read16(0x8e14da), panorama, tall);
         if (panorama) runtime_.write16(0x8e14e2, band.bottom);
         if (band.clear_bytes) {
-            const auto clear = render_bytes(viewport + band.clear_offset, band.clear_bytes, PERM_W);
+            const auto clear = render_bytes(viewport + band.clear_offset, band.clear_bytes);
             std::fill(clear.begin(), clear.end(), XTR_SKY_INDEX);
             if (trace_renderer_) ++backdrop_clears_;
         }
@@ -2348,9 +2338,9 @@ private:
             const bool dense = runtime_.read16(0x8e1430) != 0;
             const auto plot = xtr_panorama_plan(width, runtime_.read16(0x8e14dc), runtime_.read16(camera + 0x8c),
                                                 dense, tall);
-            const auto dst = render_bytes(viewport, u32(width) * height, PERM_W);
-            const auto src = render_bytes(runtime_.read32(0x8e1fc6), xtr_panorama_source_size(plot), PERM_R);
-            const auto steps = render_bytes(runtime_.read32(0x911a7a), u32(width) * 4u, PERM_R);
+            const auto dst = render_bytes(viewport, u32(width) * height);
+            const auto src = render_bytes(runtime_.read32(0x8e1fc6), xtr_panorama_source_size(plot));
+            const auto steps = render_bytes(runtime_.read32(0x911a7a), u32(width) * 4u);
             if (!xtr_panorama_draw(plot, dst.data(), dst.size(), src.data(), src.size(), steps.data()))
                 throw FatalError{"XTR panorama columns exceed the viewport", cpu_.pc};
             if (trace_renderer_) {
@@ -2377,7 +2367,7 @@ private:
         runtime_.write16(0x8e1f5e, width);
         const auto row_stride = runtime_.read32(0x8e1f5c);
         const bool half_step = runtime_.read16(0x8e1430) != 0;
-        const auto lanes = render_bytes(runtime_.read32(0x91089e), u32(width / 2u) * 4u, PERM_R);
+        const auto lanes = render_bytes(runtime_.read32(0x91089e), u32(width / 2u) * 4u);
         const std::array gaps{
             xtr_road_pair_gap(runtime_.read32(0x910896)), xtr_road_pair_gap(runtime_.read32(0x91089a)),
             xtr_road_pair_gap(runtime_.read32(0x91088e)), xtr_road_pair_gap(runtime_.read32(0x910892)),
@@ -2388,7 +2378,7 @@ private:
             const auto& track = *static_cast<TrackTextures *>(context);
             auto& draw = track.frontend;
             const auto address = draw.runtime_.read32(track.tiles + static_cast<u32>(tile) * 4u);
-            return draw.render_bytes(address, 0x4000, PERM_R).data();
+            return draw.render_bytes(address, 0x4000).data();
         };
         std::array<bool, 3> ready{};
         auto output = last_row;
@@ -2410,7 +2400,7 @@ private:
                     throw FatalError{"XTR ground columns exceed the viewport", cpu_.pc};
                 ready[layout] = true;
             }
-            const auto row = render_bytes(output, width, PERM_W);
+            const auto row = render_bytes(output, width);
             if (!xtr_road_draw_line(line, width, order.data(), row.data(), get_texture, &textures))
                 throw FatalError{"XTR ground step exceeds one texture tile", cpu_.pc};
             output -= row_stride;
@@ -2531,9 +2521,9 @@ private:
         };
         const XtrSpriteArtReader art_ram{
             &runtime_,
-            [](void* rt, u32 at) { return static_cast<Runtime*>(rt)->read8(at); },
-            [](void* rt, u32 at) { return read_ram16_68020(*static_cast<Runtime*>(rt), at); },
-            [](void* rt, u32 at) { return read_ram32_68020(*static_cast<Runtime*>(rt), at); },
+            [](void* rt, u32 at) { return static_cast<CallbackIO*>(rt)->read8(at); },
+            [](void* rt, u32 at) { return read_data16(*static_cast<CallbackIO*>(rt), at); },
+            [](void* rt, u32 at) { return read_data32(*static_cast<CallbackIO*>(rt), at); },
         };
         const XtrSpriteArtBanks banks{
             0x8e5e7c, 0x8e157a, runtime_.read32(0x8e1546), 0x90ceda,
@@ -2566,9 +2556,9 @@ private:
     }
 
     void draw_sprite_pixels(XtrSpriteBlit draw, XtrSpriteView view, u32 viewport, u32 pixels, u32 layout) {
-        const auto output = render_bytes(viewport, u32(view.width) * view.height, PERM_W);
-        const auto texture = render_bytes(pixels, u32(draw.source_width) * draw.source_height, PERM_R);
-        const auto columns = render_bytes(layout, draw.columns * 4u, PERM_R);
+        const auto output = render_bytes(viewport, u32(view.width) * view.height);
+        const auto texture = render_bytes(pixels, u32(draw.source_width) * draw.source_height);
+        const auto columns = render_bytes(layout, draw.columns * 4u);
         if (const auto result = xtr_draw_sprite(draw, output.data(), output.size(), texture.data(), columns.data());
             result != XTR_SPRITE_OK) {
             if (trace_renderer_)
@@ -2585,7 +2575,7 @@ private:
     }
 
     void race_phase(u32 entry, u32 continuation) {
-        push_ram32_68020(runtime_, cpu_, continuation);
+        push_data32(runtime_, cpu_, continuation);
         cpu_.pc = entry;
         until(continuation, 1500000);
     }
@@ -2602,7 +2592,7 @@ private:
         race_phase(0x91cfae, 0x91cc46); // Snapshot the updated camera and cars.
         race_phase(0x90fd08, 0x91cc4c); // Draw the indexed frame.
         cpu_.a[0] = runtime_.read32(0x8e1444);
-        push_ram32_68020(runtime_, cpu_, 0x91cc54);
+        push_data32(runtime_, cpu_, 0x91cc54);
         cpu_.pc = cpu_.a[0]; // Yield the completed chunky field to SDL.
     }
 
@@ -2622,7 +2612,7 @@ private:
                 runtime_.write16(cpu_.a[0] + 0x60, 0);
                 sem::logic_flags16(cpu_, 0);
             }
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return;
         }
     }
@@ -2804,7 +2794,7 @@ private:
             expire_race_projectile();
             return;
         }
-        cpu_.a[1] = read_ram32_68020(runtime_, cpu_.a[2] + 2);
+        cpu_.a[1] = read_data32(runtime_, cpu_.a[2] + 2);
         cpu_.d[0] = (move.x << 16) | (move.x >> 17);
         cpu_.d[1] = (move.z << 16) | (move.z >> 17);
         cpu_.x = (move.z & 0x10000u) != 0;
@@ -2829,7 +2819,7 @@ private:
             break;
         }
         case 0x9184b6: {
-            cpu_.a[4] = read_ram32_68020(runtime_, cpu_.a[2] + 0x0c);
+            cpu_.a[4] = read_data32(runtime_, cpu_.a[2] + 0x0c);
             const auto move = xtr_tick_homing_projectile(memory, slot, runtime_.read16(0x8e1540));
             cpu_.d[3] = (cpu_.d[3] & 0xffff0000u) | move.heading;
             finish_projectile_motion(memory, move);
@@ -2847,7 +2837,7 @@ private:
         case 0x918734:
         case 0x91876e:
         case 0x9187a8:
-            cpu_.a[4] = read_ram32_68020(runtime_, cpu_.a[2] + 0x1e);
+            cpu_.a[4] = read_data32(runtime_, cpu_.a[2] + 0x1e);
             xtr_tick_car_effect(memory, slot, track_memory(projectile_count, 2), 0x8e1592, entry != 0x9187a8);
             break;
         case 0x9187d0:
@@ -2905,7 +2895,7 @@ private:
                 xtr_tick_course_shape(track_memory(shape, XTR_COURSE_SHAPE_HEADER_BYTES));
             }
         }
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void update_race_simulation() {
@@ -2913,8 +2903,8 @@ private:
         const bool playing = paused != 1;
         // Reserve the same scratch save area while calling the remaining
         // translated rules. SDL supplies fields, not an Amiga interrupt.
-        for (int i = 5; i >= 0; --i) push_ram32_68020(runtime_, cpu_, cpu_.a[i]);
-        for (int i = 7; i >= 1; --i) push_ram32_68020(runtime_, cpu_, cpu_.d[i]);
+        for (int i = 5; i >= 0; --i) push_data32(runtime_, cpu_, cpu_.a[i]);
+        for (int i = 7; i >= 1; --i) push_data32(runtime_, cpu_, cpu_.d[i]);
         cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | paused;
         sem::cmp16(cpu_, paused, 1);
 
@@ -2971,8 +2961,8 @@ private:
             }
             race_phase(0x91fdb6, 0x91d47c); // Keep sound advancing while the race is paused.
         }
-        for (unsigned i = 1; i < 8; ++i) cpu_.d[i] = pop_ram32_68020(runtime_, cpu_);
-        for (unsigned i = 0; i < 6; ++i) cpu_.a[i] = pop_ram32_68020(runtime_, cpu_);
+        for (unsigned i = 1; i < 8; ++i) cpu_.d[i] = pop_data32(runtime_, cpu_);
+        for (unsigned i = 0; i < 6; ++i) cpu_.a[i] = pop_data32(runtime_, cpu_);
     }
 
     void advance_race(u8 controls) {
@@ -2998,7 +2988,7 @@ private:
 
     void poll_race_key() {
         const auto target = xtr::read_race_key(cpu_, race_effect_memory(), race_input_.joystick, race_input_.fire);
-        cpu_.pc = target ? target : pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = target ? target : pop_data32(runtime_, cpu_);
     }
 
     std::array<u32, 3> invalidate_race_background(u16 last_row) {
@@ -3064,14 +3054,14 @@ private:
         }
         if (handler && xtr_change_pause_option(memory, handler) == XTR_PAUSE_REPROJECT)
             rebuild_road_projection();
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void toggle_pause() {
         const auto change = xtr_toggle_pause(race_effect_memory());
         if (change.action == XTR_PAUSE_NO_CHANGE) {
             sem::logic_flags16(cpu_, change.edge);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return;
         }
         cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | change.active;
@@ -3114,12 +3104,8 @@ private:
     };
 
     u8* track_memory(u32 address, u32 bytes) {
-        for (const auto& region : ram_.regions())
-            if (!region.device && (region.perms & PERM_RW) == PERM_RW &&
-                address >= region.start && address - region.start < region.size &&
-                bytes <= region.size - (address - region.start))
-                return ram_.host_ptr(address);
-        throw FatalError{"track loader buffer is outside RAM", address};
+        if (auto* buffer = ram_.span(address, bytes)) return buffer;
+        throw FatalError{"track loader buffer is outside its storage range", address};
     }
 
     XtrTrackDecode course_decoder(TrackChunkBridge& bridge, u32 library, u8* header = nullptr) {
@@ -3176,7 +3162,7 @@ private:
     void return_course_result(u32 result) {
         cpu_.d[0] = result;
         sem::logic_flags32(cpu_, result);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void open_course() {
@@ -3233,7 +3219,7 @@ private:
 
     void load_track_tiles() {
         cpu_.d[0] = load_course_tiles(cpu_.a[6]);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void drop_course(u32 library, u32 descriptor) {
@@ -3258,17 +3244,16 @@ private:
                 sem::logic_flags32(cpu_, 0);
             }
         }
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void step() {
         last_native_entry_ = cpu_.pc;
-        runtime_.set_insn_pc(cpu_.pc);
         try {
             if (!native() && !services_->handle(cpu_))
                 throw FatalError{"no native XTR handler at original entry", cpu_.pc};
-        } catch (const GuestFault&) {
-            std::fprintf(stderr, "Guest PC $%08x (instruction $%08x)\n", cpu_.pc, runtime_.insn_pc());
+        } catch (const MemoryFault&) {
+            std::fprintf(stderr, "Guest PC $%08x (native entry $%08x)\n", cpu_.pc, last_native_entry_);
             throw;
         } catch (const FatalError&) {
             std::fprintf(stderr, "Guest PC $%08x, native entry $%08x, return $%08x, A0 $%08x, D0 $%08x\n",
@@ -3468,7 +3453,7 @@ private:
             assign_race_standings();
         }
         cpu_.a[6] = 0xdff000;
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     template<class Function>
@@ -3637,7 +3622,7 @@ private:
                 return_from_standings(false);
                 return;
             case XTR_ARENA_PROGRESS_LOCKED: case XTR_ARENA_PROGRESS_WAIT:
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                cpu_.pc = pop_data32(runtime_, cpu_);
                 return;
             case XTR_ARENA_PROGRESS_INVALID:
                 throw FatalError{"invalid XTR arena standings", car_base};
@@ -3656,7 +3641,7 @@ private:
                 }
         }
         if (!due) {
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return;
         }
         runtime_.write16(interval_address, 3);
@@ -3730,7 +3715,7 @@ private:
                                   runtime_.read8(0x882e7c + copy.source_offset + offset));
             if (trace_standings_) ++cup_presets_;
         }
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void reverse_cup_grid() {
@@ -3744,7 +3729,7 @@ private:
         for (u32 i = 0; i < count; ++i)
             runtime_.write16(grid + i * 2u, order[i]);
         if (trace_standings_) ++cup_grid_reversals_;
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void order_cup_points() {
@@ -3757,7 +3742,7 @@ private:
         for (u32 i = 0; i < order.size(); ++i)
             runtime_.write32(0x878314 + i * 4u, order[i].driver);
         if (trace_standings_) ++cup_podium_orders_;
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     static constexpr u32 menu_preferences = 0x8785f2, menu_roster = 0x882d6c, menu_grid = 0x883d9c;
@@ -3784,7 +3769,7 @@ private:
         runtime_.write32(0x878552, cpu_.a[1]);
         runtime_.write32(cup_next_course, cpu_.a[1]);
         sem::logic_flags32(cpu_, cpu_.a[1]);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void menu_call_then(u32 target, u32 resume) {
@@ -3802,7 +3787,7 @@ private:
     void consume_season_round(bool bonus, bool skipped) {
         const auto next = xtr_consume_season_round(menu_memory(), bonus, skipped);
         if (next.progress == XTR_SEASON_END) {
-            if (bonus) cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            if (bonus) cpu_.pc = pop_data32(runtime_, cpu_);
             else {
                 runtime_.write8(XTR_SEASON_FINAL_STANDINGS, 0xff);
                 menu_call_then(0x8729b2, 0x873e2c);
@@ -3822,7 +3807,7 @@ private:
 
     void step_season() {
         const auto cancelled = [&] { return runtime_.read8(XTR_PREVIEW_CANCELLED) != 0; };
-        const auto leave = [&] { cpu_.pc = pop_ram32_68020(runtime_, cpu_); };
+        const auto leave = [&] { cpu_.pc = pop_data32(runtime_, cpu_); };
         const auto after_preview = [&](bool bonus) {
             if (cancelled()) {
                 leave();
@@ -4119,7 +4104,7 @@ private:
     void restore_menu_after_race() {
         switch (xtr_menu_restore_after_race(menu_race_service, this)) {
         case XTR_MENU_RACE_RETURNED:
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             break;
         case XTR_MENU_RACE_ERROR_NOTICE:
             menu_call_then(0x874208, 0x874206);
@@ -4171,7 +4156,7 @@ private:
         cpu_.d[0] = XTR_CUP_FIELD_SIZE;
         cpu_.d[1] = XTR_CUP_FIELD_SIZE;
         sem::cmp32(cpu_, XTR_CUP_FIELD_SIZE, XTR_CUP_FIELD_SIZE);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void start_single_race() {
@@ -4286,7 +4271,7 @@ private:
         cpu_.d[6] = XTR_CUP_FIELD_SIZE;
         cpu_.d[7] = 0xffff;
         sem::logic_flags32(cpu_, 1);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void show_post_race(XtrPostRacePage page) {
@@ -4353,7 +4338,7 @@ private:
             show_post_race(XTR_POST_STANDINGS);
         } else {
             runtime_.write32(0x876418, 0xa918);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
         }
     }
 
@@ -4381,7 +4366,7 @@ private:
         xtr_close_finish_screen(menu_memory(), screen);
         call(0x86c65a);
         call(0x86c674);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void export_race_results() {
@@ -4433,7 +4418,7 @@ private:
             }
         }
         if (trace_standings_) ++race_exports_;
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void turn_car(bool left) {
@@ -4888,12 +4873,12 @@ private:
         constexpr u32 random_seed = 0x91cd88;
         const auto seed = runtime_.read32(random_seed);
         struct RouteTables {
-            Runtime& ram;
+            CallbackIO& ram;
             u32 gates, car;
         } tables{runtime_, runtime_.read32(0x8e1fc2), car};
         auto read_gate = [](void *context, u16 index) -> XtrAiGate {
             const auto& t = *static_cast<RouteTables *>(context);
-            const auto offset = arecomp::sign_extend_16(static_cast<u16>(index * 2u)) * 8u;
+            const auto offset = xtr::abi::sign_extend_16(static_cast<u16>(index * 2u)) * 8u;
             const auto node = t.gates + offset;
             return {t.ram.read16(node), t.ram.read16(node + 2), t.ram.read16(node + 4),
                     t.ram.read16(node + 6), t.ram.read16(node + 8), t.ram.read16(node + 10),
@@ -4944,7 +4929,7 @@ private:
         const auto bearing = xtr_ai_bearing(runtime_.read16(car + 0x6c), runtime_.read16(car + 0x70),
                                             runtime_.read16(car + 0xc0), runtime_.read16(car + 0xc2),
                                             read_angle_word, this);
-        const auto drive = xtr_ai_drive(bearing, arecomp::read_ram16_68020(runtime_, car + 0x5d),
+        const auto drive = xtr_ai_drive(bearing, xtr::abi::read_data16(runtime_, car + 0x5d),
                                        runtime_.read16(car + 0x64), runtime_.read16(car + 0x4e),
                                        runtime_.read16(car + 0xca), controls);
         if (drive.set_steering) runtime_.write16(car + 0x4c, drive.steering);
@@ -4965,7 +4950,7 @@ private:
             .link_active = linked, .link_remote_first = linked && runtime_.read16(0x8e1416) != 0,
         };
         const auto write_control = [](void *context, u16 slot, u8 controls) {
-            static_cast<Runtime *>(context)->write8(controller_bytes + sign_extend_16(slot), controls);
+            static_cast<CallbackIO *>(context)->write8(controller_bytes + sign_extend_16(slot), controls);
         };
         auto slots = xtr_route_driver_inputs(&input, write_control, &runtime_);
         if (!(slots.next_slot & 0x8000u)) {
@@ -5005,7 +4990,7 @@ private:
         }
         // The field caller loads its next condition from RAM and the car
         // update reloads its controller byte and car/loop registers.
-        cpu_.pc = arecomp::pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = xtr::abi::pop_data32(runtime_, cpu_);
     }
 
     void draw_race_random() {
@@ -5093,7 +5078,7 @@ private:
             runtime_.write32(0x87645a, 0);
             runtime_.write8(0x8768c7, 0xff);
             sem::logic_flags32(cpu_, 0);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x86e30e: {
             const auto leave = runtime_.read8(0x876a7a);
@@ -5101,13 +5086,13 @@ private:
             if (leave) {
                 cpu_.pc = 0x86e2de;
             } else {
-                push_ram32_68020(runtime_, cpu_, 0x86e318);
+                push_data32(runtime_, cpu_, 0x86e318);
                 cpu_.pc = xtr::menu_input_entry;
             }
             return true;
         }
         case 0x86e318:
-            push_ram32_68020(runtime_, cpu_, 0x86e31c);
+            push_data32(runtime_, cpu_, 0x86e31c);
             cpu_.pc = 0x86f30c;
             return true;
         case 0x86f30c: {
@@ -5124,7 +5109,7 @@ private:
             sem::logic_flags16(cpu_, 10);
             [[fallthrough]];
         case 0x86e31c:
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::menu_open_entry: case xtr::menu_up_entry: case xtr::menu_down_entry: {
             const bool open = cpu_.pc == xtr::menu_open_entry;
@@ -5201,13 +5186,13 @@ private:
             const auto counter = runtime_.read16(title_timer);
             if (counter) runtime_.write16(title_timer, sem::sub<16>(cpu_, counter, 1));
             else sem::logic_flags16(cpu_, 0);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         }
         case xtr::title_fire_entry: case xtr::results_fire_entry: case xtr::award_fire_entry:
             xtr::poll_menu_fire(cpu_, menu_memory(), cpu_.pc == xtr::title_fire_entry ? XTR_MENU_TITLE_FIRE :
                 cpu_.pc == xtr::award_fire_entry ? XTR_MENU_AWARD_FIRE : XTR_MENU_RESULTS_FIRE);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::competition_open: case xtr::competition_after_music: case xtr::competition_opened:
         case xtr::competition_close: case xtr::competition_step: case xtr::competition_step_return:
@@ -5232,14 +5217,14 @@ private:
             if (!xtr_driver_setup(menu_memory()))
                 throw FatalError{"invalid original driver setup", XTR_DRIVER_LOCAL_COUNT};
             sem::logic_flags32(cpu_, 0xd66c);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::driver_leave_entry:
             xtr_leave_driver_menu(menu_memory());
             sem::logic_flags32(cpu_, 0);
             call(0x86c65a);
             call(0x86c674);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::driver_poll_entry:
             if (!xtr::poll_driver_menu(runtime_, cpu_, menu_memory()))
@@ -5262,7 +5247,7 @@ private:
             tick_course_preview();
             if (runtime_.read8(XTR_PREVIEW_FINISHED)) {
                 close_course_preview();
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                cpu_.pc = pop_data32(runtime_, cpu_);
             }
             return true;
         case 0x870932: open_course_preview(); break;
@@ -5281,28 +5266,28 @@ private:
         }
         case 0x8dd8b6:
             clear_race_keyboard();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x8ddd7e:
             allocate_registered_race_block(cpu_.d[2], runtime_.read32(0x8dd23c));
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x8dde60:
             release_registered_race_block();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x8ddefe:
             release_registered_race_heap();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x918ba0:
             rebuild_road_projection();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x918c9a: import_race_settings(); return true;
         case xtr::race_defaults_entry:
             xtr::seed_race_defaults(cpu_, race_effect_memory());
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::race_art_setup_entry:
             xtr::bind_race_art(cpu_, race_effect_memory(), runtime_.read32(4),
@@ -5311,7 +5296,7 @@ private:
                                                              [&] { clear_race_keyboard(); });
                                },
                                [&](u32 entry) { call(entry); });
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x919334: setup_race_course(); return true;
         case 0x91974c: setup_race_grid(); return true;
@@ -5319,27 +5304,27 @@ private:
         case 0x919d54: stage_race_status_art(); break;
         case 0x919f50:
             setup_race_viewport();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91a1fa:
             initialize_race_draw_workspace();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91a278:
             allocate_race_draw_banks();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91a592:
             clear_race_draw_banks();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91a764:
             bind_race_raster();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91acda:
             exchange_race_draw_banks();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91fa90: prepare_race_sound(); break;
         case 0x91fcf0:
@@ -5356,11 +5341,11 @@ private:
         case xtr::race_hud_entry:
             if (!xtr::update_race_hud(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR race HUD roster", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91dbf6:
             animate_course_palette();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x918994:
             animate_race_dust();
@@ -5374,45 +5359,45 @@ private:
         case 0x914cfc: case 0x914dda: case 0x914eb0:
             if (!xtr::spawn_projectile_effect(cpu_, race_effect_memory(), cpu_.pc))
                 throw FatalError{"invalid XTR transient effect list", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x914f88:
             if (!xtr::emit_car_trail(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR car trail list", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91505e:
             if (!xtr::trigger_car_wreck(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR wreck effect list", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x9151f0:
             xtr::set_quiet_wreck_mode(cpu_, race_effect_memory());
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x915210:
             xtr::clear_car_collision_motion(cpu_, race_effect_memory());
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x917c66: case 0x917cf6:
             if (!xtr::launch_projectile_sprite(cpu_, race_effect_memory(), cpu_.pc == 0x917cf6))
                 throw FatalError{"invalid XTR primary sprite list", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x917d8e:
             if (!xtr::allocate_projectile(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR projectile allocation", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::race_best_lap_strip_entry:
             if (!xtr::update_best_lap_strip(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR best-lap summary strip", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x918b6e:
             if (!xtr::mark_primary_sprite_boundary(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR primary sprite boundary", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x915646: case 0x916246:
             if (!xtr::tick_race_item(cpu_, race_effect_memory(), cpu_.pc == 0x916246))
@@ -5446,7 +5431,7 @@ private:
             const auto result = xtr::scan_track_contact(cpu_, race_effect_memory(), trace_contacts_ ? &glances : nullptr);
             if (result == XTR_TRACK_UNDERSIDE_CRASH) {
                 if (trace_contacts_) ++track_underside_crashes_;
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                cpu_.pc = pop_data32(runtime_, cpu_);
             }
             if (trace_contacts_) track_glances_ += glances;
             return true;
@@ -5471,23 +5456,23 @@ private:
         case 0x914a1e:
             if (!xtr::raise_primary_debris(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR primary debris list", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x914af6: case 0x914c04:
             if (!xtr::break_track_sprite(cpu_, race_effect_memory(), cpu_.pc == 0x914c04))
                 throw FatalError{"invalid XTR trackside debris list", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91fd88:
             queue_race_music_notice();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x9134a0: {
             bool completed;
             if (!xtr::finish_arena(cpu_, race_effect_memory(), completed))
                 throw FatalError{"invalid XTR arena finish layout", cpu_.pc};
             if (completed && trace_standings_) ++standings_updates_;
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         }
         case 0x913e20: case 0x913f36: {
@@ -5495,18 +5480,18 @@ private:
             xtr::credit_arena_car_contact(cpu_, race_effect_memory(), self_higher,
                                           [&](u32 entry, u32 continuation) { race_phase(entry, continuation); },
                                           [&](auto&, auto) { queue_race_music_notice(); });
-            cpu_.pc = self_higher ? 0x9141a4 : pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = self_higher ? 0x9141a4 : pop_data32(runtime_, cpu_);
             return true;
         }
         case 0x91cb38:
             if (!xtr::clear_race_notice_strip(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR notice strip", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x91b634:
             if (!xtr::update_race_edge_markers(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR race edge markers", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x9160c0: case 0x916082: case 0x916130: {
             const unsigned item = cpu_.pc == 0x9160c0 ? 5 : cpu_.pc == 0x916082 ? 6 : 8;
@@ -5523,29 +5508,29 @@ private:
         case xtr::car_frame_start:
             switch (xtr::begin_car_frame(cpu_, race_effect_memory())) {
             case xtr::CarFrameStatus::error: throw FatalError{"invalid XTR car roster", cpu_.pc};
-            case xtr::CarFrameStatus::finished: cpu_.pc = pop_ram32_68020(runtime_, cpu_); break;
+            case xtr::CarFrameStatus::finished: cpu_.pc = pop_data32(runtime_, cpu_); break;
             case xtr::CarFrameStatus::running: break;
             }
             return true;
         case xtr::car_driver_start:
             if (!xtr::prepare_car_driver(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR driver index", cpu_.pc};
-            push_ram32_68020(runtime_, cpu_, cpu_.d[7]);
+            push_data32(runtime_, cpu_, cpu_.d[7]);
             return true;
         case xtr::car_driver_end:
-            xtr::finish_car_driver(cpu_, race_effect_memory(), pop_ram32_68020(runtime_, cpu_));
+            xtr::finish_car_driver(cpu_, race_effect_memory(), pop_data32(runtime_, cpu_));
             return true;
         case xtr::car_frame_end: case xtr::car_frame_progress:
             switch (xtr::finish_car_frame(cpu_, race_effect_memory())) {
             case xtr::CarFrameStatus::error: throw FatalError{"invalid XTR extra view", cpu_.pc};
-            case xtr::CarFrameStatus::finished: cpu_.pc = pop_ram32_68020(runtime_, cpu_); break;
+            case xtr::CarFrameStatus::finished: cpu_.pc = pop_data32(runtime_, cpu_); break;
             case xtr::CarFrameStatus::running: break;
             }
             return true;
         case xtr::extra_view_entry:
             if (!xtr::update_extra_view(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR extra view", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::wrong_way_entry:
             if (!xtr::update_wrong_way(cpu_, race_effect_memory()))
@@ -5571,7 +5556,7 @@ private:
                 signals.parallel_fire[socket] = (port & 16) != 0;
             }
             xtr::sample_race_controls(cpu_, race_effect_memory(), signals);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         }
         case 0x9152a4: tick_throttle(true, 0x915646); return true;
@@ -5598,7 +5583,7 @@ private:
         case 0x917ddc:
             if (!xtr::clear_recovery_item(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR recovery item state", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::recovery_travel:
             xtr::update_return_travel(cpu_, race_effect_memory()); return true;
@@ -5614,7 +5599,7 @@ private:
         case xtr::car_reset_mode: xtr::reset_car_motion_mode(cpu_, race_effect_memory()); return true;
         case xtr::car_contact_dispatch:
             xtr::dispatch_car_contact(cpu_, race_effect_memory());
-            if (cpu_.pc == xtr::car_wall_sweep) push_ram32_68020(runtime_, cpu_, xtr::car_motion_commit);
+            if (cpu_.pc == xtr::car_wall_sweep) push_data32(runtime_, cpu_, xtr::car_motion_commit);
             return true;
         case 0x916704: follow_race_surface(); return true;
         case 0x9168ea:
@@ -5752,7 +5737,7 @@ private:
             if (!xtr::start_driver_grid(runtime_, cpu_, menu_memory()))
                 throw FatalError{"invalid XTR race roster selection", XTR_DRIVER_SELECTED};
             return true;
-        case xtr::driver_start_grid_return: cpu_.pc = pop_ram32_68020(runtime_, cpu_); return true;
+        case xtr::driver_start_grid_return: cpu_.pc = pop_data32(runtime_, cpu_); return true;
         case 0x8729b2: open_post_race(); return true;
         case 0x8730ea: poll_post_race(); return true;
         case 0x873284: poll_record_initials(); return true;
@@ -5774,7 +5759,7 @@ private:
             const auto start = xtr_cup_after_preview(runtime_.read8(menu_cancelled) != 0,
                                                    runtime_.read8(menu_preferences + 0x4a) != 0);
             if (start == XTR_CUP_CANCEL) {
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                cpu_.pc = pop_data32(runtime_, cpu_);
             } else {
                 cpu_.a[0] = menu_preferences;
                 if (start == XTR_CUP_RESEED)
@@ -5789,19 +5774,19 @@ private:
         case 0x873ad6:
             runtime_.write8(cup_opening_grid, 0);
             if (runtime_.read8(menu_cancelled))
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                cpu_.pc = pop_data32(runtime_, cpu_);
             else
                 menu_call_then(0x8729b2, 0x873ae8);
             return true;
         case 0x873ae8: finish_cup_round(); return true;
         case 0x873b28:
-        case 0x873b4a: cpu_.pc = pop_ram32_68020(runtime_, cpu_); return true;
+        case 0x873b4a: cpu_.pc = pop_data32(runtime_, cpu_); return true;
         case 0x885f62: set_single_opponents(); return true;
         case 0x873f54: start_single_race(); return true;
         case 0x873f92: menu_call_then(0x8740d6, 0x873f96); return true;
         case 0x873f70: case 0x873f96:
             if (runtime_.read8(menu_cancelled))
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                cpu_.pc = pop_data32(runtime_, cpu_);
             else
                 menu_call_then(0x8729b2, cpu_.pc == 0x873f96 ? 0x873fa2 : 0x873f7c);
             return true;
@@ -5810,29 +5795,29 @@ private:
             awaiting_menu_confirm_release_ |= (runtime_.read32(0x878b32) & 16) != 0;
             cpu_.a[1] = xtr_reopen_course_picker(menu_memory(), cpu_.pc == 0x873fa2);
             sem::logic_flags32(cpu_, cpu_.a[1]);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x8740d6:
             if (xtr_menu_prepare_race(menu_race_service, this))
                 start_prepared_menu_race();
             else
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x874162: start_prepared_menu_race(); return true;
         case 0x874194: restore_menu_after_race(); return true;
-        case 0x874206: cpu_.pc = pop_ram32_68020(runtime_, cpu_); return true;
+        case 0x874206: cpu_.pc = pop_data32(runtime_, cpu_); return true;
         case 0x874208: show_race_launch_error(); return true;
         case 0x8742b2:
             call(0x86f788);
             if (runtime_.read8(0x877a51)) {
                 runtime_.write32(0x876418, 0xa918);
                 runtime_.write8(menu_cancelled, 0xff);
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                cpu_.pc = pop_data32(runtime_, cpu_);
             }
             return true;
         case 0x875d4a:
             clear_race_frontend_keys();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::sample_start_grid:
         case xtr::broadcast_start_cue:
@@ -5842,7 +5827,7 @@ private:
         case xtr::clear_start_signal:
             if (!xtr::run_start_signal_action(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR start signal or launch grid", cpu_.pc};
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::race_pause_stick_entry:
             xtr::decode_pause_stick(cpu_, race_input_.joystick);
@@ -5851,23 +5836,23 @@ private:
         case xtr::race_key_entry: poll_race_key(); return true;
         case 0x912732: case 0x9127a0:
             xtr_select_pause_row(race_effect_memory(), cpu_.pc == 0x912732 ? -1 : 1);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x912952: dispatch_pause_option(XTR_PAUSE_LEFT); return true;
         case 0x912968: dispatch_pause_option(XTR_PAUSE_RIGHT); return true;
         case 0x91297e: dispatch_pause_option(XTR_PAUSE_FIRE); return true;
         case XTR_PAUSE_PREVIOUS: case XTR_PAUSE_NEXT:
             xtr_change_pause_option(race_effect_memory(), cpu_.pc);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case XTR_PAUSE_TOGGLE: toggle_pause(); return true;
         case XTR_PAUSE_EXIT:
             sem::logic_flags16(cpu_, xtr_request_race_exit(race_effect_memory()) ? 1 : 0);
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::pause_open_entry:
             sem::logic_flags32(cpu_, xtr_open_pause_menu(race_effect_memory()));
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::pause_colors_entry:
             xtr_restore_pause_colors(race_effect_memory());
@@ -5878,11 +5863,11 @@ private:
         case xtr::pause_rebuild_entry: refresh_race_viewport(); return true;
         case xtr::build_display_scratch_entry:
             build_display_scratch();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::fill_gradient_scratch_entry:
             fill_gradient_scratch();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case xtr::race_field_wait:
             start_race_render_field();
@@ -5904,7 +5889,7 @@ private:
             return true;
         case 0x91fc54:
             stop_race_module();
-            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x9fb3d4: {
             // Unwind the matching RunSeg call frame. The Race's own cleanup
@@ -6057,7 +6042,7 @@ private:
             tick_season_garage();
             if (runtime_.read8(XTR_GARAGE_DONE)) {
                 close_season_garage();
-                cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+                cpu_.pc = pop_data32(runtime_, cpu_);
             }
             return true;
         case 0x871462: open_season_garage(); break;
@@ -6088,11 +6073,11 @@ private:
         return true;
     }
 
-    GuestMemory ram_;
-    Runtime runtime_;
+    HostStorage ram_;
+    CallbackIO runtime_;
     xtr::FrontendArt art_;
     fs::path art_path_;
-    M68kState cpu_{};
+    CallbackFrame cpu_{};
     std::unique_ptr<xtr::FrontendServices> services_;
     std::vector<u8> race_bytes_;
     std::optional<xtr::ProgramImage> race_image_;
@@ -6548,7 +6533,7 @@ int main(int argc, char** argv) {
     } catch (const FatalError& error) {
         std::fprintf(stderr, "%s at $%08x\n", error.reason, error.address);
         retain_crash_report(save, frontend.get(), error.reason, error.address);
-    } catch (const GuestFault& fault) {
+    } catch (const MemoryFault& fault) {
         std::fprintf(stderr, "Unexpected FrontEnd memory access at $%08x\n", fault.address);
         retain_crash_report(save, frontend.get(), fault.read ? "Invalid guest read" : "Invalid guest write", fault.address);
     } catch (const std::exception& error) {

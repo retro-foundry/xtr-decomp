@@ -5,14 +5,14 @@
 #include "race_sfx.h"
 
 namespace xtr {
-inline bool clear_race_notice_strip(M68kState& cpu, XtrEffectMemory memory) {
+inline bool clear_race_notice_strip(CallbackFrame& cpu, XtrEffectMemory memory) {
     if (!xtr_clear_race_notice_strip(memory, static_cast<u16>(cpu.d[7]))) return false;
     cpu.x = 0; // Rows minus two cannot borrow for a live strip.
     sem::logic_flags32(cpu, 0);
     return true;
 }
 
-inline bool update_race_edge_markers(M68kState& cpu, XtrEffectMemory memory) {
+inline bool update_race_edge_markers(CallbackFrame& cpu, XtrEffectMemory memory) {
     XtrRaceEdges edges{};
     if (!xtr_update_race_edge_markers(memory, static_cast<u16>(cpu.d[4]), &edges))
         return false;
@@ -28,7 +28,7 @@ inline bool update_race_edge_markers(M68kState& cpu, XtrEffectMemory memory) {
     return true;
 }
 
-inline bool finish_arena(M68kState& cpu, XtrEffectMemory memory, bool& completed) {
+inline bool finish_arena(CallbackFrame& cpu, XtrEffectMemory memory, bool& completed) {
     XtrArenaFinish finish{};
     if (!xtr_finish_arena(memory, &finish)) return false;
     completed = finish.finished;
@@ -37,13 +37,13 @@ inline bool finish_arena(M68kState& cpu, XtrEffectMemory memory, bool& completed
     return true;
 }
 
-inline void queue_race_notice(M68kState& cpu, XtrEffectMemory memory) {
+inline void queue_race_notice(CallbackFrame& cpu, XtrEffectMemory memory) {
     if (xtr_queue_race_notice(memory)) sem::logic_flags32(cpu, 0);
     else cpu.z = 1; // Disabled BTST changes only Z.
 }
 
 template<class Call, class Notice>
-void settle_arena_hit(M68kState& cpu, XtrEffectMemory memory, const XtrArenaAward& award,
+void settle_arena_hit(CallbackFrame& cpu, XtrEffectMemory memory, const XtrArenaAward& award,
                       u32 finish_return, Call call, Notice notice) {
     switch (award.credit) {
     case XTR_CREDIT_REGULAR_RACE:
@@ -81,7 +81,7 @@ void settle_arena_hit(M68kState& cpu, XtrEffectMemory memory, const XtrArenaAwar
 }
 
 template<class Call, class Notice = decltype(&queue_race_notice)>
-void credit_arena_car_contact(M68kState& cpu, XtrEffectMemory memory, bool self_higher, Call call,
+void credit_arena_car_contact(CallbackFrame& cpu, XtrEffectMemory memory, bool self_higher, Call call,
                              Notice notice = queue_race_notice) {
     const auto owner = cpu.a[self_higher ? 4 : 1], victim = cpu.a[self_higher ? 1 : 4];
     const auto award = xtr_award_arena_hit(memory, owner, victim);

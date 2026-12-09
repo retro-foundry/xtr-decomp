@@ -1,19 +1,18 @@
 #pragma once
 
-#include "amiga_recomp/fragment_68020.hpp"
-#include "amiga_recomp/semantics.hpp"
+#include "native_callback.hpp"
 #include "menu_driver.h"
 
 namespace xtr {
-constexpr arecomp::u32 driver_open_entry = 0x86fe16;
-constexpr arecomp::u32 driver_leave_entry = 0x870186;
-constexpr arecomp::u32 driver_modal_entry = 0x8701ca;
-constexpr arecomp::u32 driver_poll_entry = 0x870260;
-constexpr arecomp::u32 driver_computer_entry = 0x8706d2;
-constexpr arecomp::u32 driver_start_grid_entry = 0x8738b8, driver_start_grid_return = 0x873928;
+constexpr abi::u32 driver_open_entry = 0x86fe16;
+constexpr abi::u32 driver_leave_entry = 0x870186;
+constexpr abi::u32 driver_modal_entry = 0x8701ca;
+constexpr abi::u32 driver_poll_entry = 0x870260;
+constexpr abi::u32 driver_computer_entry = 0x8706d2;
+constexpr abi::u32 driver_start_grid_entry = 0x8738b8, driver_start_grid_return = 0x873928;
 
-inline XtrPlayerCountAction select_player_count(arecomp::M68kState& cpu, XtrMenuMemory memory, arecomp::u16 count) {
-    using namespace arecomp;
+inline XtrPlayerCountAction select_player_count(abi::CallbackFrame& cpu, XtrMenuMemory memory, abi::u16 count) {
+    using namespace abi;
     const auto action = xtr_select_player_count(memory, count);
     if (action == XTR_PLAYERS_IGNORE_ADJUSTMENT) {
         const auto* p = memory.span(memory.context, 0x876a76, 2);
@@ -29,8 +28,8 @@ inline XtrPlayerCountAction select_player_count(arecomp::M68kState& cpu, XtrMenu
     return action;
 }
 
-inline bool start_driver_grid(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMenuMemory memory) {
-    using namespace arecomp;
+inline bool start_driver_grid(abi::CallbackIO& rt, abi::CallbackFrame& cpu, XtrMenuMemory memory) {
+    using namespace abi;
     XtrStartingGrid grid;
     if (!xtr_seed_starting_grid(memory, &grid)) return false;
     const auto set_word = [&](unsigned reg, u16 value) {
@@ -47,21 +46,21 @@ inline bool start_driver_grid(arecomp::Runtime& rt, arecomp::M68kState& cpu, Xtr
     cpu.d[5] = (cpu.d[5] & 0xffffff00u) | grid.engine_override;
     cpu.a[0] = XTR_DRIVER_SETTINGS;
     cpu.a[1] = grid.begin_mode;
-    push_ram32_68020(rt, cpu, driver_start_grid_return);
+    push_data32(rt, cpu, driver_start_grid_return);
     cpu.pc = cpu.a[1];
     return true;
 }
 
-inline void finish_computer_driver_list(arecomp::M68kState& cpu, arecomp::u32 end) {
-    using namespace arecomp;
+inline void finish_computer_driver_list(abi::CallbackFrame& cpu, abi::u32 end) {
+    using namespace abi;
     cpu.a[0] = end;
     cpu.a[1] = XTR_DRIVER_TAKEN + XTR_DRIVER_COUNT;
     cpu.d[0] |= 0xffffu;
     cpu.d[1] = sem::add<32>(cpu, 7, 1);
 }
 
-inline bool poll_driver_menu(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMenuMemory memory) {
-    using namespace arecomp;
+inline bool poll_driver_menu(abi::CallbackIO& rt, abi::CallbackFrame& cpu, XtrMenuMemory memory) {
+    using namespace abi;
     XtrDriverPoll poll;
     if (!xtr_poll_drivers(memory, &poll)) return false;
     sem::logic_flags16(cpu, poll.cooldown);
@@ -111,14 +110,14 @@ inline bool poll_driver_menu(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrM
     return true;
 }
 
-inline bool driver_menu_yield(arecomp::u32 pc) {
+inline bool driver_menu_yield(abi::u32 pc) {
     return pc == 0x8701de || pc == 0x870218 || pc == 0x870232;
 }
 
-inline bool run_driver_menu(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMenuMemory memory) {
-    using namespace arecomp;
+inline bool run_driver_menu(abi::CallbackIO& rt, abi::CallbackFrame& cpu, XtrMenuMemory memory) {
+    using namespace abi;
     const auto call = [&](u32 target, u32 resume) {
-        push_ram32_68020(rt, cpu, resume);
+        push_data32(rt, cpu, resume);
         cpu.pc = target;
     };
     const auto leave = [&](u32 resume) {
@@ -175,7 +174,7 @@ inline bool run_driver_menu(arecomp::Runtime& rt, arecomp::M68kState& cpu, XtrMe
         leave(0x87025e);
         return true;
     case 0x8701f0: case 0x870212: case 0x870230: case 0x87025e:
-        cpu.pc = pop_ram32_68020(rt, cpu);
+        cpu.pc = pop_data32(rt, cpu);
         return true;
     default: return false;
     }
