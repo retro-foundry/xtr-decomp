@@ -320,6 +320,12 @@ spans = [{start = 0x91cc2c, end = 0x91cc64}]
 entries = [0x91cc2c, 0x91cc54]
 
 [[lift]]
+name = "course palette setup and timed RGB animation"
+source = "src/race_palette.c"
+spans = [{start = 0x91968e, end = 0x91974c}, {start = 0x91dbf6, end = 0x91dcee}]
+entries = [0x91dbf6]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

@@ -514,6 +514,12 @@ Pause still advances sound and redraws without advancing the race
 clock. Individual game rules and the legacy link exchange still
 include translated routines.
 
+Course palettes now animate in C directly in the SDL RGB palette.
+Both authored range formats retain their original countdown,
+rotation order and repeated-entry overwrite behavior. The initial
+nibble tables are still built for the legacy display-list consumers,
+but the live palette updates do not use them.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,

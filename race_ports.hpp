@@ -21,7 +21,8 @@ inline bool race_port(arecomp::Runtime& rt, arecomp::M68kState& cpu,
     switch (cpu.pc) {
     case 0x91dc80:
     case 0x91dcc8: {
-        // Turn the original RGB nibble pairs into a native palette entry.
+        // The seeded diagnostic still runs the original rotation loop.
+        // The live port animates packed RGB directly.
         const u16 offset = static_cast<u16>(cpu.d[6]);
         if (offset < 0x180 || offset >= 0x1c0 || (offset & 1))
             throw FatalError{"invalid XTR palette animation entry", cpu.pc};

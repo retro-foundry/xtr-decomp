@@ -56,11 +56,14 @@ def main():
     parser.add_argument('--require-projection', action='store_true', help='Compare road projection tables and dirty rows')
     parser.add_argument('--require-race-setup', action='store_true', help='Compare Race startup rules and car state')
     parser.add_argument('--require-race-fields', action='store_true', help='Compare live Race state for every sampled field')
+    parser.add_argument('--require-palette-motion', action='store_true', help='Require visible palette animation in the window')
     parser.add_argument('--race-starts', type=int, help='Require this many matched Race starts')
     parser.add_argument('--race-exits', type=int, help='Require this many exits with an empty Race heap')
     parser.add_argument('--viewports', type=int, help='Require this many viewport witnesses at start or resume')
     parser.add_argument('--engine-class', type=int, choices=(0, 1, 2), help='Require this engine in all race samples')
     args = parser.parse_args()
+    if args.require_palette_motion:
+        args.require_race_fields = True
     counts = (args.race_starts, args.race_exits, args.viewports)
     if any(count is not None for count in counts):
         if any(count is not None and count < 1 for count in counts):
@@ -98,9 +101,14 @@ def main():
         if args.require_race_fields:
             fields = {name.removeprefix('road-').removesuffix('.idx') for name in hashes[0] if name.endswith('.idx')}
             witnesses = {p.stem.removeprefix('field-') for p in folders[0].glob('field-*.bin')}
-            if not fields or fields != witnesses:
+            palettes = {p.stem.removeprefix('palette-') for p in folders[0].glob('palette-*.rgb')}
+            if not fields or fields != witnesses or fields != palettes:
                 raise RuntimeError('Reference replay did not witness every sampled race field')
+            palette_versions = len({hashes[0][f'palette-{field}.rgb'] for field in fields})
+            if args.require_palette_motion and palette_versions < 2:
+                raise RuntimeError('No palette animation in the sampled race window')
             report['race_field_witnesses'] = len(witnesses)
+            report['palette_versions'] = palette_versions
         if args.require_course_index and not any(name.startswith('track-') for name in hashes[0]):
             raise RuntimeError('Reference replay did not observe a course preview')
         if args.require_course_tiles and 'race-tiles.bin' not in hashes[0]:

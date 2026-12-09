@@ -25,6 +25,7 @@
 #include "race_heap.h"
 #include "race_lifecycle.h"
 #include "race_field.h"
+#include "race_palette.h"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -435,6 +436,7 @@ public:
         save(0x912e14, 0x400); // Raw key lookup.
         save(0x90f9e8, 32); // Inactive local viewport slots.
         save(0x902348, 0x2a); // Scene aliases and object count.
+        save(0x91ef3c, 8 * 0x108); // Initial palette words used by legacy display lists.
         save(0x902372, 8 * 0x1e8); // Car dust buffers before driving.
         save(0x9047e8, 2); // Last active course object.
         const auto track = runtime_.read32(0x8e1fa2);
@@ -517,7 +519,20 @@ public:
         save(0x902356, 2); // Selected field-effect word.
         save(0x90fa08, 18); // Timed notices and finish rollout.
         save(0x9202b0, 0x58); // Field sound scheduler state.
+        const auto course = runtime_.read32(0x8e1fa2);
+        const auto ranges = runtime_.read16(course + 0xa4);
+        for (unsigned i = 0; i < ranges; ++i)
+            save(runtime_.read32(course + 0x84 + 4u * i), runtime_.read32(course + 0x17a + 4u * i));
         if (!out) throw std::runtime_error("Could not write XTR field witness " + path.string());
+    }
+
+    void save_race_palette_witness(const fs::path& path) {
+        std::ofstream out(path, std::ios::binary);
+        for (const auto colour : race_palette_) {
+            const char rgb[]{static_cast<char>(colour >> 16), static_cast<char>(colour >> 8), static_cast<char>(colour)};
+            out.write(rgb, sizeof rgb);
+        }
+        if (!out) throw std::runtime_error("Could not write XTR palette witness " + path.string());
     }
 
 private:
@@ -986,10 +1001,36 @@ private:
         }
         for (unsigned i = 0; i < rules.total; ++i)
             runtime_.write16(0x8e1efa + 4 * i, runtime_.read16(0x8e1eda + 2 * i) + 1u);
-        // The palette stage still consumes these two register aliases.
         cpu_.a[4] = 0x8e16da;
         cpu_.a[5] = track;
-        cpu_.pc = 0x91968e;
+        initialize_course_palette(track);
+        cpu_.pc = 0x91974c;
+    }
+
+    void initialize_course_palette(u32 track) {
+        constexpr u32 sprite_bank = 0x91f570, course_bank = 0x91ef3c, stride = 0x108;
+        const auto colours = runtime_.read32(track + 0x78);
+        runtime_.write32(colours, 0); // Original reserved black entry.
+        XtrPaletteWords words{};
+        for (unsigned bank = 0; bank < 8; ++bank) {
+            const auto table = bank < 2 ? sprite_bank + bank * stride : course_bank + (bank - 2) * stride;
+            for (unsigned i = 0; i < XTR_COURSE_PALETTE_SIZE; ++i) {
+                words = xtr_split_course_rgb(runtime_.read32(colours + 4u * (bank * XTR_COURSE_PALETTE_SIZE + i)));
+                runtime_.write16(table + 4u * i, words.high);
+                runtime_.write16(table + 0x84 + 4u * i, words.low);
+            }
+        }
+        // Retain the palette setup's register handoff to the next stage.
+        cpu_.a[0] = colours + 1024;
+        cpu_.a[1] = course_bank + 6 * stride;
+        cpu_.a[2] = cpu_.a[1] - 4;
+        cpu_.d[0] = words.high & 0xf00u;
+        cpu_.d[1] = words.low & 0xf00u;
+        cpu_.d[2] = words.low;
+        cpu_.d[6] |= 0xffffu;
+        cpu_.d[7] |= 0xffffu;
+        cpu_.x = false;
+        sem::logic_flags16(cpu_, words.low);
     }
 
     void write_start_pose(u32 car, XtrGridPlacement pose) {
@@ -1919,6 +1960,26 @@ private:
         }
     }
 
+    void animate_course_palette() {
+        const auto course = runtime_.read32(0x8e1fa2);
+        const auto count = runtime_.read16(course + 0xa4);
+        if (count > 8)
+            throw FatalError{"invalid XTR course palette range count", course + 0xa4};
+        if (count) {
+            const auto source = runtime_.read32(course + 0x78) + 4u * XTR_COURSE_PALETTE_FIRST;
+            const auto* authored = track_memory(source, XTR_COURSE_PALETTE_SIZE * 4);
+            for (unsigned i = 0; i < count; ++i) {
+                const auto range = runtime_.read32(course + 0x84 + 4u * i);
+                const auto bytes = runtime_.read32(course + 0x17a + 4u * i);
+                if (xtr_course_palette_tick(track_memory(range, bytes), bytes, authored,
+                                           race_palette_.data() + XTR_COURSE_PALETTE_FIRST) == XTR_PALETTE_INVALID)
+                    throw FatalError{"invalid XTR course palette animation range", range};
+            }
+        }
+        // The next legacy stage still receives the display base in A6.
+        cpu_.a[6] = 0xdff000;
+    }
+
     void update_race_simulation() {
         const auto paused = runtime_.read16(0x8e151c);
         const bool playing = paused != 1;
@@ -1937,7 +1998,7 @@ private:
             sem::cmp16(cpu_, phase, 0xfffd);
             if (phase != 0xfffd)
                 race_phase(0x91c726, 0x91d16c);
-            race_phase(0x91dbf6, 0x91d170); // Course animation.
+            animate_course_palette();
             race_phase(0x91ddf2, 0x91d174); // HUD state.
             tick_race_notice_timer();
 
@@ -4012,6 +4073,10 @@ private:
         case 0x91c726:
             tick_countdown();
             return true;
+        case 0x91dbf6:
+            animate_course_palette();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x9166e8:
             tick_launch_boost();
             return true;
@@ -4637,8 +4702,10 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                 }
                 if (capture_projection)
                     frontend.save_projection_witness(output / ("projection-" + std::to_string(field) + ".bin"));
-                if (capture_fields)
+                if (capture_fields) {
                     frontend.save_race_field_witness(output / ("field-" + std::to_string(field) + ".bin"));
+                    frontend.save_race_palette_witness(output / ("palette-" + std::to_string(field) + ".rgb"));
+                }
                 frontend.save_race_frame(output / ("road-" + std::to_string(field) + ".idx"));
                 frontend.save_race_telemetry(output / ("race-" + std::to_string(field) + ".json"));
             } else {
