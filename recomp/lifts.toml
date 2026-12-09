@@ -376,6 +376,15 @@ spans = [{start = 0x91505e, end = 0x91520c}, {start = 0x915210, end = 0x915224}]
 entries = [0x91505e, 0x9151f0, 0x915210]
 
 [[lift]]
+name = "pickup roll and Fire selection, timed items and volleys"
+source = "src/race_items.c"
+spans = [{start = 0x915646, end = 0x9156e6}, {start = 0x9157da, end = 0x9158f6},
+         {start = 0x915c3e, end = 0x915df8}, {start = 0x91601c, end = 0x9161e2},
+         {start = 0x916246, end = 0x9162d8}]
+entries = [0x915646, 0x9157da, 0x915c3e, 0x915d36, 0x91601c, 0x91603e, 0x916082,
+           0x9160c0, 0x9160f0, 0x916130, 0x916162, 0x9161be, 0x916246]
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

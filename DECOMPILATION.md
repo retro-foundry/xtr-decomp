@@ -36,15 +36,25 @@ directly in the chunky HUD. The atlas contains both original icon banks.
 The held slot selects the icon while rolling and when ready. After use,
 the original field phase controls the activated icon's blink.
 
-Projectile scheduling, initial sprite and slot allocation, movement,
-expiry and moving ballistic landings use C. The item activation
-dispatcher and collision responses still run statically translated.
-The arena impact route can also call the existing native standings sort.
+The pickup roll, Fire dispatch and several activation arms use C in
+`src/race_items.c`. These include timed effects 5, 6 and 8, the jump
+and held marker, and the 4-way, 3-shot and ballistic volleys. A volley
+retains shots already fired if the next primary sprite reservation fails.
+The other activation arms and collision responses still run statically
+translated. The arena impact route can call the existing native standings
+sort.
 Verification matched the held icon's visible
 pixels against the original and exercised pickups on Road Circuit,
 Tropical Islands and Floating City, and a Season Race boost.
 
-The guided and ballistic paths in `src/race_effects.c` use the authored
+The original-code item test matched 2,640 selection steps and 720
+activation steps, including repeated draws, partial volleys and
+capacity refusals. Road pickup, Season boost and Cup protection
+windows matched 5,057, 3,609 and 1,849 artifacts with PCM.
+
+Projectile scheduling, sprite and slot allocation, movement, expiry
+and moving ballistic landings also use C. The guided and ballistic
+paths in `src/race_effects.c` use the authored
 vectors and bearing table. Homing kind 3 uses the target car's fixed
 coordinates for steering and warning cadence. Kinds 2 and 12 track
 closest approach to a course waypoint, with a separate gameplay random

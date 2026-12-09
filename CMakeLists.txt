@@ -11,7 +11,7 @@ set(XTR_FRONTEND_INIT_FRAGMENT_DIR "" CACHE PATH "Generated live FrontEnd initia
 set(XTR_FRONTEND_INIT_CONTRACT_DIR "" CACHE PATH "Cold FrontEnd initialization contract files")
 set(XTR_FRONTEND_ROUTE_FRAGMENT_DIR "" CACHE PATH "Generated title and menus fragment")
 set(XTR_FRONTEND_ROUTE_CONTRACT_DIR "" CACHE PATH "Original FrontEnd route contract files")
-set(XTR_PROJECTILE_ORACLE_DIR "" CACHE PATH "Original projectile test fragment")
+set(XTR_RACE_RULES_ORACLE_DIR "" CACHE PATH "Original race effects and item test fragment")
 option(XTR_WITH_SDL "Build the standalone SDL windows" ON)
 option(XTR_BUILD_TESTS "Build unit tests for the lifted XTR C code" OFF)
 set(ARECOMP_ENABLE_INTERPRETER OFF CACHE BOOL "" FORCE)
@@ -28,7 +28,7 @@ add_library(xtr_race_rules STATIC
     src/race_projection.c src/race_raster.c src/race_scene.c src/race_sprite.c
     src/race_sprite_view.c src/race_sprite_art.c src/race_standings.c src/race_checkpoints.c
     src/race_results.c src/race_export.c src/race_setup.c src/race_heap.c src/race_lifecycle.c src/race_field.c
-    src/race_palette.c src/race_object_motion.c src/race_effects.c src/race_projectile_pool.c)
+    src/race_palette.c src/race_object_motion.c src/race_effects.c src/race_projectile_pool.c src/race_items.c)
 target_compile_features(xtr_race_rules PUBLIC c_std_11)
 target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c
@@ -142,15 +142,19 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_race_effects_test tests/race_effects.c)
   target_link_libraries(xtr_race_effects_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_effects COMMAND xtr_race_effects_test)
-  if(XTR_PROJECTILE_ORACLE_DIR)
-    include("${XTR_PROJECTILE_ORACLE_DIR}/generated/sources.cmake")
-    add_executable(xtr_projectile_oracle_test tests/projectile_oracle.cpp ${ARECOMP_FRAGMENT_SOURCES})
-    target_compile_features(xtr_projectile_oracle_test PRIVATE cxx_std_20)
-    target_include_directories(xtr_projectile_oracle_test PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}" "${XTR_PROJECTILE_ORACLE_DIR}/generated")
-    target_link_libraries(xtr_projectile_oracle_test PRIVATE amiga_recomp::runtime xtr_race_rules)
-    add_test(NAME xtr_projectile_oracle COMMAND xtr_projectile_oracle_test
-      "${CMAKE_CURRENT_SOURCE_DIR}/data/Race.xtrp")
+  if(XTR_RACE_RULES_ORACLE_DIR)
+    include("${XTR_RACE_RULES_ORACLE_DIR}/generated/sources.cmake")
+    add_library(xtr_race_rules_oracle OBJECT ${ARECOMP_FRAGMENT_SOURCES})
+    target_compile_features(xtr_race_rules_oracle PUBLIC cxx_std_20)
+    target_include_directories(xtr_race_rules_oracle PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}" "${XTR_RACE_RULES_ORACLE_DIR}/generated")
+    target_link_libraries(xtr_race_rules_oracle PUBLIC amiga_recomp::runtime xtr_race_rules)
+    foreach(oracle_test projectile item)
+      add_executable(xtr_${oracle_test}_oracle_test tests/${oracle_test}_oracle.cpp)
+      target_link_libraries(xtr_${oracle_test}_oracle_test PRIVATE xtr_race_rules_oracle)
+      add_test(NAME xtr_${oracle_test}_oracle COMMAND xtr_${oracle_test}_oracle_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/data/Race.xtrp")
+    endforeach()
   endif()
   add_executable(xtr_track_picker_test tests/track_picker.c)
   target_link_libraries(xtr_track_picker_test PRIVATE xtr_menu_rules)

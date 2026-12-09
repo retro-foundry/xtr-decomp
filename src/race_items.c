@@ -1,0 +1,279 @@
+#include "race_items.h"
+#include "race_random.h"
+
+enum {
+    CAR_MODE = 4, CAR_MODE_HEIGHT = 6, CAR_Y_VELOCITY = 8, CAR_BOUNCE = 10,
+    CAR_STATE = 0x20, CAR_TIMER = 0x22, CAR_ROLLS = 0x24, CAR_FINAL_ROLL = 0x26,
+    CAR_ITEM = 0x2c, CAR_ID = 0x32, CAR_HANDLING = 0x40, CAR_SPEED = 0x64, CAR_CUE = 0xb4,
+    CAR_DECK = 0xba, CAR_BYTES = 0xbe, CAR_BASE = 0x8e16da, CAR_STRIDE = 0xe2,
+    ROLL_TABLE = 0x903afa, ITEM_DISPATCH = 0x9161e2, DECK_SIZE = 39, ITEM_STATES = 25,
+    GAME_RNG = 0x91cd88, GLOBAL_CUE = 0x9202b0, FIELD = 0x8e14b6,
+    MARKER_OWNER = 0x903b1a, MARKER_CLOCK = 0x903b1c,
+    ITEM_ROLLING = 22, ITEM_BLINKING = 24,
+    SHOT_SPEED = 8, SHOT_HEADING = 10, SHOT_Y_VELOCITY = 12, SHOT_Y = 24, SHOT_LIFE = 28,
+    SPRITE_KIND = 0, SPRITE_HEIGHT = 6, SPRITE_ART = 8, SPRITE_PROJECTILE = 12,
+};
+
+static uint16_t word(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+}
+
+static uint32_t longword(const uint8_t *p)
+{
+    return (uint32_t)word(p) << 16 | word(p + 2);
+}
+
+static void set_word(uint8_t *p, uint16_t value)
+{
+    p[0] = (uint8_t)(value >> 8);
+    p[1] = (uint8_t)value;
+}
+
+static void set_long(uint8_t *p, uint32_t value)
+{
+    set_word(p, (uint16_t)(value >> 16));
+    set_word(p + 2, (uint16_t)value);
+}
+
+static uint8_t *span(XtrEffectMemory memory, uint32_t address, uint32_t bytes)
+{
+    return memory.memory(memory.context, address, bytes);
+}
+
+static bool pick_item(XtrEffectMemory memory, const uint8_t *car, bool reject_current, XtrItemSelection *result)
+{
+    result->table = longword(car + CAR_DECK);
+    const uint8_t *deck = span(memory, result->table, DECK_SIZE);
+    uint8_t *rng = span(memory, GAME_RNG, 4);
+    uint32_t seed = longword(rng);
+    const uint16_t current = word(car + CAR_ITEM);
+    if (reject_current) {
+        unsigned i = 0;
+        while (i < DECK_SIZE && current == deck[i]) ++i;
+        if (i == DECK_SIZE) return false;
+    }
+    do {
+        result->draw = xtr_race_random(&seed, DECK_SIZE);
+        result->item = deck[result->draw];
+    } while (reject_current && result->item == current);
+    set_long(rng, seed);
+    return true;
+}
+
+static bool item_target(XtrEffectMemory memory, uint16_t item, XtrItemSelection *result)
+{
+    if (item >= ITEM_STATES) return false;
+    result->dispatch = longword(span(memory, ITEM_DISPATCH + 4u * item, 4));
+    return result->dispatch != 0;
+}
+
+bool xtr_tick_race_item(XtrEffectMemory memory, uint32_t address, bool forced, uint8_t controls,
+                        XtrItemSelection *result)
+{
+    /* Normal driving permits Fire. The forced-motion path uses the same
+     * roll and blink clocks but resumes motion without testing Fire. */
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    const uint16_t state = word(car + CAR_STATE);
+    *result = (XtrItemSelection){.state = state};
+    if (state != ITEM_BLINKING && state != ITEM_ROLLING) {
+        if (!forced && state && !(state & 0x8000u)) {
+            result->step = XTR_ITEM_BUTTON;
+            if (controls & 0x30u) return item_target(memory, state, result);
+        }
+        return true;
+    }
+
+    result->timer = word(car + CAR_TIMER);
+    const uint16_t time = (uint16_t)(result->timer - 1u);
+    set_word(car + CAR_TIMER, time);
+    if (state == ITEM_BLINKING) {
+        result->step = XTR_ITEM_BLINK;
+        if (time & 0x8000u) {
+            set_word(car + CAR_STATE, 0);
+            set_word(car + CAR_ITEM, 0);
+            result->step = XTR_ITEM_CLEAR;
+        }
+        return true;
+    }
+    result->step = XTR_ITEM_WAIT;
+    if (!(time & 0x8000u)) return true;
+
+    if (!pick_item(memory, car, true, result)) return false;
+    set_word(car + CAR_ITEM, result->item);
+    result->rolls = word(car + CAR_ROLLS);
+    car[CAR_CUE] = 9;
+    const int32_t index = result->rolls & 0x8000u ? (int32_t)result->rolls - 65536 : result->rolls;
+    set_word(car + CAR_TIMER, word(span(memory, ROLL_TABLE + (uint32_t)(2 * index), 2)));
+    const uint16_t rolls = (uint16_t)(result->rolls - 1u);
+    set_word(car + CAR_ROLLS, rolls);
+    result->step = XTR_ITEM_ROLL;
+    if (!rolls || result->rolls == 0x8000u) {
+        result->step = XTR_ITEM_STAGE;
+        set_word(car + CAR_TIMER, 15);
+        set_word(car + CAR_FINAL_ROLL, result->item);
+    } else if (rolls & 0x8000u) {
+        result->step = XTR_ITEM_HELD;
+        const uint16_t held = word(car + CAR_FINAL_ROLL);
+        set_word(car + CAR_STATE, held);
+        set_word(car + CAR_ITEM, held);
+        car[CAR_CUE] = 0;
+    }
+    return true;
+}
+
+bool xtr_redraw_race_item(XtrEffectMemory memory, uint32_t address, XtrItemSelection *result)
+{
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    *result = (XtrItemSelection){.step = XTR_ITEM_REDRAW};
+    if (!pick_item(memory, car, false, result)) return false;
+    set_word(car + CAR_STATE, result->item);
+    set_word(car + CAR_ITEM, result->item);
+    return item_target(memory, result->item, result);
+}
+
+static void consume_item(uint8_t *car, unsigned item)
+{
+    set_word(car + CAR_STATE, ITEM_BLINKING);
+    set_word(car + CAR_TIMER, 125);
+    set_word(car + CAR_ITEM, (uint16_t)(0u - item));
+}
+
+bool xtr_fire_item_volley(XtrEffectMemory memory, uint32_t address, unsigned item, XtrItemVolley *volley)
+{
+    /* The 4-way and wide volleys stop on the first refusal, keeping shots
+     * already fired. Item 20 shares the single-shot art but remains held. */
+    static const uint16_t quadrant[] = {0, 180, 360, 540};
+    static const uint16_t spread[] = {0, 40, 680};
+    const bool repeating = item == 20;
+    const bool ballistic = item == 19;
+    const uint16_t kind = ballistic ? 13 : 7;
+    const uint8_t cue = ballistic ? 16 : 13;
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    *volley = (XtrItemVolley){0};
+    if (repeating) {
+        const uint32_t field = longword(span(memory, FIELD, 4));
+        const uint32_t previous = longword(car + CAR_TIMER);
+        volley->field = field;
+        volley->last_shot = previous;
+        if (((field - previous) ^ 0x80000000u) <= (50u ^ 0x80000000u))
+            return true;
+        set_long(car + CAR_TIMER, field);
+    }
+    car[CAR_CUE] = cue;
+    *span(memory, GLOBAL_CUE, 1) = cue;
+    const unsigned count = repeating ? 1 : item == 7 ? 4 : 3;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!xtr_launch_projectile_sprite(memory, address, true, &volley->launch)) return false;
+        if (volley->launch.full) {
+            volley->refused = true;
+            return true;
+        }
+        if (i == 0 && !repeating) consume_item(car, item);
+        if (!xtr_allocate_projectile(memory, address, volley->launch.sprite, kind, volley->launch.heading,
+                                     &volley->allocation))
+            return false;
+        volley->completed = volley->launch;
+        uint8_t *shot = span(memory, volley->allocation.slot, XTR_PROJECTILE_BYTES);
+        uint8_t *sprite = span(memory, volley->launch.sprite, XTR_EFFECT_OBJECT_BYTES);
+        set_long(sprite + SPRITE_PROJECTILE, volley->allocation.slot);
+        set_word(sprite + SPRITE_KIND, kind);
+        set_word(shot + SHOT_LIFE, ballistic ? 30000 : 400);
+        set_word(sprite + SPRITE_HEIGHT, ballistic ? 20 : 18);
+        set_long(sprite + SPRITE_ART, ballistic ? 0x9053c2 : 0x90756a);
+        if (ballistic) {
+            const uint16_t speed = word(car + CAR_SPEED);
+            const uint16_t scaled = (uint16_t)((speed >> 6) | ((speed & 0x8000u) ? 0xfc00u : 0));
+            volley->shot_speed = (uint16_t)(scaled + 25u);
+            set_word(shot + SHOT_Y_VELOCITY, 560);
+            set_word(shot + SHOT_Y, 2560);
+            set_word(shot + SHOT_SPEED, volley->shot_speed);
+        }
+        volley->heading_before = volley->launch.heading;
+        volley->heading_offset = item == 7 ? quadrant[i] : spread[i];
+        const uint16_t turned = (uint16_t)(volley->heading_before - volley->heading_offset);
+        volley->wrapped = (turned & 0x8000u) != 0;
+        volley->heading_after = volley->wrapped ? (uint16_t)(turned + 720u) : turned;
+        if (volley->heading_offset) set_word(shot + SHOT_HEADING, volley->heading_after);
+        ++volley->fired;
+    }
+    return true;
+}
+
+bool xtr_start_timed_item(XtrEffectMemory memory, uint32_t address, uint32_t sprite,
+                          uint16_t heading, unsigned item, XtrTimedItem *effect)
+{
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    set_word(car + CAR_ITEM, (uint16_t)(0u - item));
+    if (!xtr_allocate_projectile(memory, address, sprite, (uint16_t)item, heading, &effect->allocation))
+        return false;
+    uint8_t *shot = span(memory, effect->allocation.slot, XTR_PROJECTILE_BYTES);
+    car[CAR_CUE] = item == 6 ? 17 : 18;
+    set_word(shot + SHOT_LIFE, item == 5 ? 350 : item == 6 ? 250 : 400);
+    if (item != 8) set_word(car + CAR_HANDLING, 5);
+    set_word(car + CAR_STATE, item == 5 ? 23 : item == 6 ? 21 : 20);
+    if (item == 6) {
+        effect->speed = (word(car + CAR_SPEED) & 0x8000u) ? 0xec00 : 0x1400;
+        set_word(car + CAR_SPEED, effect->speed);
+    } else {
+        effect->field = longword(span(memory, FIELD, 4));
+        set_long(car + CAR_TIMER, effect->field - (item == 8 ? 20u : 0u));
+    }
+    return true;
+}
+
+static void set_jump_motion(uint8_t *car)
+{
+    set_word(car + CAR_MODE, 12);
+    set_word(car + CAR_MODE_HEIGHT, 0);
+    set_word(car + CAR_Y_VELOCITY, 660);
+    set_word(car + CAR_BOUNCE, 0);
+}
+
+void xtr_start_item_jump(XtrEffectMemory memory, uint32_t address)
+{
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    set_word(car + CAR_STATE, 0);
+    set_word(car + CAR_ITEM, 0);
+    set_jump_motion(car);
+}
+
+XtrItemMotion xtr_tick_item_jump(XtrEffectMemory memory, uint32_t address)
+{
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    const uint32_t field = longword(span(memory, FIELD, 4));
+    const uint32_t previous = longword(car + CAR_TIMER);
+    set_long(car + CAR_TIMER, previous + 1u);
+    XtrItemMotion motion = {.field = field, .previous = previous};
+    if (previous + 1u != field) {
+        set_long(car + CAR_TIMER, field);
+        motion.step = XTR_ITEM_MOTION_KEEP_DELTA;
+        if (word(car + CAR_MODE) != 12) {
+            set_jump_motion(car);
+            motion.step = XTR_ITEM_MOTION_RESET;
+        }
+    }
+    return motion;
+}
+
+uint16_t xtr_start_held_marker(XtrEffectMemory memory, uint32_t address)
+{
+    /* $91603e replaces the current timed marker owner, even when that
+     * owner is the same car. The old HUD state is cleared first. */
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    uint8_t *owner = span(memory, MARKER_OWNER, 2);
+    const uint16_t before = word(owner);
+    if (!(before & 0x8000u)) {
+        const uint16_t offset = (uint16_t)(CAR_STRIDE * before);
+        const int32_t index = offset & 0x8000u ? (int32_t)offset - 65536 : offset;
+        uint8_t *old = span(memory, CAR_BASE + (uint32_t)index, CAR_BYTES);
+        set_word(old + CAR_ITEM, 0);
+        set_word(old + CAR_STATE, 0);
+    }
+    car[CAR_CUE] = 18;
+    set_word(span(memory, MARKER_CLOCK, 2), 500);
+    set_word(owner, word(car + CAR_ID));
+    set_word(car + CAR_STATE, 21);
+    set_word(car + CAR_ITEM, 0xfff2);
+    return before;
+}

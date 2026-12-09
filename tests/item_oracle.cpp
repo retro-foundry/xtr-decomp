@@ -1,0 +1,227 @@
+#include "blocks.hpp"
+#include "program_image.hpp"
+#include "race_items_abi.hpp"
+#include "race_random.h"
+#include "amiga_recomp/fragment_68020.hpp"
+
+#include <array>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+using namespace arecomp;
+constexpr u32 car = 0x8e16da, deck = 0x13100, stack = 0x14000, dispatch = 0x9161e2;
+constexpr u32 seed = 0x91cd88, cue = 0x9202b0, field = 0x8e14b6, marker = 0x903b1a;
+constexpr u32 primary = 0x9032d4, shots = 0x90355a, sprite_last = 0x9047e4, shot_last = shots - 2, scratch = 0x917d82;
+
+void check(bool value, const char* message) {
+    if (!value) throw std::runtime_error(message);
+}
+
+struct Fixture {
+    GuestMemory ram;
+    Runtime runtime{ram, RuntimeConfig{.unknown_target = UnknownTargetPolicy::Fatal}};
+    const XtrEffectMemory memory{
+        &ram,
+        [](void* opaque, u32 address, u32 bytes) {
+            auto& ram = *static_cast<GuestMemory*>(opaque);
+            auto* first = ram.host_ptr(address);
+            check(first && ram.host_ptr(address + bytes - 1) == first + bytes - 1, "Noncontiguous item fixture");
+            return first;
+        },
+        0x8e2d7c, 0x908000, 0x8e38bc,
+    };
+    std::array<u32, 25> targets{};
+    std::array<u8, 32> roll_delays{};
+
+    explicit Fixture(const xtr::ProgramImage& image) {
+        ram.set_strict_unmapped(true);
+        ram.add_ram(0, 0x200000, RegionKind::Fast);
+        ram.add_ram(0x800000, 0x200000, RegionKind::Fast);
+        image.install(ram);
+        for (unsigned i = 0; i < targets.size(); ++i) targets[i] = ram.read32(dispatch + 4 * i);
+        for (unsigned i = 0; i < roll_delays.size(); ++i) roll_delays[i] = ram.read8(0x903afa + i);
+    }
+
+    void initialize(unsigned sample, unsigned sprites = 0) {
+        std::fill_n(ram.host_ptr(car), 2 * 0xe2, 0x45);
+        std::fill_n(ram.host_ptr(primary), sprite_last + 2 - primary, 0x57);
+        ram.write32(car + 0xba, deck);
+        ram.write16(car + 0x32, 0);
+        ram.write16(car + 0x64, sample % 2 ? 0xf1a2 : 0x0abd);
+        ram.write32(car + 0x6c, 0x1000ef01);
+        ram.write32(car + 0x70, 0x30008410);
+        ram.write16(car + 0x7e, 37);
+        write_ram16_68020(runtime, car + 0x5d, static_cast<u16>((sample * 143 % 720) * 4));
+        ram.write32(field, 2000);
+        ram.write32(seed, 0x4b62b32au + 11121u * sample);
+        ram.write8(cue, 0xa8);
+        ram.write32(scratch, 0x10940018);
+        ram.write32(scratch + 4, 0x3000f810);
+        ram.write32(scratch + 8, 0);
+        ram.write16(marker, sample % 3 == 0 ? 0xffff : static_cast<u16>(sample % 3 - 1));
+        for (unsigned i = 0; i < 39; ++i) {
+            const auto iroll = static_cast<u8>(sample % 2 || i > 31 ? (sample + i) % 19 + 1 : 7);
+            ram.write8(deck + i, iroll);
+        }
+        for (unsigned i = 0; i < XTR_PRIMARY_SPRITES; ++i)
+            ram.write16(primary + i * XTR_EFFECT_OBJECT_BYTES + 2, i < sprites ? 543 : 0xffff);
+        for (unsigned i = 0; i < XTR_PROJECTILE_SLOTS; ++i)
+            ram.write16(shots + i * XTR_PROJECTILE_BYTES, i < sprites ? 2 : 0);
+        check(ram.load(0x903afa, roll_delays.data(), roll_delays.size()), "Could not load original roll timing");
+        ram.write16(sprite_last, static_cast<u16>(sprites - 1));
+        ram.write16(shot_last, static_cast<u16>(sprites - 1));
+    }
+
+    void run_original(u32 entry, M68kState& cpu, bool selection) {
+        cpu.pc = entry;
+        for (unsigned i = 0; i < 4096; ++i) {
+            if (cpu.pc == xtr::item_steering || cpu.pc == xtr::item_forced_motion ||
+                (i && selection && std::ranges::find(targets, cpu.pc) != targets.end()))
+                return;
+            runtime.step_block(cpu);
+        }
+        throw std::runtime_error("Original item step exceeded its instruction bound");
+    }
+
+    bool run_native(u32 entry, M68kState& cpu) {
+        switch (entry) {
+        case 0x915646: return xtr::tick_race_item(cpu, memory, false);
+        case 0x916246: return xtr::tick_race_item(cpu, memory, true);
+        case 0x9161be: return xtr::redraw_race_item(cpu, memory);
+        case 0x915c3e: return xtr::fire_item_volley(cpu, memory, 7);
+        case 0x915d36: return xtr::fire_item_volley(cpu, memory, 16);
+        case 0x9157da: return xtr::fire_item_volley(cpu, memory, 19);
+        case 0x916162: return xtr::fire_item_volley(cpu, memory, 20);
+        case 0x9160c0: return xtr::start_timed_item(cpu, memory, 5);
+        case 0x916082: return xtr::start_timed_item(cpu, memory, 6);
+        case 0x916130: return xtr::start_timed_item(cpu, memory, 8);
+        case 0x91601c: xtr::start_item_jump(cpu, memory); return true;
+        case 0x9160f0: xtr::tick_item_jump(cpu, memory); return true;
+        case 0x91603e: xtr::start_held_marker(cpu, memory); return true;
+        default: throw std::runtime_error("Unexpected item entry");
+        }
+    }
+};
+
+void compare(Fixture& original, Fixture& native, u32 entry, unsigned sample, u16 item, u8 input, bool selection) {
+    M68kState expected{};
+    for (unsigned i = 0; i < 8; ++i) {
+        expected.d[i] = 0x8180f17bu + i * 0x110192u + sample;
+        expected.a[i] = 0x11ee00 + 4 * i;
+    }
+    expected.a[4] = car;
+    expected.a[5] = primary;
+    expected.a[7] = stack;
+    xtr::effect_word(expected.d[3], item);
+    expected.d[6] = (expected.d[6] & 0xffffff00u) | input;
+    expected.set_ccr(static_cast<u8>(sample & 31u));
+    M68kState actual = expected;
+    original.run_original(entry, expected, selection);
+    check(native.run_native(entry, actual), "Native item step rejected a valid fixture");
+    const std::array regions{
+        std::pair{primary, sprite_last + 2 - primary}, std::pair{car, 2u * 0xe2}, std::pair{scratch, 12u},
+        std::pair{seed, 4u}, std::pair{cue, 1u},
+    };
+    for (const auto [address, size] : regions)
+        for (u32 i = 0; i < size; ++i) {
+            const auto first = original.ram.read8(address + i), second = native.ram.read8(address + i);
+            if (first == second) continue;
+            std::fprintf(stderr, "Item entry %06x case %u at %06x has %02x, expected %02x\n",
+                         entry, sample, address + i, second, first);
+            throw std::runtime_error("Item RAM differs");
+        }
+    for (unsigned i = 0; i < 8; ++i) {
+        if (expected.d[i] == actual.d[i] && expected.a[i] == actual.a[i]) continue;
+        std::fprintf(stderr, "Item entry %06x case %u register %u D/A %08x/%08x, expected %08x/%08x\n",
+                     entry, sample, i, actual.d[i], actual.a[i], expected.d[i], expected.a[i]);
+        throw std::runtime_error("Item registers differ");
+    }
+    if (expected.pc != actual.pc || expected.ccr() != actual.ccr()) {
+        std::fprintf(stderr, "Item entry %06x case %u PC/CCR %06x/%02x, expected %06x/%02x\n",
+                     entry, sample, actual.pc, actual.ccr(), expected.pc, expected.ccr());
+        throw std::runtime_error("Item continuation differs");
+    }
+}
+
+void check_selection(Fixture& original, Fixture& native) {
+    unsigned sample = 0, staged = 0, held = 0, retries = 0;
+    for (const u32 entry : {0x915646u, 0x916246u, 0x9161beu})
+        for (const u16 state : {0, 1, 8, 11, 16, 20, 21, 22, 23, 24, 65535})
+            for (const u16 timer : {0, 1, 23, 0x8000})
+                for (const u16 rolls : {0, 1, 2, 15})
+                    for (const u8 key : {0, 1, 16, 32, 48}) {
+                        for (auto* fixture : {&original, &native}) {
+                            fixture->initialize(sample);
+                            fixture->ram.write16(car + 0x20, state);
+                            fixture->ram.write16(car + 0x22, timer);
+                            fixture->ram.write16(car + 0x24, rolls);
+                            fixture->ram.write16(car + 0x26, 16);
+                            fixture->ram.write16(car + 0x2c, 7);
+                        }
+                        auto single_draw = original.ram.read32(seed);
+                        xtr_race_random(&single_draw, 39);
+                        const auto old_seed = original.ram.read32(seed);
+                        compare(original, native, entry, sample++, state, key, true);
+                        const auto new_seed = original.ram.read32(seed);
+                        if (state == 22 && !timer && entry != 0x9161be) {
+                            staged += rolls == 1 && original.ram.read16(car + 0x22) == 15;
+                            held += !rolls && original.ram.read16(car + 0x20) == 16;
+                        }
+                        retries += new_seed != old_seed && new_seed != single_draw;
+                    }
+    check(staged && held && retries, "Selection cases missed a repeated draw, staging or a held item");
+    std::printf("%u selection steps matched (%u staged rolls, %u held results, %u repeated draws)\n",
+                sample, staged, held, retries);
+}
+
+void check_activation(Fixture& original, Fixture& native) {
+    unsigned sample = 0, partial = 0, refused = 0, shots_fired = 0;
+    for (const unsigned item : {5, 6, 7, 8, 10, 14, 16, 19, 20, 23})
+        for (const unsigned sprites : {0, 36, 37, 38, 39, 40})
+            for (const u32 old_clock : {1949u, 1950u, 1951u, 1999u, 2000u, 0xffffffffu})
+                for (const u16 mode : {0, 12}) {
+                    for (auto* fixture : {&original, &native}) {
+                        fixture->initialize(sample, sprites);
+                        fixture->ram.write16(car + 4, mode);
+                        fixture->ram.write16(car + 0x20, static_cast<u16>(item));
+                        fixture->ram.write16(car + 0x2c, static_cast<u16>(item));
+                        fixture->ram.write32(car + 0x22, old_clock);
+                    }
+                    compare(original, native, original.targets[item], sample++, static_cast<u16>(item), 48, false);
+                    if (item == 7 || item == 16 || item == 19) {
+                        const auto count = static_cast<u16>(original.ram.read16(shot_last) + 1u) - sprites;
+                        refused += count == 0;
+                        partial += count && count < (item == 7 ? 4 : 3);
+                        shots_fired += count;
+                    }
+                }
+    check(shots_fired && refused && partial, "Volley cases missed a successful, partial or refused shot");
+    std::printf("%u activation steps matched (%u volley shots, %u partial, %u refused)\n",
+                sample, shots_fired, partial, refused);
+}
+}
+
+int main(int argc, char** argv) {
+    try {
+        check(argc == 2, "Supply the authored Race.xtrp");
+        std::ifstream file(argv[1], std::ios::binary);
+        const std::vector<u8> bytes{std::istreambuf_iterator<char>{file}, {}};
+        const xtr::ProgramImage image(bytes);
+        Fixture original(image), native(image);
+        generated::install_blocks(original.runtime.blocks());
+        check_selection(original, native);
+        check_activation(original, native);
+        return 0;
+    } catch (const std::exception& problem) {
+        std::fprintf(stderr, "%s\n", problem.what());
+    } catch (const FatalError& problem) {
+        std::fprintf(stderr, "%s at %06x\n", problem.reason, problem.address);
+    } catch (const GuestFault& problem) {
+        std::fprintf(stderr, "Guest fault %u at %06x\n", unsigned(problem.vector), problem.address);
+    }
+    return 1;
+}

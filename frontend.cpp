@@ -29,6 +29,7 @@
 #include "race_object_motion.h"
 #include "race_effects.h"
 #include "race_projectile_abi.hpp"
+#include "race_items_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -4342,6 +4343,29 @@ private:
                 throw FatalError{"invalid XTR primary sprite boundary", cpu_.pc};
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
+        case 0x915646: case 0x916246:
+            if (!xtr::tick_race_item(cpu_, race_effect_memory(), cpu_.pc == 0x916246))
+                throw FatalError{"invalid XTR item selection", cpu_.pc};
+            return true;
+        case 0x9161be:
+            if (!xtr::redraw_race_item(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR redraw item", cpu_.pc};
+            return true;
+        case 0x915c3e: case 0x915d36: case 0x9157da: case 0x916162: {
+            const unsigned item = cpu_.pc == 0x915c3e ? 7 : cpu_.pc == 0x915d36 ? 16 : cpu_.pc == 0x9157da ? 19 : 20;
+            if (!xtr::fire_item_volley(cpu_, race_effect_memory(), item))
+                throw FatalError{"invalid XTR item volley", cpu_.pc};
+            return true;
+        }
+        case 0x9160c0: case 0x916082: case 0x916130: {
+            const unsigned item = cpu_.pc == 0x9160c0 ? 5 : cpu_.pc == 0x916082 ? 6 : 8;
+            if (!xtr::start_timed_item(cpu_, race_effect_memory(), item))
+                throw FatalError{"invalid XTR timed item", cpu_.pc};
+            return true;
+        }
+        case 0x91601c: xtr::start_item_jump(cpu_, race_effect_memory()); return true;
+        case 0x9160f0: xtr::tick_item_jump(cpu_, race_effect_memory()); return true;
+        case 0x91603e: xtr::start_held_marker(cpu_, race_effect_memory()); return true;
         case 0x9166e8:
             tick_launch_boost();
             return true;
