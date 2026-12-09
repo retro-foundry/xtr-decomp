@@ -52,6 +52,7 @@
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
+#include "sdl_run.h"
 
 #include <SDL3/SDL.h>
 #define SDL_MAIN_HANDLED
@@ -62,6 +63,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -259,12 +261,22 @@ public:
             std::printf("%u result exports, %u unfinished human drivers moved to the rear\n",
                         race_exports_, deferred_drivers_);
     }
-    xtr::RaceAudio::Field mix_race_audio() { return race_audio_.mix(ram_, race_started_); }
+    void mix_race_audio(std::int16_t* pcm) { race_audio_.mix(ram_, race_started_, pcm); }
+
+    xtr::RaceAudio::Field mix_race_audio() {
+        xtr::RaceAudio::Field pcm;
+        mix_race_audio(pcm.data());
+        return pcm;
+    }
+
+    void mix_music(std::int16_t* pcm) {
+        static_assert(xtr::RaceAudio::sample_rate == XTR_MUSIC_RATE);
+        xtr_music_mix(race_started_ ? &race_music_ : &theme_.player, pcm, XTR_RACE_PCM_SAMPLES / 2);
+    }
 
     xtr::RaceAudio::Field mix_music() {
-        static_assert(xtr::RaceAudio::sample_rate == XTR_MUSIC_RATE);
         xtr::RaceAudio::Field pcm;
-        xtr_music_mix(race_started_ ? &race_music_ : &theme_.player, pcm.data(), pcm.size() / 2);
+        mix_music(pcm.data());
         return pcm;
     }
 
@@ -2726,65 +2738,8 @@ public:
             throw sdl_error("Present chunky XTR frame");
     }
 
-    XtrInputFrame input(u8 key_edge) const { return xtr_sdl_input(view_.get(), key_edge); }
-
-    void gamepad(u32 id, bool added) { xtr_sdl_gamepad_change(view_.get(), id, added); }
-
 private:
     std::unique_ptr<XtrSdlView, decltype(&xtr_sdl_view_destroy)> view_;
-};
-
-class SdlAudio {
-public:
-    SdlAudio() {
-        initialized_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
-        if (initialized_) {
-            SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
-            const SDL_AudioSpec wanted{SDL_AUDIO_S16, 2, xtr::RaceAudio::sample_rate};
-            stream_.reset(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &wanted, nullptr, nullptr));
-        }
-        const xtr::RaceAudio::Field silence{};
-        // The convenience stream opens paused. Keep the original one-field lead.
-        if (!stream_ || !SDL_PutAudioStreamData(stream_.get(), silence.data(), sizeof(silence)) ||
-            !SDL_ResumeAudioStreamDevice(stream_.get())) {
-            std::fprintf(stderr, "XTR audio device unavailable - %s\n", SDL_GetError());
-            stream_.reset();
-        }
-    }
-    ~SdlAudio() {
-        stream_.reset(); // Also closes the device owned by the convenience stream.
-        if (initialized_) SDL_QuitSubSystem(SDL_INIT_AUDIO);
-    }
-    SdlAudio(const SdlAudio&) = delete;
-    SdlAudio& operator=(const SdlAudio&) = delete;
-
-    void tick(Frontend& frontend) {
-        if (!stream_) return;
-        const bool playing = frontend.race_started();
-        if (playing_ && !playing && !SDL_ClearAudioStream(stream_.get())) {
-            stop();
-            return;
-        }
-        playing_ = playing;
-        auto field = frontend.mix_race_audio();
-        const auto music = frontend.mix_music();
-        for (std::size_t i = 0; i < field.size(); ++i)
-            field[i] = static_cast<std::int16_t>(std::clamp(int(field[i]) + music[i], -32768, 32767));
-        const int queued = SDL_GetAudioStreamQueued(stream_.get());
-        // Bound latency even when the render loop catches up after a delay.
-        if (queued < 0 || (queued <= static_cast<int>(2 * sizeof(field)) &&
-                          !SDL_PutAudioStreamData(stream_.get(), field.data(), sizeof(field))))
-            stop();
-    }
-
-private:
-    void stop() {
-        std::fprintf(stderr, "XTR audio output stopped - %s\n", SDL_GetError());
-        stream_.reset();
-    }
-    std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)> stream_{nullptr, SDL_DestroyAudioStream};
-    bool initialized_{};
-    bool playing_{};
 };
 
 void replay(Frontend& frontend, int argc, char** argv, bool present) {
@@ -2959,39 +2914,62 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                 frontend.race_frames());
 }
 
-void play(Frontend& frontend, unsigned limit) {
-    SdlView view;
-    SdlAudio audio;
-    auto deadline = SDL_GetTicks();
+// Keep C++ game errors inside the adapter while the C loop owns SDL resources.
+struct SdlGame {
+    Frontend& frontend;
     xtr::Screen screen;
-    u8 key_edge = 0;
-    for (unsigned frames = 0; !frontend.exited() && (!limit || frames < limit);) {
-        SDL_Event event;
-        while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-                frontend.shutdown();
-                return;
-            }
-            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !key_edge)
-                key_edge = xtr_sdl_raw_key(event.key.scancode);
-            if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED)
-                view.gamepad(event.gdevice.which, event.type == SDL_EVENT_GAMEPAD_ADDED);
-        }
-        const auto now = SDL_GetTicks();
-        if (now < deadline) {
-            SDL_Delay(static_cast<Uint32>(std::min<Uint64>(deadline - now, 2)));
-            continue;
-        }
-        const auto previous_race_frame = frontend.race_frames();
-        frontend.tick(view.input(key_edge));
-        key_edge = 0;
-        audio.tick(frontend);
-        deadline = std::max(deadline + 20, now);
-        ++frames;
-        if (frontend.race_started() && !frontend.race_paused() && previous_race_frame == frontend.race_frames()) continue;
-        frontend.compose(screen);
-        view.show(screen);
+    std::exception_ptr error;
+
+    XtrSdlRunState state() const {
+        return {frontend.race_frames(), frontend.exited(), frontend.race_started(), frontend.race_paused()};
     }
+
+    template<class Fn>
+    bool call(Fn action) noexcept {
+        try {
+            action();
+            return true;
+        } catch (...) {
+            error = std::current_exception();
+            return false;
+        }
+    }
+};
+
+void play(Frontend& frontend, unsigned limit) {
+    SdlGame game{frontend, {}, {}};
+    const XtrSdlRunHooks hooks{
+        &game, game.state(),
+        [](void* context, const XtrInputFrame* input, XtrSdlRunState* state) {
+            auto& game = *static_cast<SdlGame*>(context);
+            return game.call([&] {
+                game.frontend.tick(*input);
+                *state = game.state();
+            });
+        },
+        [](void* context, std::int16_t* effects, std::int16_t* music) {
+            auto& game = *static_cast<SdlGame*>(context);
+            return game.call([&] {
+                game.frontend.mix_race_audio(effects);
+                game.frontend.mix_music(music);
+            });
+        },
+        [](void* context) -> const std::uint32_t* {
+            auto& game = *static_cast<SdlGame*>(context);
+            return game.call([&] { game.frontend.compose(game.screen); }) ? game.screen.data() : nullptr;
+        },
+        [](void* context) {
+            auto& game = *static_cast<SdlGame*>(context);
+            return game.call([&] { game.frontend.shutdown(); });
+        },
+    };
+    const auto result = xtr_sdl_run(&hooks, xtr::width, xtr::screen_height, limit);
+    if (game.error) std::rethrow_exception(game.error);
+    if (result.status == XTR_SDL_RUN_OK) return;
+    const char* reason = result.status == XTR_SDL_RUN_CREATE_ERROR ? "Create XTR display" :
+                         result.status == XTR_SDL_RUN_PRESENT_ERROR ? "Present chunky XTR frame" :
+                         "Run XTR game field";
+    throw std::runtime_error(std::string(reason) + " - " + result.detail);
 }
 
 void probe_controller(Frontend& frontend, unsigned start, unsigned end, bool present) {

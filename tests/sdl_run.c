@@ -1,0 +1,122 @@
+#include "sdl_run.h"
+#include "sdl_view.h"
+
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CHECK(test) do { if (!(test)) { \
+    fprintf(stderr, "line %d: %s (%s)\n", __LINE__, #test, SDL_GetError()); exit(1); \
+} } while (0)
+
+enum { WIDTH = 32, HEIGHT = 32 };
+enum Mode { FIELD_LIMIT, GAME_EXIT, WINDOW_CLOSE, AUDIO_FAILURE };
+
+typedef struct {
+    enum Mode mode;
+    unsigned ticks, mixed, shown, shutdown;
+    uint32_t screen[WIDTH * HEIGHT];
+    uint64_t first_tick;
+} Game;
+
+static void push_key(SDL_Scancode key, bool repeat)
+{
+    SDL_Event event = {0};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.scancode = key;
+    event.key.repeat = repeat;
+    CHECK(SDL_PushEvent(&event));
+}
+
+static bool tick(void *context, const XtrInputFrame *input, XtrSdlRunState *state)
+{
+    Game *game = context;
+    CHECK(game->ticks == game->mixed);
+    ++game->ticks;
+    if (game->ticks == 1) game->first_tick = SDL_GetTicks();
+    if (game->mode == WINDOW_CLOSE) {
+        SDL_Event event = {0};
+        event.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+        CHECK(SDL_PushEvent(&event));
+    }
+    if (game->mode != FIELD_LIMIT) {
+        state->exited = game->mode == GAME_EXIT;
+        return true;
+    }
+    switch (game->ticks) {
+    case 1:
+        CHECK(input->pressed_key == xtr_sdl_raw_key(SDL_SCANCODE_I));
+        push_key(SDL_SCANCODE_A, false);
+        break;
+    case 2:
+        CHECK(input->pressed_key == xtr_sdl_raw_key(SDL_SCANCODE_A));
+        state->racing = true;
+        state->race_frames = 1;
+        break;
+    case 3: /* Duplicate race field should not present. */
+        CHECK(input->pressed_key == 0);
+        break;
+    case 4: state->paused = true; break; /* Same race field but updated pause UI. */
+    case 5: state->racing = state->paused = false; break;
+    default: CHECK(false); break;
+    }
+    return true;
+}
+
+static bool mix(void *context, int16_t *effects, int16_t *music)
+{
+    Game *game = context;
+    CHECK(game->ticks == game->mixed + 1);
+    ++game->mixed;
+    for (unsigned i = 0; i < XTR_RACE_PCM_SAMPLES; ++i) {
+        effects[i] = i % 2 ? INT16_MAX : INT16_MIN;
+        music[i] = i % 2 ? 1 : -1;
+    }
+    return game->mode != AUDIO_FAILURE;
+}
+
+static const uint32_t *compose(void *context)
+{
+    Game *game = context;
+    CHECK(game->mixed == game->ticks);
+    CHECK(game->mode != FIELD_LIMIT || game->ticks != 3);
+    ++game->shown;
+    return game->screen;
+}
+
+static bool shutdown(void *context)
+{
+    Game *game = context;
+    ++game->shutdown;
+    return true;
+}
+
+static void exercise(enum Mode mode, unsigned shown, unsigned shutdowns)
+{
+    Game game = {0};
+    game.mode = mode;
+    const XtrSdlRunHooks hooks = {&game, {0}, tick, mix, compose, shutdown};
+    if (mode == FIELD_LIMIT) {
+        push_key(SDL_SCANCODE_Z, true); /* Repeat isn't an edge. */
+        push_key(SDL_SCANCODE_UNKNOWN, false);
+        push_key(SDL_SCANCODE_I, false);
+        push_key(SDL_SCANCODE_P, false);
+    }
+    const XtrSdlRunResult result = xtr_sdl_run(&hooks, WIDTH, HEIGHT, mode == FIELD_LIMIT ? 5 : 0);
+    CHECK(result.status == (mode == AUDIO_FAILURE ? XTR_SDL_RUN_GAME_ERROR : XTR_SDL_RUN_OK));
+    CHECK(game.ticks == (mode == FIELD_LIMIT ? 5 : 1) && game.mixed == game.ticks);
+    CHECK(game.shown == shown && game.shutdown == shutdowns);
+    CHECK(SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD) == 0);
+    if (mode == FIELD_LIMIT) CHECK(SDL_GetTicks() - game.first_tick >= 75);
+}
+
+int main(void)
+{
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+    exercise(FIELD_LIMIT, 4, 0);
+    exercise(GAME_EXIT, 1, 0);
+    exercise(WINDOW_CLOSE, 1, 1);
+    exercise(AUDIO_FAILURE, 0, 0);
+    SDL_Quit();
+    return 0;
+}

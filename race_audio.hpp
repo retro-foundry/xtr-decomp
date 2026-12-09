@@ -23,10 +23,8 @@ public:
     void reset() noexcept { xtr_race_audio_reset(&audio_); }
     void relinquish_physical(unsigned mask) noexcept { xtr_race_audio_relinquish(&audio_, mask); }
 
-    Field mix(const abi::HostStorage& memory, bool playing) {
-        Field field;
-        xtr_race_audio_mix(&audio_, &memory.native_data(), playing, field.data());
-        return field;
+    void mix(const abi::HostStorage& memory, bool playing, std::int16_t* pcm) {
+        xtr_race_audio_mix(&audio_, &memory.native_data(), playing, pcm);
     }
 
 private:
