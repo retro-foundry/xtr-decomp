@@ -1259,6 +1259,29 @@ frame. A standalone replay with all 14 copies of the raw and packed
 driver graphics omitted matched the ordinary build's six sampled
 selection and preview frames. There are 552 translated entries left.
 
+## Competition menus and phase dispatch
+
+C now selects the Cup, Season and Single Race options, applies the
+original three engine choices, and runs the menu sequence that opens
+driver selection, course browsing and the preview. It keeps the
+original negative-step roster handoff and the flag that reopens a
+picker after results. The old beam waits and copper selection writes
+are no longer linked on these paths. Existing serial-link calls are
+still separate and have not been verified end to end.
+
+The Single Race computer-opponent control and Exit no longer crash on
+missing blocks at $86efb0 and $86eff0. The cold regression starts a
+six-car race with five computer opponents after two Left presses. Its
+separate Exit route returns to the mode menu without starting a race.
+
+All 65 tests passed. The original-code oracle matched 120 choices,
+225 opponent adjustments and 280 phase continuations. The driver,
+Cup, Single Race, Season and Turbo Nutter windows matched 2,628 SDL
+replay fields including PCM. Both original opening race fields match,
+and the Single Race retry, both Season launch routes, and the local
+Death Match restart passed. The main fragment is down to 400
+translated entries.
+
 ## Still translated
 
 Parts of the FrontEnd, Race services, and legacy display paths

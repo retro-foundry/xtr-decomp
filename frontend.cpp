@@ -67,6 +67,7 @@
 #include "menu_frontend_abi.hpp"
 #include "menu_text_abi.hpp"
 #include "menu_driver_abi.hpp"
+#include "menu_competition_abi.hpp"
 #include "menu_preview.h"
 #include "post_race.h"
 #include "season_flow.h"
@@ -5199,10 +5200,13 @@ private:
                 cpu_.pc == xtr::award_fire_entry ? XTR_MENU_AWARD_FIRE : XTR_MENU_RESULTS_FIRE);
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
-        case 0x873804: cpu_.pc = 0x873818; return true;
-        case 0x87400c: cpu_.pc = 0x874020; return true;
-        case 0x87406a: cpu_.pc = 0x87407e; return true; // Enter the Single Race picker without beam or copper writes.
-        case 0x87409e: cpu_.pc = 0x8740b2; return true; // Confirm the track picker selection.
+        case xtr::competition_open: case xtr::competition_after_music: case xtr::competition_opened:
+        case xtr::competition_close: case xtr::competition_step: case xtr::competition_step_return:
+        case xtr::competition_grid_return: case xtr::competition_begin_script: case xtr::competition_drivers:
+        case xtr::competition_course_picker: case xtr::competition_preview: case xtr::competition_advance:
+            if (!xtr::run_competition(runtime_, cpu_, menu_memory()))
+                throw FatalError{"invalid competition sequence", cpu_.pc};
+            return true;
         case 0x870ee6: open_track_picker(); break;
         case 0x871018: close_track_picker(); break;
         case 0x87109e:
@@ -5667,6 +5671,19 @@ private:
                 sem::logic_flags16(cpu_, 3);
             } else sem::cmp16(cpu_, runtime_.read16(XTR_MENU_OPTION_STEP), 0);
             break;
+        case 0x86ee4c: case 0x86eea4: case 0x86eef8: case 0x86ef20: case 0x86ef48:
+        case 0x86ef88: case 0x86ee8c: case 0x86eee0: case 0x86ef70: case 0x86eff0: {
+            const auto option = cpu_.pc == 0x86ee4c ? XTR_PICK_SEASON : cpu_.pc == 0x86eea4 ? XTR_PICK_CUP :
+                                cpu_.pc == 0x86eef8 ? XTR_PICK_THREE_WHEELER :
+                                cpu_.pc == 0x86ef20 ? XTR_PICK_FUEL_INJECTION :
+                                cpu_.pc == 0x86ef48 ? XTR_PICK_TURBO_NUTTER :
+                                cpu_.pc == 0x86ef88 ? XTR_PICK_SINGLE_OPPONENTS : XTR_PICK_BACK;
+            if (xtr::apply_competition_choice(cpu_, menu_memory(), option)) call(xtr::menu_open_entry);
+            break;
+        }
+        case 0x86efb0:
+            xtr::adjust_single_opponents(cpu_, menu_memory());
+            break;
         case 0x86f04a: {
             const auto limit = xtr_adjust_arena_limit(menu_memory());
             cpu_.a[0] = menu_preferences;
@@ -5973,7 +5990,6 @@ private:
             if (!art_.buttons(static_cast<u16>(cpu_.d[0]), static_cast<u16>(cpu_.d[1])))
                 throw FatalError{"unsupported native FrontEnd button", cpu_.pc};
             break;
-        case 0x873832: cpu_.pc = 0x873846; return true; // End-of-cup frontend display reset.
         case 0x873984:
             xtr_load_season_schedule(menu_memory());
             cpu_.a[1] = runtime_.read32(XTR_SEASON_COURSE_LIST);

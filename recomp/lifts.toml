@@ -164,6 +164,17 @@ spans = [{start = 0x8738b8, end = 0x87392a}, {start = 0x8859e4, end = 0x885f62}]
 entries = [0x8738b8, 0x873928]
 
 [[lift]]
+name = "Competition selection, engine confirmation, menu phases and scripted race-mode dispatch"
+source = "src/menu_race.c"
+spans = [{start = 0x86ee4c, end = 0x86f008}, {start = 0x8737c2, end = 0x8738b8},
+         {start = 0x873fd6, end = 0x873ff2}, {start = 0x873ffe, end = 0x874030},
+         {start = 0x87405c, end = 0x8740d6}]
+entries = [0x86ee4c, 0x86ee8c, 0x86eea4, 0x86eee0, 0x86eef8, 0x86ef20, 0x86ef48, 0x86ef70,
+           0x86ef88, 0x86efb0, 0x86eff0,
+           0x8737c2, 0x8737e2, 0x8737f8, 0x873824, 0x873862, 0x873890, 0x873896,
+           0x873fd6, 0x873ffe, 0x87405c, 0x874090, 0x8740c2]
+
+[[lift]]
 name = "Race status artwork staging for sparse and full grids"
 source = "src/race_hud.c"
 spans = [{start = 0x919d54, end = 0x919e76}]
