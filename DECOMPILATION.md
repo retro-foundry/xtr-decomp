@@ -226,8 +226,8 @@ and handles steering, throttle, Fire and forced motion. A finished car
 does not receive driving controls, but the original Fire edge can request
 the result exit. The tail at `$91703a` ticks the lap clock twice per field
 for an active lap and retains the original signed rollover rule. The
-wrong-way indicator and extra-view progress pass still use their existing
-handlers.
+wrong-way indicator now also runs in C, before this clock and roster
+tail.
 
 Original-code comparisons matched 48 frame starts, 3,072 input cases and
 189 lap-clock cases. All 46 tests passed. Road Circuit, Season, Floating
@@ -263,6 +263,19 @@ and 10 full bursts through the authored allocation limits. The live
 Floating City return and manual detonation both matched frame and PCM
 output. All 46 tests and the known crash replays passed. The main fragment
 fell from 10,496 to 10,398 translated entries.
+
+`src/race_driver_notice.c` replaces the wrong-way rule at `$916ef6`.
+It uses the previous checkpoint heading, the original 200–520 heading
+gap, and only watches active local views on eligible courses. It keeps
+the 50-field warning delay, retries when the notice row is busy, and
+retains the 25-field clearing interval. The warning writes the same
+notice record as the existing SDL HUD and leaves other notices intact.
+
+The oracle matched 3,228 steps, with nine shows and 25 hides, including
+a timed sequence where the warning had to wait for the row to clear.
+Road Circuit, Floating City and the Cup trophy replay matched frames,
+state and PCM. All 46 tests and the three race-crash regressions passed.
+The main translated fragment fell from 10,398 to 10,320 entries.
 
 ## Throttle, braking and reverse
 

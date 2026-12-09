@@ -122,6 +122,11 @@ source = "src/race_items.c"
 spans = [{start = 0x917ddc, end = 0x917fde}]
 
 [[lift]]
+name = "wrong-way detection, timing and SDL notice record"
+source = "src/race_driver_notice.c"
+spans = [{start = 0x916ef6, end = 0x91703a}]
+
+[[lift]]
 name = "car frame loop, steering-input dispatch and elapsed lap time"
 source = "src/race_car_motion.c"
 spans = [{start = 0x915224, end = 0x9152a4}, {start = 0x91703a, end = 0x91705a},

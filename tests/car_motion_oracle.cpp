@@ -2,6 +2,7 @@
 #include "program_image.hpp"
 #include "race_car_motion_abi.hpp"
 #include "race_car_recovery_abi.hpp"
+#include "race_driver_notice_abi.hpp"
 #include "race_items_abi.hpp"
 #include "amiga_recomp/fragment_68020.hpp"
 
@@ -455,6 +456,110 @@ void check_recovery_drop(Fixture& original, Fixture& native) {
     std::printf("%u return descent steps matched (%u landings, %u shields, %u waits, %u staggered cars)\n",
                 steps, landings, shield, held, staggered);
 }
+
+constexpr u32 notice_slots = 0x90f9a8, reserved_view = 0x90fa08, notice_gates = 0x1ac00;
+constexpr u32 local_split = 0x8e1416, local_first = 0x8e1418;
+
+unsigned run_original_wrong_way(Fixture& fixture, M68kState& cpu) {
+    unsigned calls = 0;
+    for (unsigned i = 0; i < 512; ++i) {
+        if (cpu.pc == xtr::car_driver_end) return calls;
+        if (cpu.pc == 0x91ca64 || cpu.pc == 0x91cad0) {
+            // Compare the original warning logic through the existing SDL
+            // record seam. Legacy sprite-strip draws are not part of SDL.
+            const auto player = static_cast<u16>(cpu.d[7]);
+            check(player < 8, "Original wrong-way selected invalid local view");
+            const u32 slot = notice_slots + 8u * player;
+            if (cpu.pc == 0x91ca64) {
+                arecomp::sem::logic_flags16(cpu, cpu.d[4]);
+                for (unsigned reg = 4; reg <= 7; ++reg)
+                    fixture.ram.write16(slot + 2u * (reg - 4), static_cast<u16>(cpu.d[reg]));
+                calls += 1;
+            } else {
+                const auto before = fixture.ram.read16(slot);
+                arecomp::sem::logic_flags16(cpu, before);
+                if (!(before & 0x8000u)) fixture.ram.write16(slot, 0xffff);
+                calls += 2;
+            }
+            cpu.pc = fixture.runtime.pop32(cpu);
+        } else {
+            fixture.runtime.step_block(cpu);
+        }
+    }
+    throw std::runtime_error("Original wrong-way step exceeded its instruction bound");
+}
+
+unsigned check_wrong_way_step(Fixture& original, Fixture& native, M68kState expected, M68kState actual, unsigned sample) {
+    const auto action = run_original_wrong_way(original, expected);
+    check(xtr::update_wrong_way(actual, native.memory), "Native wrong-way refused an authored notice slot");
+    compare(original, native, expected, actual, xtr::wrong_way_entry, sample);
+    check(std::equal(original.ram.host_ptr(notice_slots), original.ram.host_ptr(notice_slots) + 64,
+                     native.ram.host_ptr(notice_slots)), "Wrong-way display record differs");
+    return action;
+}
+
+void initialize_wrong_way(Fixture& fixture, bool split, bool opposite, u16 gap, u8 phase, u16 clock,
+                          u16 visible, unsigned guard, unsigned sample) {
+    auto& ram = fixture.ram;
+    ram.write16(car + 0x1a, guard == 1 ? 0 : 0xffff);
+    ram.write16(car + 0xb2, guard == 2 ? 1 : 0);
+    ram.write16(recover_modes, guard == 3 ? 0x8000 : 1);
+    ram.write32(frame_tick, guard == 4 ? 199 : guard == 5 ? 0xffffffffu : 200u);
+    ram.write16(car + 0x32, split ? 4 : 1);
+    ram.write16(local_split, split ? 1 : 0);
+    ram.write16(local_first, split ? 3 : 0);
+    ram.write32(0x8e1fb6, notice_gates);
+    ram.write16(0x8e1f9e, 5);
+    ram.write16(car + 0xae, opposite ? 0 : 2);
+    const unsigned heading = opposite ? 50 : 650;
+    write_ram16_68020(fixture.runtime, car + 0x5d, static_cast<u16>(4 * heading + sample % 4));
+    ram.write16(notice_gates + 4 + (opposite ? 4 : 1) * 16, static_cast<u16>(opposite ? heading + gap : heading - gap));
+    ram.write8(car + 0xb6, phase);
+    ram.write16(car + 0xb8, clock);
+    std::fill_n(ram.host_ptr(notice_slots), 64, 0x5a);
+    ram.write16(notice_slots + 8, visible);
+    ram.write16(reserved_view, guard == 6 ? 1 : 0);
+    ram.write16(reserved_view + 2, guard == 6 ? 70 : 0);
+}
+
+void check_wrong_way(Fixture& original, Fixture& native) {
+    unsigned cases = 0, shows = 0, hides = 0;
+    for (const u16 gap : {0, 199, 200, 520, 521})
+        for (const bool split_and_wrap : {false, true})
+            for (const u8 phase : {0, 1, 0xff})
+                for (const u16 clock : {0, 1, 2, 0xffff, 0x8000})
+                    for (const u16 visible : {0xffff, 10, 6})
+                        for (unsigned guard = 0; guard < 7; ++guard) {
+                            auto expected = original.initialize(xtr::wrong_way_entry, cases);
+                            auto actual = native.initialize(xtr::wrong_way_entry, cases);
+                            for (auto* fixture : {&original, &native})
+                                initialize_wrong_way(*fixture, split_and_wrap, split_and_wrap, gap, phase, clock,
+                                                     visible, guard, cases);
+                            const auto action = check_wrong_way_step(original, native, expected, actual, cases++);
+                            shows += action == 1;
+                            hides += action == 2;
+                            if (guard && guard < 6) check(!action, "Gated fixture posted a wrong-way warning");
+                        }
+
+    auto expected = original.initialize(xtr::wrong_way_entry, 0);
+    auto actual = native.initialize(xtr::wrong_way_entry, 0);
+    for (auto* fixture : {&original, &native}) initialize_wrong_way(*fixture, false, false, 201, 0, 0, 0xffff, 0, 0);
+    for (unsigned field = 200; field <= 277; ++field) {
+        for (auto* fixture : {&original, &native}) {
+            auto& ram = fixture->ram;
+            ram.write32(frame_tick, field);
+            if (field == 250) ram.write16(notice_slots + 8, 6);
+            if (field == 251) ram.write16(notice_slots + 8, 0xffff);
+            if (field == 252) write_ram16_68020(fixture->runtime, car + 0x5d, 448 * 4);
+        }
+        const auto action = check_wrong_way_step(original, native, expected, actual, cases++);
+        check(action == (field == 251 ? 1u : field == 277 ? 2u : 0u), "Wrong-way delay, retry or hide field changed");
+        shows += action == 1;
+        hides += action == 2;
+    }
+    check(shows && hides, "Wrong-way fixtures missed a show or hide");
+    std::printf("%u wrong-way steps matched (%u shown, %u hidden)\n", cases, shows, hides);
+}
 }
 
 int main(int argc, char** argv) {
@@ -472,6 +577,7 @@ int main(int argc, char** argv) {
         check_return_drive(original, native);
         check_recovery_holds(original, native);
         check_recovery_drop(original, native);
+        check_wrong_way(original, native);
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

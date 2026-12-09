@@ -34,6 +34,7 @@
 #include "race_track_contact_abi.hpp"
 #include "race_car_motion_abi.hpp"
 #include "race_car_recovery_abi.hpp"
+#include "race_driver_notice_abi.hpp"
 #include "race_arena_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
@@ -4448,6 +4449,10 @@ private:
         case xtr::car_driver_end:
             xtr::finish_car_driver(cpu_, race_effect_memory(), pop_ram32_68020(runtime_, cpu_));
             return true;
+        case xtr::wrong_way_entry:
+            if (!xtr::update_wrong_way(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR wrong-way notice slot", cpu_.pc};
+            return true;
         case 0x9152a4: tick_throttle(true, 0x915646); return true;
         case 0x915304: tick_throttle(false, 0x915646); return true;
         case 0x91548a: tick_throttle(true, 0x915362); return true;
@@ -4661,23 +4666,16 @@ private:
         case 0x91ca64: { // Set the timed player message slot, without drawing legacy hardware sprites.
             const auto kind = static_cast<u16>(cpu_.d[4]);
             sem::logic_flags16(cpu_, kind);
-            if (static_cast<std::int16_t>(kind) >= 0) {
-                const auto player = static_cast<u16>(cpu_.d[7]);
-                if (player >= 8) throw FatalError{"invalid Race message player", cpu_.pc};
-                for (u32 i = 0; i < 4; ++i)
-                    runtime_.write16(0x90f9a8 + player * 8 + i * 2, static_cast<u16>(cpu_.d[4 + i]));
-            }
+            if (!xtr_publish_driver_notice(race_effect_memory(), static_cast<u16>(cpu_.d[7]), kind,
+                                          static_cast<u16>(cpu_.d[5]), static_cast<u16>(cpu_.d[6])))
+                throw FatalError{"invalid Race message player", cpu_.pc};
             break;
         }
         case 0x91cad0: { // Clear the same slot when the original effect timer expires.
-            const auto player = static_cast<std::int16_t>(cpu_.d[7]);
-            sem::logic_flags16(cpu_, static_cast<u16>(player));
-            if (player >= 0) {
-                if (player >= 8) throw FatalError{"invalid Race message player", cpu_.pc};
-                const auto slot = 0x90f9a8 + player * 8;
-                sem::logic_flags16(cpu_, runtime_.read16(slot));
-                if (!cpu_.n) runtime_.write16(slot, 0xffff);
-            }
+            u16 previous;
+            if (!xtr_remove_driver_notice(race_effect_memory(), static_cast<u16>(cpu_.d[7]), &previous))
+                throw FatalError{"invalid Race message player", cpu_.pc};
+            sem::logic_flags16(cpu_, previous);
             break;
         }
         case 0x91fdb6:
