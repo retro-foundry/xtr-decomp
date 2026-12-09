@@ -33,7 +33,7 @@
 #include "race_export.h"
 #include "competition_flow.h"
 #include "menu_race.h"
-#include "track_chunks.h"
+#include "course_service.h"
 #include "program_image.hpp"
 #include "race_audio.hpp"
 #include "race_sound_transport.h"
@@ -1093,7 +1093,11 @@ private:
         runtime_.write32(0x8e1f72, library);
         const auto settings = runtime_.read32(library + 0x364);
         runtime_.write32(0x8e1f60, settings);
-        const bool loaded = load_course_tiles(library);
+        CourseAssets assets{*this, {}};
+        const auto service = course_service(assets);
+        bool loaded;
+        const auto fault = xtr_course_relocate_tiles(&service, library, &loaded);
+        if (fault.reason) throw FatalError{fault.reason, fault.address};
         cpu_.d[0] = loaded;
         if (!loaded) {
             cpu_.a[0] = settings;
@@ -1521,161 +1525,40 @@ private:
         }
     }
 
-    void library_service(u32 function) {
-        if (cpu_.a[6] != xtr::FrontendServices::racing_library)
-            throw FatalError{"invalid FrontEnd library handle", cpu_.pc};
-        const auto caller = runtime_.read32(cpu_.a[7]);
-        cpu_.pc = function;
-        until(caller, 12000000);
-    }
-
-    struct TrackChunkBridge {
-        Frontend& frontend;
-        std::vector<u8> named_asset;
-    };
-
     u8* track_memory(u32 address, u32 bytes) {
         if (auto* buffer = ram_.span(address, bytes)) return buffer;
         throw FatalError{"track loader buffer is outside its storage range", address};
     }
 
-    XtrTrackDecode course_decoder(TrackChunkBridge& bridge, u32 library, u8* header = nullptr) {
-        const auto descriptor = runtime_.read32(library + 0x518);
-        return {
-            &bridge,
-            [](void* context, u32 bytes) {
-                return static_cast<TrackChunkBridge*>(context)->frontend.services_->allocate_track_chunk(bytes);
+    struct CourseAssets {
+        Frontend& front;
+        std::array<std::vector<u8>, 2> files;
+    };
+
+    XtrCourseService course_service(CourseAssets& assets) {
+        return {menu_memory(), &assets,
+            [](void* context, u32 bytes, XtrCoursePool pool) {
+                using Pool = xtr::FrontendServices::TrackPool;
+                auto& front = static_cast<CourseAssets*>(context)->front;
+                const auto target = pool == XTR_COURSE_REVERSE_FAST ? Pool::reverse_fast :
+                                    pool == XTR_COURSE_SAMPLES ? Pool::samples : Pool::fast;
+                return front.services_->allocate_track_chunk(bytes, target);
             },
-            [](void* context, u32 address, u32 bytes) {
-                return static_cast<TrackChunkBridge*>(context)->frontend.track_memory(address, bytes);
+            [](void* context, XtrCallbackState* frame, u32 address, u32 bytes) {
+                auto& front = static_cast<CourseAssets*>(context)->front;
+                CallbackFrame state;
+                static_cast<XtrCallbackState&>(state) = *frame;
+                front.services_->release_chunk(state, address, bytes);
+                *frame = state;
             },
-            [](void* context, const char* name, XtrTrackAsset* asset) {
-                auto& bridge = *static_cast<TrackChunkBridge*>(context);
-                bridge.named_asset = bridge.frontend.services_->read_data_asset(name, 0x9fbe10, true);
-                *asset = {bridge.named_asset.data(), bridge.named_asset.size()};
-                return !bridge.named_asset.empty();
+            [](void* context, XtrCourseAssetSlot slot, const char* path, XtrTrackAsset* asset) {
+                auto& bridge = *static_cast<CourseAssets*>(context);
+                auto& bytes = bridge.files[slot];
+                bytes = bridge.front.services_->read_data_asset(path, 0x9fbe10, true);
+                *asset = {bytes.data(), bytes.size()};
+                return !bytes.empty();
             },
-            track_memory(descriptor, XTR_TRACK_DESCRIPTOR_BYTES), header,
-            track_memory(library + 0x418, XTR_TRACK_TILES_NAME_BYTES),
-            track_memory(library + 0x4f8, XTR_TRACK_SOUND_NAME_BYTES), runtime_.read32(library + 0x51c),
         };
-    }
-
-    XtrCourseError decode_course_asset(const std::string& path, XtrTrackDecode& decode, bool sound) {
-        const auto bytes = services_->read_data_asset(path, 0x9fbe10, true);
-        if (bytes.empty()) return sound ? XTR_COURSE_RESOURCE_MISSING : XTR_COURSE_MISSING;
-
-        // Keep the original temporary file allocation footprint while
-        // translated callers share the arena. C reads the host span directly.
-        const auto size = static_cast<u32>(bytes.size());
-        using Pool = xtr::FrontendServices::TrackPool;
-        const auto data = services_->allocate_track_chunk(size, sound ? Pool::fast : Pool::reverse_fast);
-        const auto file = data ? services_->allocate_track_chunk(12) : 0;
-        const XtrTrackAsset asset{bytes.data(), size};
-        auto status = sound ? XTR_COURSE_RESOURCE_MISSING : XTR_COURSE_MISSING;
-        if (file) {
-            status = sound ? xtr_load_track_sound(&decode, asset, [](void* context, u32 bytes) {
-                return static_cast<TrackChunkBridge*>(context)->frontend.services_->allocate_track_chunk(bytes, Pool::samples);
-            }) : xtr_load_track_file(&decode, asset);
-        }
-        auto scratch = cpu_;
-        if (data) services_->release_chunk(scratch, data, size);
-        if (file) services_->release_chunk(scratch, file, 12);
-        return status;
-    }
-
-    u32 course_library() const {
-        if (cpu_.a[6] != xtr::FrontendServices::racing_library)
-            throw FatalError{"invalid FrontEnd library handle", cpu_.pc};
-        return cpu_.a[6];
-    }
-
-    void return_course_result(u32 result) {
-        cpu_.d[0] = result;
-        sem::logic_flags32(cpu_, result);
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
-    void open_course() {
-        const auto library = course_library();
-        runtime_.write32(library + 0x35c, XTR_COURSE_OK);
-        runtime_.write8(library + 0x4f8, 0);
-        const auto margin = cpu_.d[0] << 9;
-        runtime_.write32(library + 0x51c, margin);
-        auto name = services_->track_resource_name(cpu_.a[0]);
-        if (name.empty()) {
-            runtime_.write32(library + 0x35c, XTR_COURSE_MISSING);
-            return return_course_result(0);
-        }
-        if (name.size() < 4 || name[name.size() - 4] != '.' ||
-            (name[name.size() - 3] | 32) != 't' || (name[name.size() - 2] | 32) != 'r' ||
-            (name.back() | 32) != 'k')
-            name += ".trk";
-
-        const auto descriptor = services_->allocate_track_chunk(XTR_TRACK_DESCRIPTOR_BYTES);
-        runtime_.write32(library + 0x518, descriptor);
-        if (!descriptor) {
-            runtime_.write32(library + 0x35c, XTR_COURSE_NO_MEMORY);
-            return return_course_result(0);
-        }
-        std::array<u8, XTR_TRACK_HEADER_BYTES> header{};
-        TrackChunkBridge bridge{*this, {}};
-        auto decode = course_decoder(bridge, library, header.data());
-        const auto status = decode_course_asset("Tracks/" + name, decode, false);
-        runtime_.write32(library + 0x35c, status);
-        if (status != XTR_COURSE_OK) drop_course(library, descriptor);
-        return_course_result(status == XTR_COURSE_OK ? descriptor : 0);
-    }
-
-    void load_course_sound() {
-        const auto library = course_library();
-        const auto name = services_->track_resource_name(cpu_.a[0]);
-        TrackChunkBridge bridge{*this, {}};
-        auto decode = course_decoder(bridge, library);
-        const auto status = decode_course_asset("Sounds/" + name + ".Sfx", decode, true);
-        if (status != XTR_COURSE_OK) runtime_.write32(library + 0x35c, status);
-        cpu_.a[6] = xtr::FrontendServices::exec_base;
-        return_course_result(runtime_.read32(library + 0x35c) == XTR_COURSE_OK);
-    }
-
-    bool load_course_tiles(u32 library) {
-        TrackChunkBridge bridge{*this, {}};
-        auto decode = course_decoder(bridge, library);
-        const auto result = xtr_load_track_tiles(&decode);
-        if (result == XTR_TRACK_SHORT_READ)
-            throw FatalError{"XTR course tile identifier exceeds its lookup table", cpu_.pc};
-        if (result == XTR_TRACK_ALLOCATION_FAILED) runtime_.write32(library + 0x35c, 4);
-        return result == XTR_TRACK_DECODED;
-    }
-
-    void load_track_tiles() {
-        cpu_.d[0] = load_course_tiles(cpu_.a[6]);
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
-    void drop_course(u32 library, u32 descriptor) {
-        xtr_release_track_chunks(track_memory(descriptor, XTR_TRACK_DESCRIPTOR_BYTES),
-            runtime_.read32(library + 0x51c), [](void* context, u32 address, u32 bytes) {
-                auto& front = *static_cast<Frontend*>(context);
-                front.services_->release_chunk(front.cpu_, address, bytes);
-            }, this);
-        services_->release_chunk(cpu_, descriptor, XTR_TRACK_DESCRIPTOR_BYTES);
-        runtime_.write32(library + 0x518, 0);
-    }
-
-    void release_track_chunks() {
-        const auto library = cpu_.a[6];
-        const auto descriptor = runtime_.read32(library + 0x518);
-        cpu_.d[0] = descriptor;
-        sem::logic_flags32(cpu_, descriptor);
-        if (descriptor) {
-            sem::cmp32(cpu_, cpu_.a[0], descriptor);
-            if (cpu_.z) {
-                drop_course(library, descriptor);
-                sem::logic_flags32(cpu_, 0);
-            }
-        }
-        cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
     void step() {
@@ -2655,24 +2538,15 @@ private:
             cpu_.d[0] = 4;
             cpu_.pc = runtime_.pop32(cpu_) + 4;
             return true;
-        case 0x9fbb36: release_track_chunks(); return true;
-        case 0x9fc7d6: load_track_tiles(); return true;
-        case xtr::FrontendServices::racing_library - 0x42: // Register the course service's caller.
-            xtr_register_track_session(track_memory(cpu_.a[6] + 0x364, 12), cpu_.a[0], cpu_.a[1], cpu_.a[2]);
-            sem::logic_flags32(cpu_, cpu_.a[2]);
-            break;
-        case xtr::FrontendServices::racing_library - 0x48: // Prepared race preferences pointer.
-            cpu_.d[0] = runtime_.read32(xtr::FrontendServices::racing_library + 0x364);
-            cpu_.pc = runtime_.pop32(cpu_);
+        case XTR_COURSE_OPEN: case XTR_COURSE_CLOSE: case XTR_COURSE_REGISTER: case XTR_COURSE_PREFERENCES:
+        case XTR_COURSE_LOAD_TILES: case XTR_COURSE_LOAD_SOUND: case XTR_COURSE_RELEASE_DATA:
+        case XTR_COURSE_RELOCATE_TILES: {
+            CourseAssets assets{*this, {}};
+            const auto service = course_service(assets);
+            const auto fault = xtr_course_service_step(&cpu_, &service);
+            if (fault.reason) throw FatalError{fault.reason, fault.address};
             return true;
-        case xtr::FrontendServices::racing_library - 0x54: // Load the selected track resources.
-            library_service(0x9fc7d6);
-            return true;
-        case xtr::FrontendServices::racing_library - 0x5a: load_course_sound(); return true;
-        case xtr::FrontendServices::racing_library - 0x1e: open_course(); return true;
-        case xtr::FrontendServices::racing_library - 0x24: // Release the selected course's resources.
-            library_service(0x9fbb36);
-            return true;
+        }
         case 0x86d278: {
             const auto seed = xtr_reseed_preferences(menu_memory(), boot_entropy, this);
             cpu_.x = seed.carry;

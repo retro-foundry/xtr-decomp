@@ -1,3 +1,4 @@
+#include "course_service.h"
 #include "track_chunks.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -230,18 +232,150 @@ void check_sound_bank(const fs::path& assets, const std::map<std::string, fs::pa
         throw std::runtime_error("sound loader accepted a truncated BODY header");
     course.release();
 }
+
+struct ServiceTrack {
+    static constexpr std::uint32_t name_address = 0x20000, stack = 0x15000, resume = 0x17100;
+    Track track;
+    std::array<std::uint8_t, 0x600> library{};
+    std::array<std::uint8_t, 96> name{};
+    std::array<std::uint8_t, 4> continuation{};
+    std::array<Bytes, 2> assets;
+    std::vector<XtrCoursePool> requests;
+    std::string main_path;
+    unsigned fail_at = 0;
+
+    explicit ServiceTrack(const std::map<std::string, fs::path>& paths) : track{paths} {
+        track.next = 0x200000;
+        put32(continuation.data(), resume);
+    }
+
+    XtrCourseService service() {
+        return {{this, [](void* raw, std::uint32_t address, std::uint32_t size) -> std::uint8_t* {
+            auto& self = *static_cast<ServiceTrack*>(raw);
+            const auto in = [=](std::uint32_t base, std::size_t length) {
+                return address >= base && std::uint64_t(address - base) + size <= length;
+            };
+            if (in(XTR_RACING_LIBRARY, self.library.size())) return self.library.data() + (address - XTR_RACING_LIBRARY);
+            if (in(name_address, self.name.size())) return self.name.data() + (address - name_address);
+            if (in(stack, self.continuation.size())) return self.continuation.data() + (address - stack);
+            return self.track.decoder().memory(&self.track, address, size);
+        }}, this,
+        [](void* raw, std::uint32_t bytes, XtrCoursePool pool) {
+            auto& self = *static_cast<ServiceTrack*>(raw);
+            self.requests.push_back(pool);
+            if (self.requests.size() == self.fail_at) return std::uint32_t{0};
+            return self.track.decoder().allocate(&self.track, bytes);
+        },
+        [](void* raw, XtrCallbackState* frame, std::uint32_t address, std::uint32_t bytes) {
+            auto& live = static_cast<ServiceTrack*>(raw)->track.allocations;
+            const auto found = live.find(address);
+            if (found == live.end() || ((found->second.size() + 7) & ~std::size_t(7)) != ((bytes + 7) & ~std::size_t(7)))
+                throw std::runtime_error("course service released the wrong allocation");
+            live.erase(found);
+            // The DOS allocation shim mutates its frame. Scratch frees
+            // must not overwrite the caller's flags or registers.
+            frame->a[1] = address;
+            frame->d[0] = bytes;
+            frame->x = 0;
+        },
+        [](void* raw, XtrCourseAssetSlot slot, const char* path, XtrTrackAsset* asset) {
+            auto& self = *static_cast<ServiceTrack*>(raw);
+            if (slot == XTR_COURSE_MAIN_ASSET) self.main_path = path;
+            const auto match = self.track.paths.find(lower(path));
+            if (match == self.track.paths.end()) return false;
+            auto& buffer = self.assets[slot];
+            buffer = read(match->second);
+            *asset = {buffer.data(), buffer.size()};
+            return true;
+        }};
+    }
+
+    void set_name(std::string_view value) {
+        if (value.size() >= name.size()) throw std::runtime_error("name exceeds authored capacity");
+        name.fill(0);
+        std::copy(value.begin(), value.end(), name.begin());
+    }
+
+    XtrCallbackState invoke(std::uint32_t pc, std::uint32_t a0 = name_address, std::uint32_t d0 = 0) {
+        XtrCallbackState f{};
+        f.pc = pc;
+        f.a[0] = a0;
+        f.a[7] = stack;
+        f.a[6] = XTR_RACING_LIBRARY;
+        f.d[0] = d0;
+        f.x = 1;
+        const auto host = service();
+        const auto fault = xtr_course_service_step(&f, &host);
+        if (fault.reason) throw std::runtime_error(fault.reason);
+        if (f.pc != resume || f.a[7] != stack + 4)
+            throw std::runtime_error("course service did not return to its packed continuation");
+        return f;
+    }
+
+    std::uint32_t status() const { return be32(library.data() + 0x35c); }
+    std::uint32_t descriptor() const { return be32(library.data() + 0x518); }
+};
+
+void check_service_course(ServiceTrack& c, std::string_view filename) {
+    c.set_name(filename);
+    const auto opened = c.invoke(XTR_COURSE_OPEN, ServiceTrack::name_address, 2);
+    const auto descriptor = c.descriptor();
+    if (!descriptor || opened.d[0] != descriptor || c.status() != XTR_COURSE_OK ||
+        !opened.x || opened.z || c.main_path != std::string("Tracks/") + std::string(filename) ||
+        be32(c.library.data() + 0x51c) != 0x400 ||
+        c.requests.size() < 3 || c.requests[0] != XTR_COURSE_FAST ||
+        c.requests[1] != XTR_COURSE_REVERSE_FAST || c.requests[2] != XTR_COURSE_FAST)
+        throw std::runtime_error("wrong track path, pool, flags or descriptor publication");
+    const auto& saved = c.track.allocations.at(descriptor);
+    if (!be32(saved.data() + 0x5c) || !be32(saved.data() + 0x64) ||
+        !be32(saved.data() + 0x60) || !be32(saved.data() + 0x78))
+        throw std::runtime_error("course service did not populate its decoded pointers");
+    if (c.invoke(XTR_COURSE_LOAD_TILES).d[0] != 1 || !be32(saved.data() + 0x6c))
+        throw std::runtime_error("course service did not relocate the map to chunky tile banks");
+    const auto kept = c.track.allocations.size();
+    c.invoke(XTR_COURSE_CLOSE, descriptor + 4);
+    if (c.track.allocations.size() != kept || c.descriptor() != descriptor)
+        throw std::runtime_error("wrong close handle released the live course");
+}
+
+void check_service_errors(const std::map<std::string, fs::path>& paths) {
+    for (const unsigned fail_at : {0u, 1u, 2u, 3u}) {
+        ServiceTrack c{paths};
+        c.fail_at = fail_at;
+        c.set_name(fail_at ? "Road_Circuit_1" : "no-such-course");
+        const auto result = c.invoke(XTR_COURSE_OPEN, ServiceTrack::name_address, 10);
+        if (result.d[0] || !result.z || c.descriptor() || !c.track.allocations.empty() ||
+            c.status() != (fail_at == 1 ? XTR_COURSE_NO_MEMORY : XTR_COURSE_MISSING))
+            throw std::runtime_error("missing course or failed allocation leaked a resource");
+        if (fail_at > 1 && c.main_path != "Tracks/Road_Circuit_1.trk")
+            throw std::runtime_error("course extension was not appended");
+    }
+    ServiceTrack c{paths};
+    const auto empty = c.invoke(XTR_COURSE_OPEN, 0);
+    if (empty.d[0] || c.status() != XTR_COURSE_MISSING || !c.requests.empty())
+        throw std::runtime_error("an empty course name allocated memory");
+    check_service_course(c, "Road_Circuit_1.Trk");
+    c.set_name("not-a-sound-bank");
+    auto sound = c.invoke(XTR_COURSE_LOAD_SOUND);
+    if (sound.d[0] || sound.a[6] != XTR_EXEC_BASE || c.status() != XTR_COURSE_RESOURCE_MISSING)
+        throw std::runtime_error("missing sound did not report the resource status");
+    c.invoke(XTR_COURSE_CLOSE, c.descriptor());
+    if (!c.track.allocations.empty() || c.descriptor())
+        throw std::runtime_error("sound load failure prevented course cleanup");
+}
 }
 
 int main(int argc, char** argv) try {
     if (argc != 2) throw std::runtime_error("Expected the bundled XTR asset root");
     const fs::path assets(argv[1]);
     std::map<std::string, fs::path> paths;
-    for (const auto* directory : {"Backgrounds", "Objects", "Tiles"})
+    for (const auto* directory : {"Backgrounds", "Objects", "Tiles", "Tracks", "Sounds"})
         for (const auto& entry : fs::directory_iterator(assets / directory))
             if (entry.is_regular_file()) paths.emplace(lower(entry.path().lexically_relative(assets).generic_string()), entry.path());
 
     check_wall_slots(paths);
     check_sound_bank(assets, paths);
+    check_service_errors(paths);
     {
         Track course{paths};
         auto decoder = course.decoder();
@@ -259,6 +393,17 @@ int main(int argc, char** argv) try {
             track.check(data);
             track.load_tiles();
             track.release();
+            ServiceTrack service{paths};
+            check_service_course(service, entry.path().filename().string());
+            service.set_name("default");
+            const auto sound = service.invoke(XTR_COURSE_LOAD_SOUND);
+            if (sound.d[0] != 1 || !sound.x || sound.a[6] != XTR_EXEC_BASE || service.main_path != "Sounds/default.Sfx" ||
+                service.requests.back() != XTR_COURSE_SAMPLES ||
+                !be32(service.track.allocations.at(service.descriptor()).data() + 0x14e))
+                throw std::runtime_error("course service did not stage the active sound bank");
+            service.invoke(XTR_COURSE_CLOSE, service.descriptor());
+            if (!service.track.allocations.empty() || service.descriptor())
+                throw std::runtime_error("course service left live allocations on exit");
             data.resize(12 + 8 + XTR_TRACK_HEADER_BYTES - 1);
             if (Track{paths}.decode(data) != XTR_TRACK_SHORT_READ)
                 throw std::runtime_error("truncated XHDR was accepted");
@@ -268,7 +413,7 @@ int main(int argc, char** argv) try {
         }
     }
     if (!tested) throw std::runtime_error("No bundled XTR tracks were tested");
-    std::cout << tested << " bundled tracks decoded, indexed and released\n";
+    std::cout << tested << " bundled tracks decoded, indexed, loaded with sound and released via C\n";
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -1045,6 +1045,14 @@ of the shared course descriptor and the allocation footprint.
 
 ## Race startup
 
+`src/course_service.c` now drives the authored course library's open,
+sound, tile relocation and close entry points. C builds the asset names,
+owns descriptor lifetime and errors, and keeps the original forward,
+reverse, and sample pool requests. File reads and the allocator adapter
+remain host services. The resource test exercises open, tile relocation
+and close on all 143 bundled tracks, including a sound bank for each,
+and checks cleanup on absent files and allocation failure.
+
 `src/race_setup.c` calculates opening field and power thresholds,
 grid spacing, each car's initial camera pose and its first AI route
 target. `src/race_startup.c` applies those rules to the loaded course,
