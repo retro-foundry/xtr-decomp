@@ -1,0 +1,137 @@
+#include "race_present.h"
+#include "race_pause.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "race_present.c:%d: %s\n", __LINE__, #expr); exit(EXIT_FAILURE); } } while (0)
+
+enum { BANK = 0x300080, CAR = 0x8e16da, W = XTR_CHUNKY_WIDTH, H = XTR_CHUNKY_HEIGHT };
+static uint8_t captured[XTR_CHUNKY_PIXELS];
+static uint32_t frame[XTR_CHUNKY_PIXELS], palette[256];
+static XtrRaceArt art;
+
+static void put16(XtrNativeStorage *s, uint32_t at, uint16_t value)
+{
+    const uint8_t bytes[] = {(uint8_t)(value >> 8), (uint8_t)value};
+    CHECK(xtr_storage_load(s, at, bytes, sizeof(bytes)));
+}
+
+static void put32(XtrNativeStorage *s, uint32_t at, uint32_t value)
+{
+    put16(s, at, (uint16_t)(value >> 16));
+    put16(s, at + 2, (uint16_t)value);
+}
+
+static void fill(XtrNativeStorage *s, uint32_t at, size_t bytes, uint8_t value)
+{
+    uint8_t *p = xtr_storage_write_span(s, at, bytes);
+    CHECK(p);
+    memset(p, value, bytes);
+}
+
+static void draw(XtrNativeStorage *s, size_t bytes)
+{
+    CHECK(!xtr_race_present_draw(s, &art, captured, bytes, palette, frame).error);
+}
+
+static void single(XtrNativeStorage *s)
+{
+    size_t bytes = 0;
+    put16(s, 0x8e141c, 1);
+    put16(s, 0x8e1428, W);
+    put16(s, 0x8e142a, 3);
+    put32(s, 0x8e1440, 0x91b8b2);
+    put32(s, 0x902344, BANK);
+    put16(s, BANK - 4, 1);
+    fill(s, BANK, W, 9); // Only the bottom two rows were published.
+    uint8_t *source = xtr_storage_write_span(s, BANK + W, 2 * W);
+    CHECK(source);
+    for (unsigned i = 0; i < 2 * W; ++i) source[i] = (uint8_t)(64 + i % 16);
+    CHECK(!xtr_race_present_capture(s, captured, &bytes).error);
+    CHECK(bytes == 2 * W && captured[0] == 64 && captured[1] == 66 &&
+          captured[8] == 65 && captured[W + 15] == 79);
+    put16(s, 0x90ecc4, 0); // Lights visible. Left -2 clips exactly two columns.
+    fill(s, 0x91b722, 1, 0x3f);
+    art.lights[0] = 4;
+    art.lights[2] = 3;
+    art.light_palette[3] = 0x336699;
+    art.light_palette[4] = 0xff00ff;
+    put32(s, 0x900f2c, 0x310000);
+    put32(s, 0x310000 + 5 * 4, 0x00112233);
+    put32(s, 0x900f30, 0x311000);
+    put32(s, 0x311000, 0x00665544);
+    palette[64] = 0x0000ffff;
+    draw(s, bytes);
+    CHECK(frame[0] == 0xff112233u && frame[6 * W] == 0xff665544u);
+    CHECK(frame[64 * W] == 0xff336699u && frame[(H - 2) * W] == 0xff00ffffu);
+    CHECK(xtr_race_present_draw(s, &art, captured, 1, palette, frame).error);
+    put16(s, BANK - 4, 3);
+    CHECK(xtr_race_present_capture(s, captured, &bytes).error && bytes == 2 * W);
+}
+
+static void split(XtrNativeStorage *s)
+{
+    enum { row_width = 64, rows = 4, stride = row_width * rows, left = 96, top = 124 };
+    size_t bytes = 0;
+    put16(s, 0x8e141c, 1);
+    put16(s, 0x8e1ecc, 1); // Extra camera uses a viewport but has no player overlay.
+    put16(s, 0x8e1428, row_width);
+    put16(s, 0x8e142a, rows);
+    put16(s, 0x8e1432, 1);
+    put32(s, 0x8e1514, stride);
+    put16(s, BANK - 4, 0);
+    put16(s, BANK - 8, 1);
+    fill(s, BANK, stride, 44);
+    fill(s, BANK + stride, stride, 55);
+    CHECK(!xtr_race_present_capture(s, captured, &bytes).error && bytes == XTR_CHUNKY_PIXELS);
+    CHECK(captured[(top + 2) * W + left] == 32 && captured[(top + 3) * W + left] == 44 &&
+          captured[(top + rows + 2) * W + left] == 55 && captured[(top + rows + 2) * W + left - 1] == 32);
+    put16(s, 0x90ecc4, 0xfffe);
+    put16(s, CAR + 0x2c, 1);
+    palette[2] = 0x00aabbcc;
+    art.items[0] = 2;
+    draw(s, bytes);
+    CHECK(frame[top * W + left - 1] == 0xff000000u &&
+          frame[(top + 1) * W + left + 8] == 0xffaabbccu &&
+          frame[(top + rows + 1) * W + left + 8] != 0xffaabbccu);
+
+    put16(s, CAR + 0x2c, 0xfffe);
+    art.items[(XTR_ITEM_TYPES + 1) * XTR_ITEM_WIDTH * XTR_ITEM_HEIGHT] = 2;
+    draw(s, bytes);
+    CHECK(frame[(top + 1) * W + left + 8] == 0xffaabbccu);
+    fill(s, 0x8e14b9, 1, 2);
+    draw(s, bytes);
+    CHECK(frame[(top + 1) * W + left + 8] != 0xffaabbccu);
+
+    put16(s, XTR_PAUSE_RACE_TYPE, 0x8000);
+    put16(s, CAR + 0xe0, 123);
+    art.hud[XTR_HUD_LABEL_BYTES + 3 * 64] = 3;
+    draw(s, bytes);
+    CHECK(frame[(top + 1) * W + left + 128 - 8] == 0xfff9f9f9u);
+    put16(s, 0x8e151c, 1);
+    put32(s, XTR_PAUSE_TEXT, 0x320000);
+    fill(s, 0x320000, 1, 'A');
+    fill(s, 0x8e59f0 + 'A' - 32, 1, 0x80);
+    put16(s, XTR_PAUSE_ROW, 0);
+    draw(s, bytes);
+    CHECK(frame[104 * W + 96] == 0xfff0a200u);
+    CHECK(frame[105 * W + 97] == 0xfff0fdf0u);
+
+    put16(s, BANK - 8, 250);
+    bytes = 123;
+    captured[0] = 0xee;
+    CHECK(xtr_race_present_capture(s, captured, &bytes).error && bytes == 123 && captured[0] == 0xee);
+}
+
+int main(void)
+{
+    XtrNativeStorage storage;
+    CHECK(xtr_storage_create(&storage));
+    single(&storage);
+    split(&storage);
+    xtr_storage_destroy(&storage);
+    puts("Solo and split rows, gradients, clipped lights, scores, items, and the pause overlay passed");
+    return EXIT_SUCCESS;
+}

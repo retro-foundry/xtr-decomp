@@ -1429,3 +1429,18 @@ All 69 tests passed. The countdown, Turbo Nutter pause, Death-Lock and
 Death Match replays matched 2,571 fields including both PCM streams.
 The Road return verifier also exercised pauses and resumed driving,
 elimination and starting a second race.
+
+## Race field presentation in C
+
+The standalone presenter now copies published byte lanes and draws the
+solo and split-screen RGB frames in C. The live palette and horizon
+ramps still supply the background. Countdown lights, timers, ranks,
+lap graphics, held items, arena scores and pause text keep their
+layer order. The C++ display class loads art and passes its buffers to C.
+
+The presenter test checks dirty rows, extra-camera overlay suppression,
+clipped lights, active-item flashing, arena scores, pause highlighting,
+and rejection of an invalid viewport. All 70 tests passed, and four
+paired replays matched 2,590 fields including a four-player race and
+Death Match. Both original opening Race publications and the live
+power-up checks still pass.

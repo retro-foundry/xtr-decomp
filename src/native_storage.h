@@ -45,6 +45,28 @@ static inline uint8_t *xtr_storage_write_span(XtrNativeStorage *storage,
     return (uint8_t *)xtr_storage_read_span(storage, offset, length);
 }
 
+static inline uint8_t xtr_storage_peek8(const XtrNativeStorage *storage, uint32_t offset)
+{
+    const uint8_t *p = xtr_storage_read_span(storage, offset, 1);
+    return p ? p[0] : 0xffu;
+}
+
+static inline uint16_t xtr_storage_peek16(const XtrNativeStorage *storage, uint32_t offset)
+{
+    const uint8_t *p = xtr_storage_read_span(storage, offset, 2);
+    if (p) return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+    return (uint16_t)((uint16_t)xtr_storage_peek8(storage, offset) << 8 |
+                      xtr_storage_peek8(storage, offset + 1));
+}
+
+static inline uint32_t xtr_storage_peek32(const XtrNativeStorage *storage, uint32_t offset)
+{
+    const uint8_t *p = xtr_storage_read_span(storage, offset, 4);
+    if (p) return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    return (uint32_t)xtr_storage_peek16(storage, offset) << 16 |
+           xtr_storage_peek16(storage, offset + 2);
+}
+
 bool xtr_storage_load(XtrNativeStorage *storage, uint32_t offset, const uint8_t *data, size_t size);
 
 #ifdef __cplusplus

@@ -217,7 +217,7 @@ public:
     void compose(xtr::Screen& screen) {
         if (race_started_) {
             if (!race_display_) race_display_.emplace(art_path_);
-            race_display_->compose(screen, race_frame_, race_palette_, ram_);
+            race_display_->compose(screen, {race_frame_.data(), race_frame_size_}, race_palette_, ram_);
             return;
         }
         XtrDriverGrid grid{};
@@ -403,9 +403,9 @@ public:
     }
 
     void save_race_frame(const fs::path& path) const {
-        if (race_frame_.empty()) return;
+        if (!race_frame_size_) return;
         std::ofstream out(path, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(race_frame_.data()), race_frame_.size());
+        out.write(reinterpret_cast<const char*>(race_frame_.data()), race_frame_size_);
         if (!out) throw std::runtime_error("Could not write native Race frame " + path.string());
     }
 
@@ -1460,14 +1460,7 @@ private:
     }
 
     void acquire_race_frame() {
-        if (xtr::race_view_count(ram_) > 1) {
-            race_frame_.resize(xtr::width * xtr::screen_height);
-            xtr::read_split_road(ram_, race_frame_);
-        } else {
-            const auto source = xtr::live_road_bytes(ram_);
-            race_frame_.resize(source.size());
-            xtr::read_index_pixels(race_frame_, source);
-        }
+        race_frame_size_ = xtr::LiveRaceDisplay::capture(ram_, race_frame_);
         ++race_frames_;
     }
 
@@ -6098,7 +6091,8 @@ private:
     XtrMusic race_music_{};
     xtr::Palette race_palette_{};
     std::optional<xtr::LiveRaceDisplay> race_display_;
-    std::vector<u8> race_frame_;
+    xtr::RacePixels race_frame_{};
+    std::size_t race_frame_size_ = 0;
     unsigned race_frames_ = 0;
     unsigned wall_contacts_ = 0;
     unsigned wall_rebounds_ = 0;

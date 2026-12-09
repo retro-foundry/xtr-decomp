@@ -33,6 +33,7 @@ add_library(xtr_race_rules STATIC
     src/race_start_signal.c src/race_hud.c src/race_pause.c src/race_display_scratch.c
     src/race_car_contact.c src/race_car_impulse.c src/race_random.c src/race_ai.c
     src/race_ai_route.c src/race_driver_input.c src/race_view_pose.c src/race_backdrop.c
+    src/chunky_frame.c src/race_present.c
     src/race_projection.c src/race_raster.c src/race_scene.c src/race_sprite.c
     src/race_sprite_view.c src/race_sprite_art.c src/race_standings.c src/race_checkpoints.c
     src/race_results.c src/race_export.c src/race_setup.c src/race_heap.c src/race_lifecycle.c src/race_field.c
@@ -58,6 +59,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_race_pcm_test tests/race_audio.c)
   target_link_libraries(xtr_race_pcm_test PRIVATE xtr_storage xtr_race_rules)
   add_test(NAME xtr_race_pcm COMMAND xtr_race_pcm_test)
+  add_executable(xtr_race_present_test tests/race_present.c)
+  target_link_libraries(xtr_race_present_test PRIVATE xtr_storage xtr_race_rules)
+  add_test(NAME xtr_race_present COMMAND xtr_race_present_test)
   add_executable(xtr_driver_art_test tests/driver_art.c)
   target_link_libraries(xtr_driver_art_test PRIVATE xtr_menu_rules)
   add_test(NAME xtr_driver_art COMMAND xtr_driver_art_test)
@@ -257,7 +261,7 @@ if(XTR_FRAGMENT_DIR)
   target_compile_features(xtr_race PRIVATE cxx_std_20)
   target_compile_definitions(xtr_race PRIVATE XTR_REFERENCE_CALLBACKS)
   target_include_directories(xtr_race PRIVATE "${XTR_FRAGMENT_DIR}/generated")
-  target_link_libraries(xtr_race PRIVATE amiga_recomp::runtime xtr_storage)
+  target_link_libraries(xtr_race PRIVATE amiga_recomp::runtime xtr_storage xtr_race_rules)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_link_options(xtr_race PRIVATE -Wl,--gc-sections)
   endif()

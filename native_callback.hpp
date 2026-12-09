@@ -80,16 +80,13 @@ public:
         return xtr_storage_load(&storage_, offset, data, bytes);
     }
     [[nodiscard]] u8 peek8(u32 offset) const noexcept {
-        const auto* data = host_ptr(offset);
-        return data ? *data : 0xffu;
+        return xtr_storage_peek8(&storage_, offset);
     }
     [[nodiscard]] u16 peek16(u32 offset) const noexcept {
-        if (const auto* data = span(offset, 2)) return (u16(data[0]) << 8) | data[1];
-        return (u16(peek8(offset)) << 8) | peek8(offset + 1);
+        return xtr_storage_peek16(&storage_, offset);
     }
     [[nodiscard]] u32 peek32(u32 offset) const noexcept {
-        if (const auto* data = span(offset, 4)) return longword(data);
-        return (u32(peek16(offset)) << 16) | peek16(offset + 2);
+        return xtr_storage_peek32(&storage_, offset);
     }
 
     [[nodiscard]] static constexpr u32 longword(const u8* data) noexcept {
