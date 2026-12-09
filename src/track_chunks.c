@@ -395,6 +395,60 @@ XtrTrackDecodeResult xtr_index_track_walls(XtrTrackDecode *decode)
     return XTR_TRACK_DECODED;
 }
 
+XtrTrackDecodeResult xtr_load_track_tiles(XtrTrackDecode *decode)
+{
+    /* $9fc7d6/$9fd27c: the CD edition supplies every course bank as
+     * preconverted .Chk bytes. No ILBM or planar conversion is needed. */
+    enum { bank_count = 7, name_bytes = 32, bank_tiles = 5, tile_bytes = 0x1000 };
+    uint8_t *d = decode->descriptor;
+    for (unsigned slot = 0; slot < bank_count; ++slot) {
+        const uint8_t *name = decode->tile_names + slot * name_bytes;
+        if (!*name)
+            continue;
+        const uint8_t *end = memchr(name, 0, name_bytes);
+        if (!end || end - name < 3)
+            return XTR_TRACK_NAMED_FAILED;
+        char path[sizeof "Tiles/" + name_bytes] = "Tiles/";
+        const size_t stem = (size_t)(end - name) - 3;
+        memcpy(path + 6, name, stem);
+        memcpy(path + 6 + stem, "Chk", 4);
+        uint8_t *bank = new_buffer(decode, TILE_BANKS + slot * 4u, XTR_TRACK_TILE_BANK_BYTES);
+        if (!bank)
+            return XTR_TRACK_ALLOCATION_FAILED;
+        XtrTrackAsset asset;
+        if (!decode->read_asset(decode->context, path, &asset) || asset.size != XTR_TRACK_TILE_BANK_BYTES)
+            return XTR_TRACK_NAMED_FAILED;
+        memcpy(bank, asset.bytes, XTR_TRACK_TILE_BANK_BYTES);
+    }
+    uint8_t *lookup = new_buffer(decode, TILE_LOOKUP, XTR_TRACK_TILE_LOOKUP_BYTES);
+    if (!lookup)
+        return XTR_TRACK_ALLOCATION_FAILED;
+    /* $9fce5e: five banks start at tile ID zero and the last two
+     * start at 128. A tile has four entries for the original byte lanes. */
+    memset(lookup, 0, XTR_TRACK_TILE_LOOKUP_BYTES);
+    for (unsigned slot = 0; slot < bank_count; ++slot) {
+        const unsigned first = slot < 5 ? slot * 20u : 128u + (slot - 5u) * 20u;
+        const uint32_t bank = be32(d + TILE_BANKS + slot * 4u);
+        for (unsigned tile = 0; tile < bank_tiles; ++tile)
+            for (unsigned lane = 0; lane < 4; ++lane)
+                set32(lookup + 4u * (first + tile * 4u + lane), bank + tile * tile_bytes * 4u + lane);
+    }
+    /* $9fcf88: relocate both padding strips as well as the actual course. */
+    const uint32_t bytes = XTR_TRACK_TILE_COUNT * 4u + decode->tile_margin_bytes;
+    uint8_t *map = decode->memory(decode->context, be32(d + TILE_MAP) - decode->tile_margin_bytes / 2u, bytes);
+    for (uint32_t offset = 0; offset < bytes; offset += 4u) {
+        const uint32_t tile = be32(map + offset);
+        if (tile >= XTR_TRACK_TILE_LOOKUP_BYTES / 4u)
+            return XTR_TRACK_SHORT_READ;
+        set32(map + offset, be32(lookup + tile * 4u));
+    }
+    const uint32_t tile = be32(d + DEFAULT_TILE);
+    if (tile >= XTR_TRACK_TILE_LOOKUP_BYTES / 4u)
+        return XTR_TRACK_SHORT_READ;
+    set32(d + DEFAULT_TILE, be32(lookup + tile * 4u));
+    return XTR_TRACK_DECODED;
+}
+
 void xtr_release_track_chunks(uint8_t *d, uint32_t tile_margin_bytes,
                               void (*release)(void *, uint32_t, uint32_t), void *context)
 {
@@ -411,11 +465,11 @@ void xtr_release_track_chunks(uint8_t *d, uint32_t tile_margin_bytes,
     DROP(SFX_RECORDS, be32(d + SFX_RECORD_BYTES), 0);
     DROP(SFX_BODY, be32(d + SFX_BODY_BYTES) - 2u, 0);
     DROP(CAMERAS, (uint32_t)be16(d + CAMERA_COUNT) * 4u, 0);
-    DROP(TILE_LOOKUP, 0x400u, 0);
+    DROP(TILE_LOOKUP, XTR_TRACK_TILE_LOOKUP_BYTES, 0);
     DROP(BACKGROUND_COLUMNS, be32(d + BACKGROUND_BYTES), 0);
     DROP(BACKGROUND, be32(d + BACKGROUND_BYTES), 0);
     for (unsigned slot = 0; slot < 7; ++slot)
-        DROP(TILE_BANKS + slot * 4u, 0x14000u, 0);
+        DROP(TILE_BANKS + slot * 4u, XTR_TRACK_TILE_BANK_BYTES, 0);
     for (unsigned slot = 0; slot < be16(d + PALETTE_RANGE_COUNT); ++slot)
         DROP(PALETTE_RANGES + slot * 4u, be32(d + PALETTE_RANGE_SIZES + slot * 4u), 0);
     DROP(GROUND, 1024u, 0);

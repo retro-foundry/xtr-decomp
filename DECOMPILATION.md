@@ -416,11 +416,15 @@ three Single Race picker launch cases and both Season openings passed.
 The companion C routines release the descriptor buffers, resolve the
 placed-object prototype and shape references, and build the collision wall
 grid. The wall index preserves the original ordered 16 slots per cell
-and exclusive endpoint. All bundled tracks decode, index and release in
-the C tests. Road Circuit and Floating City also matched the translated
-reference for the wall grid, object/prototype buffers, video and PCM.
-The outer course-file lifecycle and named tile/sound-bank load are still
-separate translated code.
+and exclusive endpoint. The tile loader now uses the bundled chunky
+`.Chk` banks directly and relocates the map, its margins and default tile
+through the original two ranges of tile IDs.
+
+All 143 bundled tracks decode, index, load tiles and release in the C
+tests. Road Circuit and Floating City matched the translated reference
+for the wall grid, object/prototype buffers, relocated tiles, video and
+PCM. Both Season openings and the CU Land 2 pause sweep still pass.
+The outer course-file lifecycle and sound-bank load remain translated.
 
 ## Still translated
 

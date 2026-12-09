@@ -97,6 +97,31 @@ struct Track {
             throw std::runtime_error("could not index walls in bundled course");
     }
 
+    void load_tiles() {
+        const auto base = be32(descriptor.data() + 0x5c) - 0x200;
+        const auto ids = allocations.at(base);
+        const auto default_id = be32(descriptor.data() + 0x112);
+        auto context = decoder();
+        if (xtr_load_track_tiles(&context) != XTR_TRACK_DECODED)
+            throw std::runtime_error("course did not load its bundled chunky tile banks");
+        const auto& lookup = allocations.at(be32(descriptor.data() + 0x6c));
+        const auto& map = allocations.at(base);
+        const auto tile_pointer = [&](unsigned tile) { return be32(&lookup.at(tile * 4)); };
+        for (std::size_t offset = 0; offset < ids.size(); offset += 4)
+            if (be32(map.data() + offset) != tile_pointer(be32(ids.data() + offset)))
+                throw std::runtime_error("course tile was not relocated");
+        if (be32(descriptor.data() + 0x112) != tile_pointer(default_id))
+            throw std::runtime_error("default tile was not relocated");
+        for (unsigned slot = 0; slot < 7; ++slot) {
+            const auto bank = be32(descriptor.data() + 0x152 + slot * 4u);
+            const unsigned first = slot < 5 ? slot * 20u : 128u + (slot - 5u) * 20u;
+            if (tile_pointer(first) != bank || tile_pointer(first + 19) != bank + 0x10003)
+                throw std::runtime_error("incorrect tile bank or byte lane");
+            if (bank && allocations.at(bank).size() != XTR_TRACK_TILE_BANK_BYTES)
+                throw std::runtime_error("incorrect chunky tile bank size");
+        }
+    }
+
     void check(const Bytes& data) const {
         // The bundled courses start with XHDR, TRAK, SURF in that order.
         constexpr unsigned tile_start = 12 + 8 + XTR_TRACK_HEADER_BYTES + 8;
@@ -168,7 +193,7 @@ int main(int argc, char** argv) try {
     if (argc != 2) throw std::runtime_error("Expected the bundled XTR asset root");
     const fs::path assets(argv[1]);
     std::map<std::string, fs::path> paths;
-    for (const auto* directory : {"Backgrounds", "Objects"})
+    for (const auto* directory : {"Backgrounds", "Objects", "Tiles"})
         for (const auto& entry : fs::directory_iterator(assets / directory))
             if (entry.is_regular_file()) paths.emplace(lower(entry.path().lexically_relative(assets).generic_string()), entry.path());
 
@@ -183,6 +208,7 @@ int main(int argc, char** argv) try {
                 throw std::runtime_error("decode returned " + std::to_string(result));
             track.check(data);
             track.index();
+            track.load_tiles();
             track.release();
             data.resize(12 + 8 + XTR_TRACK_HEADER_BYTES - 1);
             if (Track{paths}.decode(data) != XTR_TRACK_SHORT_READ)

@@ -15,6 +15,8 @@ enum {
     XTR_TRACK_TILE_COUNT = 128 * 96,
     XTR_TRACK_SURFACE_BYTES = 0x20000,
     XTR_TRACK_WALL_GRID_BYTES = 0x2000,
+    XTR_TRACK_TILE_BANK_BYTES = 0x14000,
+    XTR_TRACK_TILE_LOOKUP_BYTES = 0x400,
     XTR_TRACK_TILES_NAME_BYTES = 7 * 32,
     XTR_TRACK_SOUND_NAME_BYTES = 32
 };
@@ -56,6 +58,9 @@ bool xtr_resolve_track_objects(XtrTrackDecode *decode);
 
 /* Build the ordered index of walls visible to each collision cell. */
 XtrTrackDecodeResult xtr_index_track_walls(XtrTrackDecode *decode);
+
+/* Load the original CD edition's chunky tile banks and relocate the map. */
+XtrTrackDecodeResult xtr_load_track_tiles(XtrTrackDecode *decode);
 
 /* Release the descriptor's contents in original order. The caller owns the
  * descriptor itself and its registration with the course service. */

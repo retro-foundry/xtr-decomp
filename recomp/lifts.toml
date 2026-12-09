@@ -259,3 +259,8 @@ spans = [{start = 0x9fbb36, end = 0x9fbdca}]
 name = "course object reference fixups and collision wall grid"
 source = "src/track_chunks.c"
 spans = [{start = 0x9fcd78, end = 0x9fce5e}, {start = 0x9fcfce, end = 0x9fd268}]
+
+[[lift]]
+name = "load CD chunky tiles and relocate course tile references"
+source = "src/track_chunks.c"
+spans = [{start = 0x9fc7d6, end = 0x9fc8b0}, {start = 0x9fce5e, end = 0x9fcfce}, {start = 0x9fd27c, end = 0x9fd57e}]

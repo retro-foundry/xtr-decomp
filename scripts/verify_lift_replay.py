@@ -20,6 +20,10 @@ def capture(exe, args, output):
         env['XTR_TEST_AUDIO_FROM'] = str(args.audio_from)
     else:
         env.pop('XTR_TEST_AUDIO_FROM', None)
+    if args.require_course_index:
+        env['XTR_TEST_TRACK_INDEX'] = '1'
+    if args.require_course_tiles:
+        env['XTR_TEST_TRACK_TILES'] = '1'
     env.pop('XTR_TEST_SAVE_DIR', None)
     data = args.data.resolve()
     cmd = [exe.resolve(), data / 'FrontEnd.xtrp', data / 'assets', data / 'art',
@@ -38,6 +42,8 @@ def main():
         parser.add_argument('--' + option, required=True, type=int)
     parser.add_argument('--audio-from', type=int)
     parser.add_argument('--require-race', action='store_true', help='Expect published race indices in the window')
+    parser.add_argument('--require-course-index', action='store_true', help='Compare the wall and object indices')
+    parser.add_argument('--require-course-tiles', action='store_true', help='Compare the relocated chunky tile banks')
     args = parser.parse_args()
     if not 0 <= args.start < args.first <= args.last <= 50000 or args.last - args.first >= 725:
         parser.error('Use an ordered replay window of at most 725 fields')
@@ -68,6 +74,10 @@ def main():
             raise RuntimeError('Reference replay did not capture the requested field window')
         if args.require_race and not any(name.endswith('.idx') for name in hashes[0]):
             raise RuntimeError('Reference replay did not publish a race frame')
+        if args.require_course_index and not any(name.startswith('track-') for name in hashes[0]):
+            raise RuntimeError('Reference replay did not observe a course preview')
+        if args.require_course_tiles and 'race-tiles.bin' not in hashes[0]:
+            raise RuntimeError('Reference replay did not observe the live tile banks')
         if args.audio_from is not None and 'race-s16le.pcm' not in hashes[0]:
             raise RuntimeError('Reference replay did not capture the requested audio')
         different = sorted(name for name in hashes[0].keys() | hashes[1].keys()

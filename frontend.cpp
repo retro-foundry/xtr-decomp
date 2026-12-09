@@ -366,6 +366,23 @@ public:
         if (!out) throw std::runtime_error("Could not write native track witness " + path.string());
     }
 
+    void save_tile_witness(const fs::path& path) {
+        const auto track = runtime_.read32(0x8e1fa2);
+        const auto margin = runtime_.read32(xtr::FrontendServices::racing_library + 0x51c);
+        std::ofstream out(path, std::ios::binary);
+        const auto save = [&](u32 address, u32 length) {
+            out.write(reinterpret_cast<const char*>(track_memory(address, length)), length);
+        };
+        save(track + 0x112, 4);
+        save(track + 0x152, 7 * 4);
+        save(runtime_.read32(track + 0x6c), XTR_TRACK_TILE_LOOKUP_BYTES);
+        save(runtime_.read32(track + 0x5c) - margin / 2, XTR_TRACK_TILE_COUNT * 4 + margin);
+        for (unsigned slot = 0; slot < 7; ++slot)
+            if (const auto bank = runtime_.read32(track + 0x152 + slot * 4))
+                save(bank, XTR_TRACK_TILE_BANK_BYTES);
+        if (!out) throw std::runtime_error("Could not write native tile witness " + path.string());
+    }
+
 private:
     bool tick_boundary() const noexcept {
         // The driver and preview callbacks originally wait in tight loops
@@ -1005,6 +1022,18 @@ private:
         const auto result = xtr_index_track_walls(&decode);
         if (result == XTR_TRACK_SHORT_READ)
             throw FatalError{"XTR course wall lies outside the collision grid", cpu_.pc};
+        cpu_.d[0] = result == XTR_TRACK_DECODED;
+        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void load_track_tiles() {
+        TrackChunkBridge bridge{*this, {}};
+        const auto library = cpu_.a[6];
+        auto decode = course_decoder(bridge, library);
+        const auto result = xtr_load_track_tiles(&decode);
+        if (result == XTR_TRACK_SHORT_READ)
+            throw FatalError{"XTR course tile identifier exceeds its lookup table", cpu_.pc};
+        if (result == XTR_TRACK_ALLOCATION_FAILED) runtime_.write32(library + 0x35c, 4);
         cpu_.d[0] = result == XTR_TRACK_DECODED;
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
     }
@@ -2847,6 +2876,7 @@ private:
             return true;
         case 0x9fbb36: release_track_chunks(); return true;
         case 0x9fbe10: decode_track_chunks(); return true;
+        case 0x9fc7d6: load_track_tiles(); return true;
         case 0x9fcd78: resolve_track_objects(); return true;
         case 0x9fcfce: index_track_walls(); return true;
         case xtr::FrontendServices::racing_library - 0x42: // Track preferences and resource callback registration.
@@ -3189,6 +3219,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     std::optional<SdlView> view;
     if (present) view.emplace();
     std::ofstream audio;
+    bool capture_tiles = std::getenv("XTR_TEST_TRACK_TILES") != nullptr;
     unsigned audio_from{};
     if (const auto* value = std::getenv("XTR_TEST_AUDIO_FROM")) {
         audio_from = number(value);
@@ -3232,6 +3263,10 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         }
         if (capture) {
             if (frontend.race_started()) {
+                if (capture_tiles) {
+                    frontend.save_tile_witness(output / "race-tiles.bin");
+                    capture_tiles = false;
+                }
                 frontend.save_race_frame(output / ("road-" + std::to_string(field) + ".idx"));
                 frontend.save_race_telemetry(output / ("race-" + std::to_string(field) + ".json"));
             } else {
