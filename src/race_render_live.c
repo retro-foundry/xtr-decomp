@@ -1,0 +1,425 @@
+#include "race_render_live.h"
+#include "race_backdrop.h"
+#include "race_ram.h"
+#include "race_raster.h"
+#include "race_sprite_art.h"
+#include "race_view_pose.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum {
+    ROSTER = 0x8e16da, CAR_STRIDE = 0xe2, CAR_COUNT = 0x8e1422, EXTRA_CAR = 0x8e1dea, EXTRA_ENABLED = 0x8e1ecc,
+    RACE_FIELD = 0x8e14b6, DRAWN_FIELD = 0x8e14ba, VIEW_FIELD = 0x8e14be,
+    VIEW_WIDTH = 0x8e1428, VIEW_HEIGHT = 0x8e142a, VIEW_DENSE = 0x8e1430, VIEW_TALL = 0x8e1432,
+    VIEW_GROUND_HEIGHT = 0x8e1436, VIEW_ORIGIN = 0x8e1438, HIDE_PANORAMA = 0x8e143a,
+    DRAWING_BANK = 0x902344, VIEW_CURSOR = 0x8e1510, VIEW_STRIDE = 0x8e1514, ACTIVE_VIEW = 0x8e141e,
+    LINK_ORDER = 0x8e1416, LINK_FIRST_COUNT = 0x8e1418, LOCAL_VIEWS = 0x8e141c, LAST_VIEW = 0x8e14d4,
+    ACTIVE_CAMERA = 0x8e14d6, ROAD_ROWS = 0x8e14da, SKY_ROWS = 0x8e14dc, DIRTY_BOTTOM = 0x8e14e2,
+    PANORAMA_PIXELS = 0x8e1fc6, COLUMN_STEPS = 0x911a7a, ROAD_TILE_TABLE = 0x8e1fa6, ROW_DEPTHS = 0x8e4170,
+    EFFECT_LIST = 0x902352, EFFECT_LAST = 0x9047e8, PRIMARY_OBJECTS = 0x9047ea, PRIMARY_LAST = 0x9047e4,
+    TRANSIENT_OBJECTS = 0x9047ee, TRANSIENT_LAST = 0x9047e6, OWNED_MODE = 0x8dfa70, OWNED_LISTS = 0x9032d4,
+    MARKER_FIRST = 0x911a7e, MARKER_SECOND = 0x911a82, MARKER_OWNER = 0x911a86, LEGACY_DISPLAY = 0xdff000,
+};
+
+static uint8_t *span(XtrEffectMemory m, uint32_t at, uint32_t size)
+{
+    return m.memory(m.context, at, size);
+}
+
+static void finish_callback(XtrCallbackState *f, XtrEffectMemory m)
+{
+    f->a[6] = LEGACY_DISPLAY;
+    f->pc = xtr_ram_read32(m, f->a[7]);
+    f->a[7] += 4;
+}
+
+void xtr_race_renderer_release(XtrRaceRenderer *r)
+{
+    free(r->scene);
+    free(r->ground_columns);
+    *r = (XtrRaceRenderer){0};
+}
+
+static void snapshot_pose(XtrEffectMemory m, uint32_t car)
+{
+    const XtrDrawPose pose = xtr_draw_pose((XtrViewPose){
+        xtr_ram_read16(m, car + 0x8e), xtr_ram_read16(m, car + 0x92), xtr_ram_read16(m, car + 0x8a),
+        xtr_ram_read16(m, car + 0x5d), xtr_ram_read16(m, car + 0x57), xtr_ram_read16(m, car + 0x52),
+    });
+    xtr_ram_write16(m, car + 0x96, pose.x);
+    xtr_ram_write16(m, car + 0x98, pose.z);
+    xtr_ram_write16(m, car + 0x8c, pose.yaw);
+    xtr_ram_write16(m, car + 0x60, pose.body_direction);
+    xtr_ram_write16(m, car + 0x62, pose.slip);
+    xtr_ram_write16(m, car + 0x54, pose.lean);
+}
+
+const char *xtr_render_snapshot(XtrCallbackState *f, XtrEffectMemory m)
+{
+    const uint16_t count = xtr_ram_read16(m, CAR_COUNT);
+    if (!count || count > 8) return "invalid XTR car count for view snapshot";
+    xtr_ram_write32(m, VIEW_FIELD, xtr_ram_read32(m, VIEW_FIELD) + 1u);
+    const bool tall = xtr_ram_read16(m, VIEW_TALL) != 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t car = ROSTER + CAR_STRIDE * i;
+        snapshot_pose(m, car);
+        const XtrDrawPosition pos = xtr_draw_position(xtr_ram_read16(m, car + 0x6c), xtr_ram_read16(m, car + 0x70),
+                                                      xtr_ram_read16(m, car + 0x78), tall);
+        xtr_ram_write16(m, car + 0x74, pos.x);
+        xtr_ram_write16(m, car + 0x76, pos.z);
+        xtr_ram_write16(m, car + 0x7a, pos.height);
+        xtr_ram_write16(m, car + 0x1e, xtr_ram_read16(m, car + 0x1c));
+        xtr_ram_write32(m, car + 0x12, xtr_ram_read32(m, car + 4));
+    }
+    if (xtr_ram_read16(m, EXTRA_ENABLED)) snapshot_pose(m, EXTRA_CAR);
+    xtr_ram_write32(m, DRAWN_FIELD, xtr_ram_read32(m, RACE_FIELD));
+    finish_callback(f, m);
+    return NULL;
+}
+
+static const char *draw_backdrop(XtrEffectMemory m, XtrRenderStats *stats, uint32_t dst, uint32_t camera,
+                                 uint16_t previous)
+{
+    const uint16_t width = xtr_ram_read16(m, VIEW_WIDTH), height = xtr_ram_read16(m, VIEW_HEIGHT);
+    const bool panorama = !(xtr_ram_read16(m, HIDE_PANORAMA) & 0x8000u);
+    const bool tall = xtr_ram_read16(m, VIEW_TALL) != 0;
+    const XtrBackdropBand band = xtr_backdrop_band(width, height, previous, xtr_ram_read16(m, DIRTY_BOTTOM),
+                                                    xtr_ram_read16(m, ROAD_ROWS), panorama, tall);
+    if (panorama) xtr_ram_write16(m, DIRTY_BOTTOM, band.bottom);
+    if (band.clear_bytes) {
+        memset(span(m, dst + band.clear_offset, band.clear_bytes), XTR_SKY_INDEX, band.clear_bytes);
+        if (stats) ++stats->clears;
+    }
+    if (panorama) {
+        const bool dense = xtr_ram_read16(m, VIEW_DENSE) != 0;
+        const XtrPanorama plot = xtr_panorama_plan(width, xtr_ram_read16(m, SKY_ROWS),
+                                                   xtr_ram_read16(m, camera + 0x8c), dense, tall);
+        const uint32_t pixels = (uint32_t)width * height;
+        const uint64_t source_size = xtr_panorama_source_size(plot);
+        if (source_size > UINT32_MAX) return "XTR panorama exceeds its storage range";
+        uint8_t *target = span(m, dst, pixels);
+        const uint8_t *source = span(m, xtr_ram_read32(m, PANORAMA_PIXELS), (uint32_t)source_size);
+        const uint8_t *steps = span(m, xtr_ram_read32(m, COLUMN_STEPS), 4u * width);
+        if (!xtr_panorama_draw(plot, target, pixels, source, (size_t)source_size, steps))
+            return "XTR panorama columns exceed the viewport";
+        if (stats) {
+            ++stats->panoramas;
+            stats->tall_panoramas += tall;
+            stats->dense_panoramas += dense;
+        }
+    }
+    return NULL;
+}
+
+typedef struct {
+    XtrEffectMemory memory;
+    uint32_t tiles;
+} TrackTextures;
+
+static const uint8_t *road_texture(void *context, int32_t tile)
+{
+    const TrackTextures *t = context;
+    return span(t->memory, xtr_ram_read32(t->memory, t->tiles + 4u * (uint32_t)tile), 0x4000);
+}
+
+static uint32_t yaw_index(XtrEffectMemory m, uint32_t camera)
+{
+    return m.vectors + 2u * xtr_ram_word_index((uint16_t)(720u - xtr_ram_read16(m, camera + 0x8c)));
+}
+
+static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats, uint32_t dst,
+                               uint32_t camera)
+{
+    const uint32_t angle = yaw_index(m, camera);
+    const XtrRoadView pose = xtr_road_view(xtr_ram_read16(m, camera + 0x96), xtr_ram_read16(m, camera + 0x98),
+                                           xtr_ram_read16(m, angle), xtr_ram_read16(m, angle + 0x168));
+    xtr_ram_write16(m, 0x8e1f3e, pose.tile_x);
+    xtr_ram_write16(m, 0x8e1f40, pose.tile_z);
+    xtr_ram_write16(m, 0x8e1f54, pose.center_x);
+    xtr_ram_write16(m, 0x8e1f56, pose.center_z);
+    xtr_ram_write32(m, 0x911000, pose.direction_x);
+    xtr_ram_write32(m, 0x911004, pose.direction_z);
+    const uint16_t width = xtr_ram_read16(m, VIEW_WIDTH);
+    uint32_t output = dst + (uint32_t)width * xtr_ram_read16(m, VIEW_HEIGHT) - width;
+    xtr_ram_write16(m, 0x8e1f5e, width);
+    const uint32_t stride = xtr_ram_read32(m, 0x8e1f5c);
+    const bool half_step = xtr_ram_read16(m, VIEW_DENSE) != 0;
+    const uint8_t *lanes = span(m, xtr_ram_read32(m, 0x91089e), (width / 2u) * 4u);
+    const unsigned gaps[] = {
+        xtr_road_pair_gap(xtr_ram_read32(m, 0x910896)), xtr_road_pair_gap(xtr_ram_read32(m, 0x91089a)),
+        xtr_road_pair_gap(xtr_ram_read32(m, 0x91088e)), xtr_road_pair_gap(xtr_ram_read32(m, 0x910892)),
+    };
+    TrackTextures textures = {m, xtr_ram_read32(m, ROAD_TILE_TABLE)};
+    if (width > r->ground_stride) {
+        uint16_t *next = realloc(r->ground_columns, (size_t)width * 3u * sizeof *next);
+        if (!next) return "unable to allocate XTR ground scanline order";
+        r->ground_columns = next;
+        r->ground_stride = width;
+    }
+    bool ready[3] = {false, false, false};
+    for (uint32_t depth = ROW_DEPTHS;; depth += 8) {
+        const uint32_t distance = xtr_ram_read32(m, depth);
+        if (!xtr_road_has_line(distance)) break;
+        XtrRoadLine line;
+        if (!xtr_road_project_line(pose, distance, xtr_ram_read32(m, depth + 4), width, half_step, &line))
+            return "XTR ground perspective divisor is zero";
+        const unsigned quadrant = ((line.step_z << 2) & 0x8000u ? 2u : 0u) | (line.step_x >> 31);
+        const unsigned gap = gaps[quadrant];
+        if (!gap) return "Unknown XTR ground byte layout";
+        const unsigned layout = gap == 2 ? 0 : gap == 4 ? 1 : 2;
+        uint16_t *order = r->ground_columns + layout * r->ground_stride;
+        if (!ready[layout]) {
+            if (!xtr_road_column_order(width, gap, lanes, order)) return "XTR ground columns exceed the viewport";
+            ready[layout] = true;
+        }
+        if (!xtr_road_draw_line(line, width, order, span(m, output, width), road_texture, &textures))
+            return "XTR ground step exceeds one texture tile";
+        output -= stride;
+        if (stats) ++stats->ground_rows;
+    }
+    xtr_ram_write32(m, 0x8e1f58, output);
+    return NULL;
+}
+
+typedef struct {
+    XtrRaceRenderer *renderer;
+    XtrEffectMemory memory;
+    XtrScenePoint camera;
+    XtrSceneBasis basis;
+    size_t count;
+} Scene;
+
+static bool project(Scene *s, uint32_t object, XtrScenePoint position, bool car)
+{
+    XtrSceneEntry entry = {.object = object};
+    if (!xtr_scene_project(s->camera, s->basis, position, car, &entry.projection)) return true;
+    XtrRaceRenderer *r = s->renderer;
+    if (s->count == r->scene_capacity) {
+        if (r->scene_capacity > SIZE_MAX / sizeof entry / 2u) return false;
+        const size_t capacity = r->scene_capacity ? r->scene_capacity * 2u : 64u;
+        XtrSceneEntry *next = realloc(r->scene, capacity * sizeof entry);
+        if (!next) return false;
+        r->scene = next;
+        r->scene_capacity = capacity;
+    }
+    r->scene[s->count++] = entry;
+    return true;
+}
+
+static void write_marker(XtrEffectMemory m, uint32_t target, uint16_t direction, XtrScenePoint car)
+{
+    const uint32_t angle = m.vectors + 2u * xtr_ram_word_index(direction);
+    const XtrScenePoint marker = xtr_scene_marker(car, (XtrSceneBasis){
+        xtr_ram_read16(m, angle + 0x2d0), xtr_ram_read16(m, angle + 0x168),
+    });
+    xtr_ram_write16(m, target, marker.x);
+    xtr_ram_write16(m, target + 2, marker.z);
+}
+
+static bool walk_objects(Scene *s, uint32_t view, uint32_t object, uint16_t last)
+{
+    const XtrEffectMemory m = s->memory;
+    if (last & 0x8000u) return true;
+    for (;;) {
+        const uint16_t x = xtr_ram_read16(m, object + 2);
+        const uint32_t owner = x == 0xfffeu ? xtr_ram_read32(m, MARKER_OWNER) : 0;
+        const uint32_t field = x & 0x8000u ? xtr_ram_read32(m, DRAWN_FIELD) : 0;
+        const uint32_t due = x & 0x8000u ? xtr_ram_read32(m, object + 0xc) : 0;
+        switch (xtr_scene_slot(x, x == 0xfffeu && owner == xtr_ram_read32(m, view + 0x16), field, due)) {
+        case XTR_SCENE_END: return true;
+        case XTR_SCENE_GAP: object += 16; continue;
+        case XTR_SCENE_PLACE_MARKER: {
+            const uint32_t marker = xtr_ram_read16(m, object + 8) ? MARKER_SECOND : MARKER_FIRST;
+            const uint32_t pos = xtr_ram_read32(m, marker);
+            xtr_ram_write32(m, object + 2, pos);
+            if (!pos) {
+                xtr_ram_write16(m, owner, (uint16_t)(xtr_ram_read16(m, owner) - 1u));
+                break;
+            }
+            xtr_ram_write32(m, object + 0xc, xtr_ram_read32(m, RACE_FIELD));
+            xtr_ram_write16(m, object + 8, xtr_ram_read16(m, object + 6));
+            xtr_ram_write16(m, object + 6, 1);
+            xtr_ram_write32(m, marker, 0);
+            continue;
+        }
+        case XTR_SCENE_WAKE_OBJECT:
+            xtr_ram_write32(m, object + 0xc, field);
+            xtr_ram_write16(m, object + 2, xtr_ram_read16(m, object + 8));
+            xtr_ram_write16(m, object + 8, xtr_ram_read16(m, object + 6));
+            xtr_ram_write16(m, object + 6, 1);
+            continue;
+        case XTR_SCENE_PROJECT:
+            if (!project(s, object, (XtrScenePoint){x, xtr_ram_read16(m, object + 4)}, false)) return false;
+            break;
+        case XTR_SCENE_KEEP: break;
+        }
+        object += 16;
+        if (!last--) return true;
+    }
+}
+
+static bool walk_owned(Scene *s, uint32_t view, uint32_t list)
+{
+    xtr_ram_write32(s->memory, MARKER_OWNER, list);
+    return walk_objects(s, view, list + 2, xtr_ram_read16(s->memory, list));
+}
+
+static uint8_t art_byte(void *context, uint32_t at)
+{
+    return xtr_ram_read8(*(const XtrEffectMemory *)context, at);
+}
+static uint16_t art_word(void *context, uint32_t at)
+{
+    return xtr_ram_read16(*(const XtrEffectMemory *)context, at);
+}
+static uint32_t art_long(void *context, uint32_t at)
+{
+    return xtr_ram_read32(*(const XtrEffectMemory *)context, at);
+}
+
+static const char *draw_scene(const Scene *s, XtrRenderStats *stats, uint32_t dst, uint32_t camera)
+{
+    XtrEffectMemory m = s->memory;
+    XtrSpriteView view = {
+        xtr_ram_read16(m, VIEW_WIDTH), xtr_ram_read16(m, VIEW_HEIGHT), xtr_ram_read16(m, VIEW_GROUND_HEIGHT),
+        xtr_ram_read16(m, VIEW_ORIGIN), xtr_ram_read16(m, DIRTY_BOTTOM),
+        xtr_ram_read16(m, VIEW_TALL) != 0, xtr_ram_read16(m, VIEW_DENSE) != 0,
+    };
+    const XtrSpriteArtReader reader = {&m, art_byte, art_word, art_long};
+    const XtrSpriteArtBanks banks = {
+        0x8e5e7c, 0x8e157a, xtr_ram_read32(m, 0x8e1546), 0x90ceda,
+        m.decay_sprite_bank, camera, camera == EXTRA_CAR, (xtr_ram_read8(m, 0x8e14c1) & 1u) != 0,
+    };
+    const uint32_t table = xtr_ram_read32(m, COLUMN_STEPS);
+    const uint16_t previous = view.dirty_bottom;
+    for (size_t i = 0; i < s->count; ++i) {
+        const XtrSpriteArt sprite = xtr_race_sprite_art(reader, banks, s->renderer->scene[i]);
+        if (sprite.status == XTR_ART_INVALID_FRAME) return "XTR race object frame is outside the original frame range";
+        if (sprite.status == XTR_ART_SKIP) continue;
+        XtrSpritePlacement position = xtr_project_sprite(view, sprite.pose);
+        if (position.visibility == XTR_SPRITE_INVALID_PROJECTION) return "XTR projected sprite divisor is zero";
+        view.dirty_bottom = position.dirty_bottom;
+        if (position.visibility != XTR_SPRITE_VISIBLE) continue;
+
+        const uint16_t x = position.x;
+        XtrSpriteBlit draw = position.blit;
+        draw.before_first_pixel = (uint32_t)(view.height - position.y) * view.width +
+                                  xtr_ram_word_index((uint16_t)(x & 0xffe0u)) +
+                                  xtr_ram_read32(m, table - 128u + (x & 31u) * 4u);
+        const uint32_t target_size = (uint32_t)view.width * view.height;
+        uint8_t *output = span(m, dst, target_size);
+        const uint8_t *texture = span(m, sprite.pixels, (uint32_t)draw.source_width * draw.source_height);
+        const uint8_t *columns = span(m, table + (uint32_t)x * 4u, draw.columns * 4u);
+        const XtrSpriteResult result = xtr_draw_sprite(draw, output, target_size, texture, columns);
+        if (result != XTR_SPRITE_OK) {
+            if (stats)
+                fprintf(stderr, "Sprite %u room %ux%u source %ux%u draw %ux%u dest %x x %x+%x y %x+%x carry %d mirror %d\n",
+                        (unsigned)result, (unsigned)view.width, (unsigned)view.height,
+                        (unsigned)draw.source_width, (unsigned)draw.source_height, (unsigned)draw.columns,
+                        (unsigned)draw.rows, draw.before_first_pixel, draw.column_phase, draw.column_step,
+                        draw.row_phase, draw.row_step, draw.row_carry, draw.mirror);
+            return "XTR projected sprite exceeds its draw bounds";
+        }
+        if (stats) {
+            ++stats->sprites;
+            stats->mirrored_sprites += draw.mirror;
+        }
+    }
+    if (previous != view.dirty_bottom) xtr_ram_write16(m, DIRTY_BOTTOM, view.dirty_bottom);
+    return NULL;
+}
+
+static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats, uint32_t dst,
+                                uint32_t view)
+{
+    const char *allocation_failure = "unable to allocate XTR scene draw list";
+    const XtrScenePoint origin = {xtr_ram_read16(m, view + 0x74), xtr_ram_read16(m, view + 0x76)};
+    const XtrSceneMarkerAngles angles = xtr_scene_marker_angles(xtr_ram_read16(m, view + 0x60));
+    write_marker(m, MARKER_SECOND, angles.second, origin);
+    write_marker(m, MARKER_FIRST, angles.first, origin);
+
+    const uint32_t angle = yaw_index(m, view);
+    Scene scene = {
+        .renderer = r, .memory = m,
+        .camera = {xtr_ram_read16(m, view + 0x96), xtr_ram_read16(m, view + 0x98)},
+        .basis = {xtr_ram_read16(m, angle), xtr_ram_read16(m, angle + 0x168)},
+    };
+    const uint16_t count = xtr_ram_read16(m, CAR_COUNT);
+    if (!count || count > 8) return "invalid XTR car count for scene";
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t car = ROSTER + CAR_STRIDE * i;
+        if (!project(&scene, car, (XtrScenePoint){xtr_ram_read16(m, car + 0x74), xtr_ram_read16(m, car + 0x76)}, true))
+            return allocation_failure;
+    }
+    const size_t cars = scene.count;
+    uint16_t last = xtr_ram_read16(m, EFFECT_LAST);
+    if (!(last & 0x8000u)) {
+        uint32_t effect = xtr_ram_read32(m, EFFECT_LIST);
+        do {
+            uint16_t x;
+            while (!(x = xtr_ram_read16(m, effect + 2)) || (x & 0x8000u)) effect += 16;
+            const uint32_t graphic = xtr_ram_read32(m, effect + 8);
+            const XtrScenePoint pos = xtr_scene_effect_position((XtrScenePoint){x, xtr_ram_read16(m, effect + 4)},
+                (XtrScenePoint){xtr_ram_read16(m, graphic), xtr_ram_read16(m, graphic + 8)});
+            if (!project(&scene, effect, pos, false)) return allocation_failure;
+            effect += 16;
+        } while (last--);
+    }
+    const size_t cars_and_effects = scene.count;
+    if (!walk_objects(&scene, view, xtr_ram_read32(m, TRANSIENT_OBJECTS), xtr_ram_read16(m, TRANSIENT_LAST)) ||
+        !walk_objects(&scene, view, xtr_ram_read32(m, PRIMARY_OBJECTS), xtr_ram_read16(m, PRIMARY_LAST)))
+        return allocation_failure;
+    const uint16_t owned = xtr_ram_read16(m, OWNED_MODE);
+    if (!(owned & 0x8000u)) {
+        if (!owned) {
+            if (!walk_owned(&scene, view, xtr_ram_read32(m, view + 0x16))) return allocation_failure;
+        } else {
+            for (uint32_t i = 1; i <= 8; ++i)
+                if (!walk_owned(&scene, view, xtr_ram_read32(m, OWNED_LISTS - 4u * i))) return allocation_failure;
+        }
+    }
+    if (stats) {
+        stats->cars += (unsigned)cars;
+        stats->effects += (unsigned)(cars_and_effects - cars);
+        stats->objects += (unsigned)(scene.count - cars_and_effects);
+    }
+    xtr_scene_sort(r->scene, scene.count);
+    return draw_scene(&scene, stats, dst, view);
+}
+
+const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEffectMemory m, bool trace)
+{
+    XtrRenderStats *stats = trace ? &r->stats : NULL;
+    const uint32_t bank = xtr_ram_read32(m, DRAWING_BANK);
+    uint32_t dst = bank;
+    const uint16_t first = xtr_ram_read16(m, LINK_ORDER) ? xtr_ram_read16(m, LINK_FIRST_COUNT) : 0;
+    XtrViewportCursor views = xtr_first_viewport(xtr_ram_read16(m, LOCAL_VIEWS), first,
+                                                  xtr_ram_read16(m, EXTRA_ENABLED) != 0);
+    xtr_ram_write32(m, VIEW_CURSOR, dst);
+    xtr_ram_write16(m, LAST_VIEW, views.last_slot);
+    xtr_ram_write32(m, ACTIVE_CAMERA, ROSTER + views.camera_offset);
+    for (;;) {
+        xtr_ram_write16(m, ACTIVE_VIEW, views.slot);
+        const uint32_t camera = ROSTER + views.camera_offset;
+        const uint32_t band = bank + 4u * xtr_ram_word_index(views.slot);
+        const uint16_t previous = xtr_ram_read16(m, band + 2);
+        xtr_ram_write16(m, band, previous);
+        xtr_ram_write16(m, DIRTY_BOTTOM, (uint16_t)(xtr_ram_read16(m, ROAD_ROWS) - 1u));
+        const char *error = draw_backdrop(m, stats, dst, camera, previous);
+        if (!error) error = draw_ground(r, m, stats, dst, camera);
+        if (!error) error = render_scene(r, m, stats, dst, camera);
+        if (error) return error;
+        const uint16_t bottom = xtr_ram_read16(m, DIRTY_BOTTOM);
+        xtr_ram_write16(m, band + 2, bottom);
+        xtr_ram_write16(m, band, xtr_viewport_dirty_extent(previous, bottom));
+        dst += xtr_ram_read32(m, VIEW_STRIDE);
+        xtr_ram_write32(m, VIEW_CURSOR, dst);
+        const bool next = xtr_next_viewport(&views);
+        xtr_ram_write32(m, ACTIVE_CAMERA, ROSTER + views.camera_offset);
+        if (!next) break;
+    }
+    finish_callback(f, m);
+    return NULL;
+}

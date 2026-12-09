@@ -35,7 +35,7 @@ add_library(xtr_race_rules STATIC
     src/race_car_contact.c src/race_car_impulse.c src/race_vehicle_contact.c src/race_random.c src/race_ai.c
     src/race_ai_route.c src/race_driver_input.c src/race_drivers.c src/race_view_pose.c src/race_backdrop.c
     src/chunky_frame.c src/race_present.c
-    src/race_projection.c src/race_raster.c src/race_scene.c src/race_sprite.c
+    src/race_projection.c src/race_raster.c src/race_render_live.c src/race_scene.c src/race_sprite.c
     src/race_sprite_view.c src/race_sprite_art.c src/race_standings.c src/race_checkpoints.c
     src/race_results.c src/race_progress.c src/race_export.c src/race_setup.c src/race_heap.c src/race_lifecycle.c src/race_field.c src/race_loop.c
     src/race_palette.c src/race_object_motion.c src/race_effects.c src/race_effect_tick.c src/race_projectile_pool.c

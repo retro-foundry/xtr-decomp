@@ -11,8 +11,6 @@
 #include "race_random.h"
 #include "race_ai.h"
 #include "race_drivers.h"
-#include "race_view_pose.h"
-#include "race_backdrop.h"
 #include "race_projection.h"
 #include "race_setup.h"
 #include "race_setup_abi.hpp"
@@ -29,11 +27,7 @@
 #include "race_recovery_update.h"
 #include "race_hud_abi.hpp"
 #include "race_sfx.h"
-#include "race_raster.h"
-#include "race_scene.h"
-#include "race_sprite.h"
-#include "race_sprite_art.h"
-#include "race_sprite_view.h"
+#include "race_render_live.h"
 #include "race_progress.h"
 #include "race_export.h"
 #include "cup_grid.h"
@@ -99,6 +93,7 @@ class Frontend {
 public:
     static constexpr u8 escape_key = XTR_SDL_ESCAPE;
     static constexpr u8 help_key = XTR_SDL_HELP;
+    ~Frontend() { xtr_race_renderer_release(&renderer_); }
 
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
              bool deterministic_replay, fs::path save_dir = {})
@@ -248,12 +243,13 @@ public:
                         driver_stats_.gate_advances, driver_stats_.recoveries, driver_stats_.items);
         if (trace_renderer_)
             std::printf("%u backdrop clears, %u panorama draws (%u tall, %u dense), %u projected ground rows\n",
-                        backdrop_clears_, panorama_draws_, tall_panoramas_, dense_panoramas_, ground_rows_);
+                        renderer_.stats.clears, renderer_.stats.panoramas, renderer_.stats.tall_panoramas,
+                        renderer_.stats.dense_panoramas, renderer_.stats.ground_rows);
         if (trace_renderer_)
             std::printf("%u car, %u effect and %u trackside scene entries\n",
-                        scene_cars_, scene_effects_, scene_objects_);
+                        renderer_.stats.cars, renderer_.stats.effects, renderer_.stats.objects);
         if (trace_renderer_)
-            std::printf("%u chunky sprites drawn (%u mirrored)\n", sprites_drawn_, sprites_mirrored_);
+            std::printf("%u chunky sprites drawn (%u mirrored)\n", renderer_.stats.sprites, renderer_.stats.mirrored_sprites);
         if (trace_standings_)
             std::printf("%u race standings updates\n", progress_stats_.standings);
         if (trace_standings_)
@@ -2224,334 +2220,18 @@ private:
         cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
-    void snapshot_race_view() {
-        runtime_.write32(0x8e14be, runtime_.read32(0x8e14be) + 1u);
-        const auto snapshot_pose = [&](u32 car) {
-            const auto pose = xtr_draw_pose({
-                runtime_.read16(car + 0x8e), runtime_.read16(car + 0x92), runtime_.read16(car + 0x8a),
-                read_data16(runtime_, car + 0x5d), read_data16(runtime_, car + 0x57),
-                runtime_.read16(car + 0x52),
-            });
-            runtime_.write16(car + 0x96, pose.x);
-            runtime_.write16(car + 0x98, pose.z);
-            runtime_.write16(car + 0x8c, pose.yaw);
-            runtime_.write16(car + 0x60, pose.body_direction);
-            runtime_.write16(car + 0x62, pose.slip);
-            runtime_.write16(car + 0x54, pose.lean);
-        };
-        const bool tall = runtime_.read16(0x8e1432) != 0;
-        auto car = 0x8e16dau;
-        auto remaining = static_cast<u16>(runtime_.read16(0x8e1422) - 1u);
-        do {
-            snapshot_pose(car);
-            const auto position = xtr_draw_position(
-                runtime_.read16(car + 0x6c), runtime_.read16(car + 0x70), runtime_.read16(car + 0x78), tall);
-            runtime_.write16(car + 0x74, position.x);
-            runtime_.write16(car + 0x76, position.z);
-            runtime_.write16(car + 0x7a, position.height);
-            runtime_.write16(car + 0x1e, runtime_.read16(car + 0x1c));
-            runtime_.write32(car + 0x12, runtime_.read32(car + 4));
-            car += 0xe2;
-        } while (remaining--);
-        if (runtime_.read16(0x8e1ecc)) snapshot_pose(0x8e1dea);
-        runtime_.write32(0x8e14ba, runtime_.read32(0x8e14b6));
-        // The remaining foreground code still uses A6 as its device base.
-        // SDL owns publication, so there is no display interrupt to mask.
-        cpu_.a[6] = 0xdff000;
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
     std::span<u8> render_bytes(u32 address, u64 size) {
         if (auto* data = ram_.span(address, size))
             return {data, static_cast<size_t>(size)};
         throw FatalError{"XTR render data is outside its storage range", cpu_.pc};
     }
 
-    void render_race_viewports() {
-        constexpr u32 first_car = 0x8e16da;
-        const auto frame = runtime_.read32(0x902344);
-        auto viewport = frame;
-        const auto first_camera = runtime_.read16(0x8e1416) ? runtime_.read16(0x8e1418) : u16(0);
-        auto views = xtr_first_viewport(runtime_.read16(0x8e141c), first_camera, runtime_.read16(0x8e1ecc) != 0);
-        runtime_.write32(0x8e1510, viewport);
-        runtime_.write16(0x8e14d4, views.last_slot);
-        runtime_.write32(0x8e14d6, first_car + views.camera_offset);
-        for (;;) {
-            runtime_.write16(0x8e141e, views.slot);
-            const auto camera = first_car + views.camera_offset;
-            const auto band = frame + 4u * sign_extend_16(views.slot);
-            const auto previous_rows = runtime_.read16(band + 2);
-            runtime_.write16(band, previous_rows);
-            runtime_.write16(0x8e14e2, static_cast<u16>(runtime_.read16(0x8e14da) - 1u));
-
-            render_backdrop(viewport, camera, previous_rows);
-            render_ground(viewport, camera);
-            render_race_scene(viewport, camera);
-            const auto bottom = runtime_.read16(0x8e14e2);
-            runtime_.write16(band + 2, bottom);
-            runtime_.write16(band, xtr_viewport_dirty_extent(previous_rows, bottom));
-
-            viewport += runtime_.read32(0x8e1514);
-            runtime_.write32(0x8e1510, viewport);
-            const bool next = xtr_next_viewport(&views);
-            runtime_.write32(0x8e14d6, first_car + views.camera_offset);
-            if (!next) break;
-        }
-        // The still-compiled display callback expects the device base.
-        cpu_.a[6] = 0xdff000;
-        cpu_.pc = pop_data32(runtime_, cpu_);
-    }
-
-    void render_backdrop(u32 viewport, u32 camera, u16 previous) {
-        const auto width = runtime_.read16(0x8e1428), height = runtime_.read16(0x8e142a);
-        const bool panorama = !(runtime_.read16(0x8e143a) & 0x8000u);
-        const bool tall = runtime_.read16(0x8e1432) != 0;
-        const auto band = xtr_backdrop_band(width, height, previous, runtime_.read16(0x8e14e2),
-                                            runtime_.read16(0x8e14da), panorama, tall);
-        if (panorama) runtime_.write16(0x8e14e2, band.bottom);
-        if (band.clear_bytes) {
-            const auto clear = render_bytes(viewport + band.clear_offset, band.clear_bytes);
-            std::fill(clear.begin(), clear.end(), XTR_SKY_INDEX);
-            if (trace_renderer_) ++backdrop_clears_;
-        }
-        if (panorama) {
-            const bool dense = runtime_.read16(0x8e1430) != 0;
-            const auto plot = xtr_panorama_plan(width, runtime_.read16(0x8e14dc), runtime_.read16(camera + 0x8c),
-                                                dense, tall);
-            const auto dst = render_bytes(viewport, u32(width) * height);
-            const auto src = render_bytes(runtime_.read32(0x8e1fc6), xtr_panorama_source_size(plot));
-            const auto steps = render_bytes(runtime_.read32(0x911a7a), u32(width) * 4u);
-            if (!xtr_panorama_draw(plot, dst.data(), dst.size(), src.data(), src.size(), steps.data()))
-                throw FatalError{"XTR panorama columns exceed the viewport", cpu_.pc};
-            if (trace_renderer_) {
-                ++panorama_draws_;
-                tall_panoramas_ += tall;
-                dense_panoramas_ += dense;
-            }
-        }
-    }
-
-    void render_ground(u32 viewport, u32 camera) {
-        const auto heading = runtime_.read16(camera + 0x8c);
-        const auto angle = 0x8e2d7cu + 2u * sign_extend_16(static_cast<u16>(720u - heading));
-        const auto pose = xtr_road_view(runtime_.read16(camera + 0x96), runtime_.read16(camera + 0x98),
-                                        runtime_.read16(angle), runtime_.read16(angle + 0x168));
-        runtime_.write16(0x8e1f3e, pose.tile_x);
-        runtime_.write16(0x8e1f40, pose.tile_z);
-        runtime_.write16(0x8e1f54, pose.center_x);
-        runtime_.write16(0x8e1f56, pose.center_z);
-        runtime_.write32(0x911000, pose.direction_x);
-        runtime_.write32(0x911004, pose.direction_z);
-        const auto width = runtime_.read16(0x8e1428);
-        const auto last_row = viewport + u32(width) * runtime_.read16(0x8e142a) - width;
-        runtime_.write16(0x8e1f5e, width);
-        const auto row_stride = runtime_.read32(0x8e1f5c);
-        const bool half_step = runtime_.read16(0x8e1430) != 0;
-        const auto lanes = render_bytes(runtime_.read32(0x91089e), u32(width / 2u) * 4u);
-        const std::array gaps{
-            xtr_road_pair_gap(runtime_.read32(0x910896)), xtr_road_pair_gap(runtime_.read32(0x91089a)),
-            xtr_road_pair_gap(runtime_.read32(0x91088e)), xtr_road_pair_gap(runtime_.read32(0x910892)),
+    XtrEffectMemory render_memory() {
+        auto memory = race_effect_memory();
+        memory.memory = [](void* context, u32 address, u32 bytes) {
+            return static_cast<Frontend*>(context)->render_bytes(address, bytes).data();
         };
-        struct TrackTextures { Frontend& frontend; u32 tiles; };
-        TrackTextures textures{*this, runtime_.read32(0x8e1fa6)};
-        const auto get_texture = [](void *context, int32_t tile) -> const uint8_t* {
-            const auto& track = *static_cast<TrackTextures *>(context);
-            auto& draw = track.frontend;
-            const auto address = draw.runtime_.read32(track.tiles + static_cast<u32>(tile) * 4u);
-            return draw.render_bytes(address, 0x4000).data();
-        };
-        std::array<bool, 3> ready{};
-        auto output = last_row;
-        for (u32 depth = 0x8e4170;; depth += 8) {
-            const auto distance = runtime_.read32(depth);
-            if (!xtr_road_has_line(distance)) break;
-            XtrRoadLine line;
-            if (!xtr_road_project_line(pose, distance, runtime_.read32(depth + 4), width, half_step, &line))
-                throw FatalError{"XTR ground perspective divisor is zero", cpu_.pc};
-            const unsigned quadrant = ((line.step_z << 2) & 0x8000u ? 2u : 0u) |
-                                      (line.step_x >> 31);
-            const auto gap = gaps[quadrant];
-            if (!gap) throw FatalError{"Unknown XTR ground byte layout", cpu_.pc};
-            const size_t layout = gap == 2 ? 0 : gap == 4 ? 1 : 2;
-            auto& order = ground_order_[layout];
-            if (!ready[layout]) {
-                order.resize(width);
-                if (!xtr_road_column_order(width, gap, lanes.data(), order.data()))
-                    throw FatalError{"XTR ground columns exceed the viewport", cpu_.pc};
-                ready[layout] = true;
-            }
-            const auto row = render_bytes(output, width);
-            if (!xtr_road_draw_line(line, width, order.data(), row.data(), get_texture, &textures))
-                throw FatalError{"XTR ground step exceeds one texture tile", cpu_.pc};
-            output -= row_stride;
-            if (trace_renderer_) ++ground_rows_;
-        }
-        runtime_.write32(0x8e1f58, output);
-    }
-
-    void render_race_scene(u32 viewport, u32 view) {
-        constexpr u32 vectors = 0x8e2d7c, marker_owner = 0x911a86;
-        const XtrScenePoint camera{runtime_.read16(view + 0x96), runtime_.read16(view + 0x98)};
-        const XtrScenePoint car_origin{runtime_.read16(view + 0x74), runtime_.read16(view + 0x76)};
-        const auto angles = xtr_scene_marker_angles(runtime_.read16(view + 0x60));
-        const auto write_marker = [&](u32 target, u16 direction) {
-            const auto angle = vectors + sign_extend_16(direction) * 2u;
-            const auto marker = xtr_scene_marker(car_origin, {
-                runtime_.read16(angle + 0x2d0), runtime_.read16(angle + 0x168),
-            });
-            runtime_.write16(target, marker.x);
-            runtime_.write16(target + 2, marker.z);
-        };
-        write_marker(0x911a82, angles.second);
-        write_marker(0x911a7e, angles.first);
-        const auto orientation = vectors + sign_extend_16(static_cast<u16>(720u - runtime_.read16(view + 0x8c))) * 2u;
-        const XtrSceneBasis basis{runtime_.read16(orientation), runtime_.read16(orientation + 0x168)};
-        race_scene_.clear();
-        const auto project = [&](u32 object, XtrScenePoint pos, bool car) {
-            XtrSceneProjection projected;
-            if (xtr_scene_project(camera, basis, pos, car, &projected))
-                race_scene_.push_back({object, projected});
-        };
-        auto car = 0x8e16dau;
-        auto car_counter = static_cast<u16>(runtime_.read16(0x8e1422) - 1u);
-        do {
-            project(car, {runtime_.read16(car + 0x74), runtime_.read16(car + 0x76)}, true);
-            car += 0xe2;
-        } while (car_counter--);
-        const auto cars = race_scene_.size();
-
-        if (auto last = runtime_.read16(0x9047e8); !(last & 0x8000u)) {
-            auto effect = runtime_.read32(0x902352);
-            do {
-                u16 x;
-                while (!(x = runtime_.read16(effect + 2)) || (x & 0x8000u)) effect += 16;
-                const auto graphic = runtime_.read32(effect + 8);
-                project(effect, xtr_scene_effect_position({x, runtime_.read16(effect + 4)}, {
-                    runtime_.read16(graphic), runtime_.read16(graphic + 8),
-                }), false);
-                effect += 16;
-            } while (last--);
-        }
-        const auto cars_and_effects = race_scene_.size();
-
-        const auto walk_objects = [&](u32 object, u16 last) {
-            if (last & 0x8000u) return;
-            for (;;) {
-                const auto x = runtime_.read16(object + 2);
-                const auto owner = x == 0xfffeu ? runtime_.read32(marker_owner) : 0;
-                const auto field = x & 0x8000u ? runtime_.read32(0x8e14ba) : 0;
-                const auto due = x & 0x8000u ? runtime_.read32(object + 0xc) : 0;
-                switch (xtr_scene_slot(x, x == 0xfffeu && owner == runtime_.read32(view + 0x16), field, due)) {
-                case XTR_SCENE_END: return;
-                case XTR_SCENE_GAP: object += 16; continue;
-                case XTR_SCENE_PLACE_MARKER: {
-                    const auto marker = runtime_.read16(object + 8) ? 0x911a82u : 0x911a7eu;
-                    const auto pos = runtime_.read32(marker);
-                    runtime_.write32(object + 2, pos);
-                    if (!pos) {
-                        runtime_.write16(owner, static_cast<u16>(runtime_.read16(owner) - 1u));
-                        break;
-                    }
-                    runtime_.write32(object + 0xc, runtime_.read32(0x8e14b6));
-                    runtime_.write16(object + 8, runtime_.read16(object + 6));
-                    runtime_.write16(object + 6, 1);
-                    runtime_.write32(marker, 0);
-                    continue;
-                }
-                case XTR_SCENE_WAKE_OBJECT:
-                    runtime_.write32(object + 0xc, field);
-                    runtime_.write16(object + 2, runtime_.read16(object + 8));
-                    runtime_.write16(object + 8, runtime_.read16(object + 6));
-                    runtime_.write16(object + 6, 1);
-                    continue;
-                case XTR_SCENE_PROJECT: project(object, {x, runtime_.read16(object + 4)}, false); break;
-                case XTR_SCENE_KEEP: break;
-                }
-                object += 16;
-                if (!last--) return;
-            }
-        };
-        walk_objects(runtime_.read32(0x9047ee), runtime_.read16(0x9047e6));
-        walk_objects(runtime_.read32(0x9047ea), runtime_.read16(0x9047e4));
-        if (const auto mode = runtime_.read16(0x8dfa70); !(mode & 0x8000u)) {
-            const auto owned_list = [&](u32 list) {
-                runtime_.write32(marker_owner, list);
-                walk_objects(list + 2, runtime_.read16(list));
-            };
-            if (!mode)
-                owned_list(runtime_.read32(view + 0x16));
-            else
-                for (u32 i = 1; i <= 8; ++i)
-                    owned_list(runtime_.read32(0x9032d4 - i * 4u));
-        }
-        if (trace_renderer_) {
-            scene_cars_ += static_cast<unsigned>(cars);
-            scene_effects_ += static_cast<unsigned>(cars_and_effects - cars);
-            scene_objects_ += static_cast<unsigned>(race_scene_.size() - cars_and_effects);
-        }
-        xtr_scene_sort(race_scene_.data(), race_scene_.size());
-        draw_race_scene(viewport, view);
-    }
-
-    void draw_race_scene(u32 viewport, u32 camera) {
-        XtrSpriteView view{
-            runtime_.read16(0x8e1428), runtime_.read16(0x8e142a), runtime_.read16(0x8e1436),
-            runtime_.read16(0x8e1438), runtime_.read16(0x8e14e2),
-            runtime_.read16(0x8e1432) != 0, runtime_.read16(0x8e1430) != 0,
-        };
-        const XtrSpriteArtReader art_ram{
-            &runtime_,
-            [](void* rt, u32 at) { return static_cast<CallbackIO*>(rt)->read8(at); },
-            [](void* rt, u32 at) { return read_data16(*static_cast<CallbackIO*>(rt), at); },
-            [](void* rt, u32 at) { return read_data32(*static_cast<CallbackIO*>(rt), at); },
-        };
-        const XtrSpriteArtBanks banks{
-            0x8e5e7c, 0x8e157a, runtime_.read32(0x8e1546), 0x90ceda,
-            runtime_.read32(0x8e154a), camera, camera == 0x8e1dea,
-            (runtime_.read8(0x8e14c1) & 1u) != 0,
-        };
-        const auto table = runtime_.read32(0x911a7a);
-        const auto previous_bottom = view.dirty_bottom;
-        for (const auto& entry : race_scene_) {
-            const auto sprite = xtr_race_sprite_art(art_ram, banks, entry);
-            if (sprite.status == XTR_ART_INVALID_FRAME)
-                throw FatalError{"XTR race object frame is outside the original frame range", cpu_.pc};
-            if (sprite.status == XTR_ART_SKIP)
-                continue;
-            auto sprite_pos = xtr_project_sprite(view, sprite.pose);
-            if (sprite_pos.visibility == XTR_SPRITE_INVALID_PROJECTION)
-                throw FatalError{"XTR projected sprite divisor is zero", cpu_.pc};
-            view.dirty_bottom = sprite_pos.dirty_bottom;
-            if (sprite_pos.visibility != XTR_SPRITE_VISIBLE)
-                continue;
-            const auto x = sprite_pos.x;
-            auto& draw = sprite_pos.blit;
-            draw.before_first_pixel = u32(view.height - sprite_pos.y) * view.width +
-                                      sign_extend_16(x & 0xffe0u) +
-                                      runtime_.read32(table - 128u + (x & 31u) * 4u);
-            draw_sprite_pixels(draw, view, viewport, sprite.pixels, table + u32(x) * 4u);
-        }
-        if (previous_bottom != view.dirty_bottom)
-            runtime_.write16(0x8e14e2, view.dirty_bottom);
-    }
-
-    void draw_sprite_pixels(XtrSpriteBlit draw, XtrSpriteView view, u32 viewport, u32 pixels, u32 layout) {
-        const auto output = render_bytes(viewport, u32(view.width) * view.height);
-        const auto texture = render_bytes(pixels, u32(draw.source_width) * draw.source_height);
-        const auto columns = render_bytes(layout, draw.columns * 4u);
-        if (const auto result = xtr_draw_sprite(draw, output.data(), output.size(), texture.data(), columns.data());
-            result != XTR_SPRITE_OK) {
-            if (trace_renderer_)
-                std::fprintf(stderr, "Sprite %u room %ux%u source %ux%u draw %ux%u dest %x x %x+%x y %x+%x carry %d mirror %d\n",
-                             result, view.width, view.height, draw.source_width, draw.source_height, draw.columns,
-                             draw.rows, draw.before_first_pixel, draw.column_phase, draw.column_step,
-                             draw.row_phase, draw.row_step, draw.row_carry, draw.mirror);
-            throw FatalError{"XTR projected sprite exceeds its draw bounds", cpu_.pc};
-        }
-        if (trace_renderer_) {
-            ++sprites_drawn_;
-            sprites_mirrored_ += draw.mirror;
-        }
+        return memory;
     }
 
     void race_phase(u32 entry, u32 continuation) {
@@ -4212,8 +3892,14 @@ private:
             xtr_race_drivers_update(race_effect_memory(), cpu_.d[6], trace_ai_ ? &driver_stats_ : nullptr);
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x91cfae: snapshot_race_view(); return true;
-        case 0x90fd08: render_race_viewports(); return true;
+        case XTR_RENDER_SNAPSHOT:
+            if (const auto* error = xtr_render_snapshot(&cpu_, render_memory()))
+                throw FatalError{error, cpu_.pc};
+            return true;
+        case XTR_RENDER_VIEWPORTS:
+            if (const auto* error = xtr_render_viewports(&renderer_, &cpu_, render_memory(), trace_renderer_))
+                throw FatalError{error, cpu_.pc};
+            return true;
         case XTR_VEHICLE_PROPOSE: case XTR_VEHICLE_CONTACT: case XTR_VEHICLE_ACCEPT:
         case XTR_VEHICLE_SWEEP: case XTR_WALL_NEXT: case XTR_WALL_TEST:
         case XTR_WALL_HIT: case XTR_WALL_END: case XTR_PEER_TEST: case XTR_PEER_NEXT:
@@ -4710,16 +4396,11 @@ private:
     XtrRaceDriverStats driver_stats_{};
     bool trace_ai_ = false;
     bool trace_renderer_ = false;
-    unsigned backdrop_clears_ = 0, panorama_draws_ = 0, tall_panoramas_ = 0, dense_panoramas_ = 0;
-    unsigned ground_rows_ = 0;
-    unsigned scene_cars_ = 0, scene_effects_ = 0, scene_objects_ = 0;
-    std::vector<XtrSceneEntry> race_scene_;
-    unsigned sprites_drawn_ = 0, sprites_mirrored_ = 0;
+    XtrRaceRenderer renderer_{};
     bool trace_standings_ = false;
     XtrRaceProgressStats progress_stats_{};
     unsigned cup_presets_ = 0, cup_grid_reversals_ = 0, cup_podium_orders_ = 0;
     unsigned race_exports_ = 0, deferred_drivers_ = 0;
-    std::array<std::vector<u16>, 3> ground_order_;
 };
 
 void screenshot(const fs::path& out, const xtr::Screen& screen) {

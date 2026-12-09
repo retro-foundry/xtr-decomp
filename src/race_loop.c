@@ -2,6 +2,7 @@
 #include "race_car_tick.h"
 #include "race_effect_tick.h"
 #include "race_match_control.h"
+#include "race_render_live.h"
 #include "race_field.h"
 
 enum {
@@ -43,8 +44,8 @@ void xtr_race_begin_render(const XtrRaceLoop *l)
     write16(l, READY, 0);
     logic(f, 16, 0);
     phase(l, KEY_ENTRY, 0x91cc42);
-    phase(l, 0x91cfae, 0x91cc46); /* Snapshot updated camera and cars. */
-    phase(l, 0x90fd08, 0x91cc4c); /* Draw the indexed frame. */
+    phase(l, XTR_RENDER_SNAPSHOT, 0x91cc46);
+    phase(l, XTR_RENDER_VIEWPORTS, 0x91cc4c);
     f->a[0] = read32(l, PUBLISH_CALLBACK);
     l->push_continuation(l->context, XTR_RACE_RENDER_RESUME);
     f->pc = f->a[0];
