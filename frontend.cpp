@@ -16,8 +16,7 @@
 #include "race_car_impulse.h"
 #include "race_random.h"
 #include "race_ai.h"
-#include "race_ai_route.h"
-#include "race_driver_input.h"
+#include "race_drivers.h"
 #include "race_view_pose.h"
 #include "race_backdrop.h"
 #include "race_projection.h"
@@ -257,7 +256,7 @@ public:
         }
         if (trace_ai_)
             std::printf("%u computer driver gate advances, %u recoveries, %u item decisions\n",
-                        ai_gate_advances_, ai_recoveries_, ai_items_);
+                        driver_stats_.gate_advances, driver_stats_.recoveries, driver_stats_.items);
         if (trace_renderer_)
             std::printf("%u backdrop clears, %u panorama draws (%u tall, %u dense), %u projected ground rows\n",
                         backdrop_clears_, panorama_draws_, tall_panoramas_, dense_panoramas_, ground_rows_);
@@ -4474,130 +4473,6 @@ private:
         cpu_.pc = 0x914038;
     }
 
-    u16 update_ai_route(u32 car, u16 node_count) {
-        constexpr u32 random_seed = 0x91cd88;
-        const auto seed = runtime_.read32(random_seed);
-        struct RouteTables {
-            CallbackIO& ram;
-            u32 gates, car;
-        } tables{runtime_, runtime_.read32(0x8e1fc2), car};
-        auto read_gate = [](void *context, u16 index) -> XtrAiGate {
-            const auto& t = *static_cast<RouteTables *>(context);
-            const auto offset = xtr::abi::sign_extend_16(static_cast<u16>(index * 2u)) * 8u;
-            const auto node = t.gates + offset;
-            return {t.ram.read16(node), t.ram.read16(node + 2), t.ram.read16(node + 4),
-                    t.ram.read16(node + 6), t.ram.read16(node + 8), t.ram.read16(node + 10),
-                    t.ram.read32(node + 12)};
-        };
-        auto read_item = [](void *context, u16 index) {
-            const auto& t = *static_cast<RouteTables *>(context);
-            return t.ram.read8(t.ram.read32(t.car + 0xba) + index);
-        };
-        XtrAiRoute route{
-            .car_x = runtime_.read16(car + 0x6c), .car_z = runtime_.read16(car + 0x70),
-            .node = runtime_.read16(car + 0xbe), .node_count = node_count,
-            .target_x = 0, .target_z = 0,
-            .lane = runtime_.read16(car + 0xc4), .lane_range = runtime_.read16(car + 0xc6),
-            .route_confidence = runtime_.read16(car + 0xc8),
-            .reverse_ticks = runtime_.read16(car + 0xca), .gate_ticks = runtime_.read16(car + 0xcc),
-            .item = runtime_.read16(car + 0x20), .item_chance = runtime_.read16(car + 0xce),
-            .controls = 0, .race_ticks = runtime_.read32(0x8e14b6), .seed = seed,
-            .items_locked = runtime_.read16(0x90d730) != 0, .replace_item = false,
-        };
-        const auto action = xtr_ai_route(&route, read_gate, read_item, &tables);
-        if (trace_ai_) {
-            ai_gate_advances_ += action == XTR_AI_ADVANCE_GATE;
-            ai_recoveries_ += action == XTR_AI_RECOVER_ROUTE;
-            ai_items_ += (route.controls & 16u) != 0;
-        }
-        runtime_.write16(car + 0xcc, route.gate_ticks);
-        if (route.replace_item) {
-            runtime_.write16(car + 0x20, route.item);
-            runtime_.write16(car + 0x2c, route.item);
-        }
-        if (action == XTR_AI_ADVANCE_GATE) runtime_.write16(car + 0xbe, route.node);
-        if (action != XTR_AI_HOLD_TARGET) {
-            runtime_.write16(car + 0xc0, route.target_x);
-            runtime_.write16(car + 0xc2, route.target_z);
-            runtime_.write16(car + 0xc4, route.lane);
-            runtime_.write16(car + 0xc8, route.route_confidence);
-            runtime_.write16(car + 0xca, route.reverse_ticks);
-            runtime_.write32(random_seed, route.seed);
-        }
-        return route.controls;
-    }
-
-    u8 drive_ai_car(u32 car, u16 controls) {
-        auto read_angle_word = [](void *context, int32_t offset) {
-            return static_cast<Frontend *>(context)->runtime_.read16(0x8e38bcu + static_cast<u32>(offset));
-        };
-        const auto bearing = xtr_ai_bearing(runtime_.read16(car + 0x6c), runtime_.read16(car + 0x70),
-                                            runtime_.read16(car + 0xc0), runtime_.read16(car + 0xc2),
-                                            read_angle_word, this);
-        const auto drive = xtr_ai_drive(bearing, xtr::abi::read_data16(runtime_, car + 0x5d),
-                                       runtime_.read16(car + 0x64), runtime_.read16(car + 0x4e),
-                                       runtime_.read16(car + 0xca), controls);
-        if (drive.set_steering) runtime_.write16(car + 0x4c, drive.steering);
-        if (drive.set_reverse_ticks) runtime_.write16(car + 0xca, drive.reverse_ticks);
-        return static_cast<u8>(drive.controls);
-    }
-
-    void update_race_driver_inputs() {
-        constexpr u32 car_records = 0x8e16da, car_stride = 0xe2, controller_bytes = 0x912c1e;
-        const auto count = runtime_.read16(0x8e1422);
-        const auto first_count = runtime_.read16(0x8e1418);
-        const auto second_count = runtime_.read16(0x8e141a);
-        const bool linked = runtime_.read16(0x8e1414) != 0;
-        const XtrDriverInputs input{
-            .car_count = count, .local_count = runtime_.read16(0x8e141c),
-            .link_first_count = first_count, .link_second_count = second_count,
-            .local_controls = cpu_.d[6], .link_controls = linked ? runtime_.read32(0x90ceda) : 0,
-            .link_active = linked, .link_remote_first = linked && runtime_.read16(0x8e1416) != 0,
-        };
-        const auto write_control = [](void *context, u16 slot, u8 controls) {
-            static_cast<CallbackIO *>(context)->write8(controller_bytes + sign_extend_16(slot), controls);
-        };
-        auto slots = xtr_route_driver_inputs(&input, write_control, &runtime_);
-        if (!(slots.next_slot & 0x8000u)) {
-            if (const auto nodes = runtime_.read16(0x8e1fa0)) {
-                auto ai_interval = runtime_.read16(0x8e153a);
-                const bool update = xtr_ai_update_due(&ai_interval);
-                runtime_.write16(0x8e153a, ai_interval);
-                if (update) {
-                    auto car = car_records + car_stride * slots.cars_written;
-                    do {
-                        const auto controls = update_ai_route(car, nodes);
-                        write_control(&runtime_, slots.next_slot, drive_ai_car(car, controls));
-                        car += car_stride;
-                    } while (slots.next_slot--);
-                }
-            }
-        }
-
-        constexpr u32 effect_owner = 0x903b1a, effect_timer = 0x903b1c;
-        if (const auto owner = runtime_.read16(effect_owner); !(owner & 0x8000u)) {
-            const auto last_player = static_cast<u16>(first_count + second_count - 1u);
-            auto ticks = runtime_.read16(effect_timer);
-            if (last_player) {
-                auto slot = controller_bytes - 1 + sign_extend_16(count);
-                for (u32 player = 0; player <= last_player; ++player, --slot)
-                    if (player != owner)
-                        runtime_.write8(slot, xtr_reverse_driver_steering(runtime_.read8(slot)));
-            }
-            const bool expired = xtr_steering_effect_expired(last_player, &ticks);
-            if (last_player) runtime_.write16(effect_timer, ticks);
-            if (expired) {
-                runtime_.write16(effect_owner, 0xffffu);
-                const auto car = car_records + sign_extend_16(static_cast<u16>(owner * car_stride));
-                runtime_.write16(car + 0x2c, 0);
-                runtime_.write16(car + 0x20, 0);
-            }
-        }
-        // The field caller loads its next condition from RAM and the car
-        // update reloads its controller byte and car/loop registers.
-        cpu_.pc = xtr::abi::pop_data32(runtime_, cpu_);
-    }
-
     void draw_race_random() {
         const auto range = static_cast<u16>(cpu_.d[0]);
         auto seed = runtime_.read32(0x91cd88);
@@ -5214,7 +5089,10 @@ private:
             return true;
         case 0x916b24: apply_ground_effect(); return true;
         case 0x916c24: collect_item_from_surface(); return true;
-        case 0x913548: update_race_driver_inputs(); return true;
+        case 0x913548:
+            xtr_race_drivers_update(race_effect_memory(), cpu_.d[6], trace_ai_ ? &driver_stats_ : nullptr);
+            cpu_.pc = pop_data32(runtime_, cpu_);
+            return true;
         case 0x91cfae: snapshot_race_view(); return true;
         case 0x90fd08: render_race_viewports(); return true;
         case 0x913a62: begin_wall_sweep(); return true;
@@ -5726,9 +5604,7 @@ private:
     unsigned close_crashes_ = 0;
     unsigned contact_spins_ = 0;
     bool trace_contacts_ = false;
-    unsigned ai_gate_advances_ = 0;
-    unsigned ai_recoveries_ = 0;
-    unsigned ai_items_ = 0;
+    XtrRaceDriverStats driver_stats_{};
     bool trace_ai_ = false;
     bool trace_renderer_ = false;
     unsigned backdrop_clears_ = 0, panorama_draws_ = 0, tall_panoramas_ = 0, dense_panoramas_ = 0;

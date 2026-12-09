@@ -32,7 +32,7 @@ add_library(xtr_race_rules STATIC
     src/race_ground.c src/race_wall.c src/race_driver_notice.c src/race_extra_view.c src/race_control_scan.c
     src/race_start_signal.c src/race_hud.c src/race_pause.c src/race_display_scratch.c
     src/race_car_contact.c src/race_car_impulse.c src/race_random.c src/race_ai.c
-    src/race_ai_route.c src/race_driver_input.c src/race_view_pose.c src/race_backdrop.c
+    src/race_ai_route.c src/race_driver_input.c src/race_drivers.c src/race_view_pose.c src/race_backdrop.c
     src/chunky_frame.c src/race_present.c
     src/race_projection.c src/race_raster.c src/race_scene.c src/race_sprite.c
     src/race_sprite_view.c src/race_sprite_art.c src/race_standings.c src/race_checkpoints.c
@@ -128,6 +128,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_race_driver_input_test tests/race_driver_input.c)
   target_link_libraries(xtr_race_driver_input_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_driver_input COMMAND xtr_race_driver_input_test)
+  add_executable(xtr_race_drivers_test tests/race_drivers.c)
+  target_link_libraries(xtr_race_drivers_test PRIVATE xtr_race_rules)
+  add_test(NAME xtr_race_drivers COMMAND xtr_race_drivers_test)
   add_executable(xtr_race_view_pose_test tests/race_view_pose.c)
   target_link_libraries(xtr_race_view_pose_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_race_view_pose COMMAND xtr_race_view_pose_test)
