@@ -54,11 +54,12 @@ def main():
     parser.add_argument('--require-projection', action='store_true', help='Compare road projection tables and dirty rows')
     parser.add_argument('--require-race-setup', action='store_true', help='Compare Race startup rules and car state')
     parser.add_argument('--race-starts', type=int, help='Require this many matched Race starts')
+    parser.add_argument('--race-exits', type=int, help='Require this many exits with an empty Race heap')
     parser.add_argument('--engine-class', type=int, choices=(0, 1, 2), help='Require this engine in all race samples')
     args = parser.parse_args()
-    if args.race_starts is not None:
-        if args.race_starts < 1:
-            parser.error('Require at least one Race start')
+    if args.race_starts is not None or args.race_exits is not None:
+        if any(count is not None and count < 1 for count in (args.race_starts, args.race_exits)):
+            parser.error('Use positive counts for required Race starts and exits')
         args.require_race_setup = True
     if not 0 <= args.start < args.first <= args.last <= 50000 or args.last - args.first >= 725:
         parser.error('Use an ordered replay window of at most 725 fields')
@@ -102,6 +103,19 @@ def main():
             if not starts or (args.race_starts is not None and len(starts) != args.race_starts):
                 raise RuntimeError(f'Unexpected Race starts in the reference replay: {starts}')
             report['race_setup_fields'] = starts
+        if args.race_exits is not None:
+            exits = []
+            for folder in folders:
+                fields = []
+                for path in folder.glob('race-heap-exit-*.bin'):
+                    data = path.read_bytes()
+                    if len(data) != 806 or any(data[:804]):
+                        raise RuntimeError(f'{folder.name} Race heap is not empty at {path.name}')
+                    fields.append(int(path.stem.rsplit('-', 1)[1]))
+                exits.append(sorted(fields))
+            if len(exits[0]) != args.race_exits or exits[0] != exits[1]:
+                raise RuntimeError(f'Unexpected Race exits (reference, candidate): {exits}')
+            report['race_heap_exit_fields'] = exits[0]
         if args.engine_class is not None:
             telemetry = tuple(folders[0].glob('race-*.json'))
             if not telemetry or any(json.loads(p.read_bytes())['engine_class'] != args.engine_class

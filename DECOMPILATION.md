@@ -474,8 +474,11 @@ the CU Land 2 pause sweep.
 The framebuffer workset now uses a C allocation and clear plan. It
 preserves the original bank order, both pool choices and the
 per-buffer metadata prefix. The host clears the byte buffers directly.
-The shared Race heap registry is still used by this adapter and
-the remaining translated callers.
+The shared Race heap registry now runs in C for this adapter and the
+remaining translated callers. It keeps the two original address pools,
+the first-free slot order, each allocation's trailing marker and the
+address checksum. In the four-race Cup replay, every start matched the
+previous build and all four exits cleared the registry and checksum.
 
 ## Still translated
 

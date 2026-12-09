@@ -147,6 +147,21 @@ public:
         return request.d[0];
     }
 
+    Word allocate_race_block(Cpu& cpu, Word bytes, Word flags) {
+        cpu.a[6] = exec_base;
+        cpu.d[0] = bytes;
+        cpu.d[1] = flags;
+        allocate(cpu, true);
+        ++calls_;
+        return cpu.d[0];
+    }
+
+    void release_race_block(Cpu& cpu, Word address, Word size) {
+        cpu.a[6] = exec_base;
+        release_chunk(cpu, address, size);
+        ++calls_;
+    }
+
     void release_chunk(Cpu& cpu, Word address, Word size) {
         cpu.a[1] = address;
         cpu.d[0] = size;
@@ -294,11 +309,11 @@ private:
         arecomp::sem::logic_flags32(cpu, value);
     }
 
-    void allocate(Cpu& cpu) {
+    void allocate(Cpu& cpu, bool recoverable = false) {
         if (cpu.d[1] & ~0x50003u)
             throw Fatal{"unsupported FrontEnd allocation flags", cpu.pc};
         Arena& arena = cpu.d[1] & 2u ? low_ : fast_;
-        arena.allocate(runtime_, cpu);
+        arena.allocate(runtime_, cpu, recoverable);
     }
 
     std::string name_at(Word address, bool allow_empty = false) {

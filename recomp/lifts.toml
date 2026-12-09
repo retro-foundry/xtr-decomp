@@ -294,3 +294,9 @@ name = "race raster allocation and framebuffer clears"
 source = "src/race_setup.c"
 spans = [{start = 0x91a1fa, end = 0x91a764}]
 entries = [0x91a1fa, 0x91a278, 0x91a592]
+
+[[lift]]
+name = "Race allocation registry, marker checks and release"
+source = "src/race_heap.c"
+spans = [{start = 0x8ddd7e, end = 0x8ddff4}]
+entries = [0x8ddd7e, 0x8dde60, 0x8ddefe]

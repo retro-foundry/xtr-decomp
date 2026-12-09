@@ -22,6 +22,7 @@
 #include "race_backdrop.h"
 #include "race_projection.h"
 #include "race_setup.h"
+#include "race_heap.h"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -437,7 +438,8 @@ public:
         const auto track = runtime_.read32(0x8e1fa2);
         const auto objects = runtime_.read16(track + 0xbe);
         if (objects) save(runtime_.read32(track + 0xc2), 16u * objects);
-        save(0x8dcec2, 100 * 8); // Original Race allocation registry.
+        save(0x8dcec2, XTR_RACE_HEAP_BYTES); // Original Race allocation registry.
+        save(0x8dd1e2, 4); // Registry's wrapping address sum.
         save(0x902224, 0x2c); // Rotating raster banks and scratch allocations.
         const bool wide = runtime_.read16(0x8e144c) != 0;
         const bool swapped = wide && (runtime_.read16(0x8e143e) & 0x8000u);
@@ -450,6 +452,14 @@ public:
             save(address, bytes);
         }
         if (!out) throw std::runtime_error("Could not write XTR race setup witness " + path.string());
+    }
+
+    void save_race_heap_exit_witness(const fs::path& path) {
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(track_memory(0x8dcec2, XTR_RACE_HEAP_BYTES)), XTR_RACE_HEAP_BYTES);
+        out.write(reinterpret_cast<const char*>(track_memory(0x8dd1e2, 4)), 4);
+        out.write(reinterpret_cast<const char*>(track_memory(0x8dce9a, 2)), 2);
+        if (!out) throw std::runtime_error("Could not write XTR Race heap exit witness " + path.string());
     }
 
 private:
@@ -872,21 +882,95 @@ private:
                                       (runtime_.read16(0x8e143e) & 0x8000u) != 0);
     }
 
+    void restore_race_heap_device_state() {
+        // The original allocation wrapper drops and reacquires its
+        // display ownership. SDL only carries its enabled marker.
+        if (!(runtime_.read16(0x8dce9a) & 0x8000u))
+            runtime_.write16(0x8dce9a, 1);
+    }
+
+    XtrRaceHeap race_heap() {
+        return {
+            track_memory(0x8dcec2, XTR_RACE_HEAP_BYTES), track_memory(0x8dd1e2, 4), this,
+            [](void* context, u32 bytes, u32 flags) {
+                auto& front = *static_cast<Frontend*>(context);
+                const auto address = front.services_->allocate_race_block(front.cpu_, bytes, flags);
+                front.restore_race_heap_device_state();
+                return address;
+            },
+            [](void* context, u32 address, u32 bytes) {
+                auto& front = *static_cast<Frontend*>(context);
+                front.services_->release_race_block(front.cpu_, address, bytes);
+                front.restore_race_heap_device_state();
+            },
+            [](void* context, u32 address, u32 bytes) {
+                return static_cast<Frontend*>(context)->track_memory(address, bytes);
+            },
+        };
+    }
+
+    static void check_race_heap(XtrRaceHeapResult result) {
+        switch (result.status) {
+        case XTR_RACE_HEAP_OK:
+        case XTR_RACE_HEAP_EMPTY: return;
+        case XTR_RACE_HEAP_FULL: throw FatalError{"XTR Race allocation registry is full", 0x8dcec2};
+        case XTR_RACE_HEAP_NO_MEMORY: throw FatalError{"XTR Race allocation exhausted its pool", result.address};
+        case XTR_RACE_HEAP_BAD_ENTRY: throw FatalError{"invalid XTR Race allocation record", result.address};
+        case XTR_RACE_HEAP_GUARD: throw FatalError{"XTR Race allocation tail marker differs", result.address};
+        case XTR_RACE_HEAP_SUM: throw FatalError{"XTR Race allocation registry address sum differs", 0x8dd1e2};
+        case XTR_RACE_HEAP_UNKNOWN: throw FatalError{"XTR Race released an unregistered buffer", result.address};
+        }
+    }
+
+    u32 allocate_registered_race_block(u32 bytes, u32 flags) {
+        auto heap = race_heap();
+        const auto result = xtr_race_heap_allocate(&heap, bytes, flags);
+        check_race_heap(result);
+        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | (XTR_RACE_HEAP_SLOTS - 1u - result.slot);
+        cpu_.a[0] = result.address + bytes - 2;
+        cpu_.x = runtime_.read32(0x8dd1e2) < result.address;
+        sem::logic_flags16(cpu_, 0xfade);
+        return result.address;
+    }
+
+    void release_registered_race_block() {
+        auto heap = race_heap();
+        const auto address = cpu_.a[1];
+        const auto sum = runtime_.read32(0x8dd1e2);
+        const auto result = xtr_race_heap_release(&heap, address);
+        check_race_heap(result);
+        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | (XTR_RACE_HEAP_SLOTS - 1u - result.slot);
+        cpu_.a[1] = address;
+        cpu_.x = sum < address;
+        if (!address) cpu_.a[0] = 0x8dcec2 + 8 * result.slot;
+        cpu_.d[0] = address != 0;
+        sem::logic_flags32(cpu_, cpu_.d[0]);
+    }
+
+    void release_registered_race_heap() {
+        auto heap = race_heap();
+        const auto tail = runtime_.read32(0x8dcec2 + XTR_RACE_HEAP_BYTES - 8);
+        cpu_.x = false;
+        check_race_heap(xtr_race_heap_release_all(&heap));
+        cpu_.a[0] = 0x8dcec2 + XTR_RACE_HEAP_BYTES;
+        if (!tail) cpu_.a[1] = 0;
+        cpu_.d[0] = tail != 0;
+        cpu_.d[7] |= 0xffffu;
+        sem::logic_flags32(cpu_, 0);
+    }
+
     u32 allocate_race_work_buffer(u32 bytes, bool fast) {
         // The shared Race allocation registry includes two bookkeeping
         // bytes per request. Keep the original pool and allocation order.
         const auto saved = cpu_;
-        runtime_.write32(0x8dd23c, fast ? 0x10000 : 0x10002);
-        cpu_.d[0] = bytes;
-        cpu_.d[2] = bytes + 2;
-        call(0x8ddd7e);
-        const auto address = cpu_.d[0];
+        const u32 flags = fast ? 0x10000 : 0x10002;
+        runtime_.write32(0x8dd23c, flags);
+        const auto address = allocate_registered_race_block(bytes + 2, flags);
         const auto carry_extend = cpu_.x;
         cpu_ = saved;
         cpu_.x = carry_extend;
         cpu_.d[0] = address;
         sem::logic_flags32(cpu_, address);
-        if (!address) throw FatalError{"could not allocate XTR raster workspace", cpu_.pc};
         return address;
     }
 
@@ -3253,6 +3337,18 @@ private:
             return true;
         case 0x8dda80: cpu_.pc = 0x8ddafa; return true;
         case 0x8ddb16: cpu_.pc = 0x8ddbda; return true;
+        case 0x8ddd7e:
+            allocate_registered_race_block(cpu_.d[2], runtime_.read32(0x8dd23c));
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x8dde60:
+            release_registered_race_block();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x8ddefe:
+            release_registered_race_heap();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x90fc8c: cpu_.pc = 0x90fc94; return true;
         case 0x90fc9e: cpu_.pc = 0x90fcaa; return true;
         case 0x918ba0:
@@ -3857,6 +3953,8 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         const bool capture = field == frames[i];
         if (capture_setup && !was_racing && frontend.race_started())
             frontend.save_race_setup_witness(output / ("race-setup-" + std::to_string(field) + ".bin"));
+        if (capture_setup && was_racing && !frontend.race_started())
+            frontend.save_race_heap_exit_witness(output / ("race-heap-exit-" + std::to_string(field) + ".bin"));
         if (audio_from) {
             const auto pcm = frontend.mix_audio();
             if (field >= audio_from) {
