@@ -16,16 +16,10 @@ enum {
 };
 
 typedef struct {
-    int16_t selection;
-    uint8_t flags;
-} XtrModuleSetting;
-
-typedef struct {
     uint32_t module;
     uint8_t flags, music_mute, sfx_voice[4];
 } XtrRaceSoundTransport;
 
-XtrModuleSetting xtr_adjust_module(int16_t selection, int16_t step, uint16_t count, uint8_t flags);
 XtrRaceSoundTransport xtr_prepare_race_sound(uint32_t module, uint8_t flags, int16_t local_cars);
 /* Apply only when a module is armed. The launch signal uses this same toggle. */
 void xtr_toggle_race_sound(XtrRaceSoundTransport *);

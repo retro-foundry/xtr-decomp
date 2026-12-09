@@ -5,15 +5,6 @@
 
 int main(void)
 {
-    XtrModuleSetting option = xtr_adjust_module(1, -1, 9, 3);
-    CHECK(option.selection == 0 && option.flags == XTR_SFX_ENABLED);
-    option = xtr_adjust_module(0, -1, 9, option.flags);
-    CHECK(option.selection == -1 && option.flags == 3);
-    option = xtr_adjust_module(-1, -1, 9, option.flags);
-    CHECK(option.selection == -1 && option.flags == 3);
-    option = xtr_adjust_module(8, 1, 9, XTR_TRACKER_ENABLED);
-    CHECK(option.selection == 8 && option.flags == XTR_TRACKER_ENABLED);
-
     XtrRaceSoundTransport t = xtr_prepare_race_sound(0, 3, 1);
     CHECK(t.flags == XTR_SFX_ENABLED && t.music_mute == XTR_AUDIO_VOICES);
     xtr_toggle_race_sound(&t);

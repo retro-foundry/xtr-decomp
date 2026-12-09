@@ -108,8 +108,8 @@ public:
 
     bool read_startup_setting(std::string_view name, Byte* dest, Word bytes) const {
         auto path = member_path(assets_, std::filesystem::path(name));
-        if (name == ".laptimes" && !save_dir_.empty()) {
-            const auto save = save_dir_ / ".laptimes";
+        if (!save_dir_.empty()) {
+            const auto save = save_dir_ / name;
             std::error_code error;
             if (std::filesystem::file_size(save, error) == bytes && !error) path = save;
         }
@@ -121,25 +121,31 @@ public:
         return true;
     }
 
+    bool write_setup_file(const char* name, const Byte* bytes, Word size) const {
+        if (save_dir_.empty()) return true;
+        std::error_code error;
+        std::filesystem::create_directories(save_dir_, error);
+        if (!error) {
+            const auto temp = save_dir_ / (std::string(name) + ".tmp");
+            std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+            if (file) {
+                file.write(reinterpret_cast<const char*>(bytes), size);
+                file.close();
+                if (file) {
+                    std::filesystem::rename(temp, save_dir_ / name, error);
+                    if (!error) return true;
+                }
+            }
+        }
+        std::fprintf(stderr, "Could not write XTR %s\n", name);
+        return false;
+    }
+
     void save_lap_times() const {
         if (save_dir_.empty()) return;
         std::array<Byte, lap_times_size> bytes;
         for (Word n = 0; n < bytes.size(); ++n) bytes[n] = runtime_.memory().peek8(lap_times_memory + n);
-        std::error_code error;
-        std::filesystem::create_directories(save_dir_, error);
-        if (!error) {
-            const auto temp = save_dir_ / ".laptimes.tmp";
-            std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-            if (file) {
-                file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-                file.close();
-                if (file) {
-                    std::filesystem::rename(temp, save_dir_ / ".laptimes", error);
-                    if (!error) return;
-                }
-            }
-        }
-        std::fputs("Could not write the XTR lap-time file\n", stderr);
+        write_setup_file(".laptimes", bytes.data(), static_cast<Word>(bytes.size()));
     }
 
     void reserve_fast_program(Word base, Word size) {

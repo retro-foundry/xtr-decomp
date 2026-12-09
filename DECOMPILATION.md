@@ -9,6 +9,27 @@ from the canonical Road Circuit layout.
 The builder also checks direct branches into lifted ranges against their
 declared entries. Indirect entries remain covered by playback.
 
+## Set-up Options and persistence
+
+`src/setup_options.c` owns the ordinary Setup adjustments and their
+readouts. It keeps the original bounds and flags for laps, sound and
+module selection, weapons, car equality, the adaptor flag and the two
+autosave switches. Reset uses the cold preference defaults. Change
+Controls is a separate modal path.
+
+The FrontEnd Save button writes the same five binary records as the
+original. On Quit, Setup and lap-time autosaves are independent. The
+SDL window close uses the same rules. A fresh process reads the saved
+records before applying the original runtime-only resets.
+
+The original-code oracle matched 216 action and 54 caption cases,
+including the registers and affected bytes. A live Amiga Setup
+recording matched 13 checkpoints through editing, Save and Reset.
+The committed save comparison matched 11,016 bytes. The remaining
+four bytes are generated race seeds. Reload, repeated Save, and the
+four native Quit autosave combinations passed. The main fragment
+fell from 2,306 to 2,210 translated blocks.
+
 ## FrontEnd tracker music
 
 `src/tracker.c` replaces the FrontEnd MOD transport and player at

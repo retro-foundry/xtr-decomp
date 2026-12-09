@@ -1,15 +1,5 @@
 #include "race_sound_transport.h"
 
-XtrModuleSetting xtr_adjust_module(int16_t selection, int16_t step, uint16_t count, uint8_t flags)
-{
-    int next = (int16_t)(selection + step);
-    if (next < -1) next = -1;
-    if (next >= count) next = count - 1;
-    flags &= (uint8_t)~XTR_TRACKER_ENABLED;
-    if (next) flags |= XTR_TRACKER_ENABLED;
-    return (XtrModuleSetting){(int16_t)next, flags};
-}
-
 static void share_voices(XtrRaceSoundTransport *t, bool tracker)
 {
     /* Voices 0/1 are reserved for MOD when enabled. 2/3 always belong to SFX. */

@@ -58,6 +58,7 @@
 #include "race_audio.hpp"
 #include "race_sound_transport.h"
 #include "tracker.h"
+#include "setup_options_abi.hpp"
 #include "race_display.hpp"
 #include "race_pause.hpp"
 #include "race_pause_abi.hpp"
@@ -178,6 +179,15 @@ public:
             if (!limit) throw FatalError{"FrontEnd did not reach the next tick boundary", cpu_.pc};
             step();
         }
+        if (exited()) shutdown();
+    }
+
+    void shutdown() {
+        if (saved_on_exit_) return;
+        saved_on_exit_ = true;
+        xtr_autosave_setup(menu_memory(), write_setup, this);
+        xtr_music_stop(&music_);
+        xtr_music_stop(&race_music_);
     }
 
     void compose(xtr::Screen& screen) {
@@ -265,6 +275,18 @@ public:
             << module.muted << ' ' << module.order << ' ' << module.row << ' '
             << module.tick << ' ' << module.tempo << ' ' << (race_started_ && race_paused()) << '\n';
         if (!out) throw std::runtime_error("Could not write XTR music-state capture");
+    }
+
+    void save_setup_witness(const fs::path& path) const {
+        std::ofstream out(path);
+        const auto current = ram_.peek32(0x876a72);
+        out << current << ' ' << (current ? ram_.peek16(current + 0x16) : 0) << ' '
+            << ram_.peek16(menu_preferences + 4) << ' ' << unsigned(ram_.peek8(menu_preferences + 0x10)) << ' '
+            << ram_.peek16(0x876a7e) << ' ' << static_cast<std::int16_t>(ram_.peek16(module_choice)) << ' '
+            << unsigned(ram_.peek8(menu_preferences + 8)) << ' ' << unsigned(ram_.peek8(menu_preferences + 9));
+        for (unsigned i = 0; i < 3; ++i) out << ' ' << unsigned(ram_.peek8(menu_preferences + 0x6a + i));
+        out << '\n';
+        if (!out) throw std::runtime_error("Could not write XTR setup-state capture");
     }
 
     std::string course_name() const {
@@ -627,6 +649,10 @@ private:
 
     static bool boot_setting(void* context, const char* name, u8* destination, u32 bytes) {
         return static_cast<Frontend*>(context)->services_->read_startup_setting(name, destination, bytes);
+    }
+
+    static bool write_setup(void* context, const char* name, const u8* bytes, u32 size) {
+        return static_cast<Frontend*>(context)->services_->write_setup_file(name, bytes, size);
     }
 
     void initialize_frontend() {
@@ -4884,35 +4910,37 @@ private:
                 call(xtr::menu_open_entry);
             }
             break;
-        case 0x86eb3a: {
-            cpu_.a[0] = menu_preferences;
-            const auto step = runtime_.read16(0x876a76);
-            const auto current = runtime_.read16(module_choice);
-            sem::add<16>(cpu_, current, step);
-            const auto choice = xtr_adjust_module(static_cast<std::int16_t>(current),
-                static_cast<std::int16_t>(step), runtime_.read16(module_count), runtime_.read8(menu_preferences + 0x10));
-            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | step;
-            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | static_cast<u16>(choice.selection);
-            runtime_.write16(module_choice, choice.selection);
-            runtime_.write8(menu_preferences + 0x10, choice.flags);
-            sem::logic_flags16(cpu_, static_cast<u16>(choice.selection));
-            if (!choice.selection) cpu_.z = 0;
+        case 0x86ebc2:
+            sem::cmp16(cpu_, runtime_.read16(0x876a76), 0);
+            if (cpu_.z) {
+                call(0x86d96a);
+                cpu_.a[0] = 0x876b84;
+                call(xtr::menu_open_entry);
+            }
             break;
-        }
-        case 0x86ec86: {
-            const auto choice = runtime_.read16(module_choice);
-            const auto label = static_cast<std::int16_t>(choice) < 0 ? 0x876fa6u :
-                               module_catalogue + choice * module_record_bytes + 4u;
-            const auto* name = track_memory(label, 12);
-            auto* line = track_memory(0x876f99, 13);
-            const auto chars = std::find(name, name + 12, 0) - name;
-            std::copy_n(name, chars, line);
-            std::fill(line + chars, line + 12, ' ');
-            line[12] = 0;
-            cpu_.a[0] = 0x876f98;
-            sem::logic_flags8(cpu_, 0);
+        case 0x86e65a:
+            sem::cmp16(cpu_, runtime_.read16(0x876a76), 0);
+            if (cpu_.z) {
+                call(0x874582);
+                call(0x86d15e);
+                cpu_.d[0] = runtime_.read32(0x8767c6);
+                call(0x87452e);
+            }
             break;
-        }
+        case 0x86e67a:
+            sem::cmp16(cpu_, runtime_.read16(0x876a76), 0);
+            if (cpu_.z) runtime_.write8(0x8768c6, 0xff);
+            break;
+        case 0x86eaca: case 0x86eaf6: case 0x86eb04: case 0x86eb3a:
+        case 0x86eb7c: case 0x86eb8a: case 0x86eb98: case 0x86eba6: case 0x86ebb4:
+            xtr::adjust_setup(cpu_, menu_memory(), static_cast<XtrSetupOption>(
+                std::find(xtr::setup_actions.begin(), xtr::setup_actions.end(), cpu_.pc) - xtr::setup_actions.begin()));
+            break;
+        case 0x86ebf6: case 0x86ec14: case 0x86ec36: case 0x86ec86:
+        case 0x86ece0: case 0x86ed00: case 0x86ed22: case 0x86ed44: case 0x86ed66:
+            xtr::read_setup_caption(cpu_, menu_memory(), static_cast<XtrSetupOption>(
+                std::find(xtr::setup_captions.begin(), xtr::setup_captions.end(), cpu_.pc) - xtr::setup_captions.begin()));
+            break;
         case xtr::menu_draw_entry: draw_menu_rows(); break;
         case xtr::menu_measure_text: measure_menu_text(); break;
         case xtr::menu_center_rows: center_menu_rows(); break;
@@ -5574,6 +5602,15 @@ private:
             break;
         }
         case 0x86c65a: break;
+        case 0x86d96a:
+            xtr_default_preferences(menu_memory(), boot_entropy, this);
+            cpu_.a[0] = menu_preferences;
+            sem::logic_flags32(cpu_, 0x877f22);
+            break;
+        case 0x86d15e:
+            xtr_save_setup(menu_memory(), write_setup, this);
+            call(0x86c674);
+            break;
         case 0x86ce24: load_race_module(); break;
         case 0x86cf4e:
             release_race_module_asset();
@@ -5718,6 +5755,7 @@ private:
     std::vector<u8> race_bytes_;
     std::optional<xtr::ProgramImage> race_image_;
     bool race_started_ = false;
+    bool saved_on_exit_ = false;
     bool awaiting_race_release_ = true;
     bool awaiting_menu_confirm_release_ = false;
     bool trace_items_ = false;
@@ -5933,6 +5971,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     const bool capture_projection = std::getenv("XTR_TEST_RACE_PROJECTION") != nullptr;
     const bool capture_setup = std::getenv("XTR_TEST_RACE_SETUP") != nullptr;
     const bool capture_fields = std::getenv("XTR_TEST_RACE_FIELDS") != nullptr;
+    const bool capture_setup_options = std::getenv("XTR_TEST_SETUP_OPTIONS") != nullptr;
     auto open_pcm = [&](const char* env, const char* file, std::ofstream& stream) {
         const auto* value = std::getenv(env);
         if (!value) return 0u;
@@ -6004,6 +6043,8 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             if (frontend.race_started()) ++race_presents;
         }
         if (capture) {
+            if (capture_setup_options)
+                frontend.save_setup_witness(output / ("setup-" + std::to_string(field) + ".txt"));
             if (frontend.race_started()) {
                 if (capture_tiles) {
                     frontend.save_tile_witness(output / "race-tiles.bin");
@@ -6047,7 +6088,10 @@ void play(Frontend& frontend, unsigned limit) {
     for (unsigned frames = 0; !frontend.exited() && (!limit || frames < limit);) {
         SDL_Event event;
         while (SDL_PollEvent(&event))
-            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return;
+            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                frontend.shutdown();
+                return;
+            }
         const auto now = SDL_GetTicks();
         if (now < deadline) {
             SDL_Delay(static_cast<Uint32>(std::min<Uint64>(deadline - now, 2)));
@@ -6117,7 +6161,7 @@ int main(int argc, char** argv) {
             play(*frontend, argc == 3 ? number(argv[2]) : 0);
             return 0;
         }
-        if (probe) {
+        if (playback || probe) {
             if (const auto* path = std::getenv("XTR_TEST_SAVE_DIR")) save = utf8_path(path);
         } else if (window && argc == 4) save = persistent_save_dir();
         frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], playback || probe, save);

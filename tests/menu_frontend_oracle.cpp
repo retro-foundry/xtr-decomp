@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "menu_frontend_abi.hpp"
 #include "program_image.hpp"
+#include "setup_options_abi.hpp"
 
 #include <array>
 #include <cstdio>
@@ -212,6 +213,58 @@ void verify_navigation(Fixture& original, Fixture& native) {
                 }
     std::printf("%u priority and debounce polls and %u option cursor updates matched\n", polls, moves);
 }
+
+void verify_setup(Fixture& original, Fixture& native) {
+    constexpr u32 prefs = XTR_BOOT_PREFERENCES;
+    unsigned sample = 0;
+    for (unsigned option = 0; option < XTR_SETUP_OPTIONS; ++option)
+        for (const u16 start : {0xffff, 0, 1, 2, 5, 8, 9, 0x7fff})
+            for (const u16 adjustment : {0xffff, 0, 1}) {
+                for (auto* f : {&original, &native}) {
+                    f->ram.write16(0x876a76, adjustment);
+                    f->ram.write16(prefs + 4, start);
+                    f->ram.write16(prefs + 0x12, start);
+                    f->ram.write16(0x876a7e, start);
+                    f->ram.write16(0x87c8b0, 9);
+                    f->ram.write16(0x87c8b2, 7);
+                    for (const auto byte : {8, 9, 0x10, 0x6a, 0x6b, 0x6c})
+                        f->ram.write8(prefs + byte, static_cast<u8>(start));
+                }
+                auto expected = original.initialize(xtr::setup_actions[option], sample);
+                auto actual = native.initialize(xtr::setup_actions[option], sample);
+                original.run(expected, [](u32 pc) { return pc == stop; });
+                xtr::adjust_setup(actual, native.memory, static_cast<XtrSetupOption>(option));
+                actual.pc = native.runtime.pop32(actual);
+                compare_cpu(expected, actual, sample++);
+                compare_ram(original, native, prefs, 0x6d);
+                compare_ram(original, native, 0x876a7e, 2);
+            }
+    const unsigned updates = sample;
+    for (unsigned option = 0; option < XTR_SETUP_OPTIONS; ++option)
+        for (unsigned choice = 0; choice < 6; ++choice) {
+            for (auto* f : {&original, &native}) {
+                f->ram.write16(prefs + 4, 3 + choice);
+                f->ram.write16(prefs + 0x12, choice ? choice - 1 : 0xffff);
+                f->ram.write16(0x876a7e, choice);
+                for (const auto byte : {8, 9, 0x10, 0x6a, 0x6b, 0x6c})
+                    f->ram.write8(prefs + byte, static_cast<u8>(choice));
+                for (const u32 name : {0x88400cu + 32 * choice, 0x883df0u + 34 * (choice ? choice - 1 : 0)})
+                    for (unsigned i = 0; i < 12; ++i)
+                        f->ram.write8(name + i, i == choice && choice % 2 ? 0 : static_cast<u8>('A' + i));
+            }
+            auto expected = original.initialize(xtr::setup_captions[option], sample);
+            auto actual = native.initialize(xtr::setup_captions[option], sample);
+            if (choice == 1) actual.d[0] = expected.d[0] = 0;
+            if (choice == 2) actual.d[0] = expected.d[0] = 0xf52111a5;
+            original.run(expected, [](u32 pc) { return pc == stop; });
+            xtr::read_setup_caption(actual, native.memory, static_cast<XtrSetupOption>(option));
+            actual.pc = native.runtime.pop32(actual);
+            compare_cpu(expected, actual, sample++);
+            for (const u32 text : {0x876f63u, 0x876f81u, 0x876f98u})
+                compare_ram(original, native, text, text == 0x876f63 ? 2 : 14);
+        }
+    std::printf("%u Setup action and %u caption cases matched\n", updates, sample - updates);
+}
 }
 
 int main(int argc, char** argv) {
@@ -224,6 +277,7 @@ int main(int argc, char** argv) {
         verify_dispatch(original, native);
         verify_fire(original, native);
         verify_navigation(original, native);
+        verify_setup(original, native);
         return 0;
     } catch (const FatalError& error) {
         std::fprintf(stderr, "%s at %06x\n", error.reason, error.address);

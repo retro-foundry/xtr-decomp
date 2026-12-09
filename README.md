@@ -75,5 +75,7 @@ boost, race sound effects, and the original title, menu and race music are prese
 Choose a race soundtrack under Set-up Options → Module. Higher engine classes have
 startup checks. Both Season Race choices start and drive. Silltunna
 Grandprix also finishes its first race and starts the second through the
-results and upgrade screens. Complete seasons, other cups and modes,
+results and upgrade screens. The Save button persists Setup and lap
+records, and the two autosave options apply independently on exit.
+Complete seasons, other cups and modes,
 and multiplayer are not yet fully qualified.
