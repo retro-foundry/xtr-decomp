@@ -277,6 +277,23 @@ Road Circuit, Floating City and the Cup trophy replay matched frames,
 state and PCM. All 46 tests and the three race-crash regressions passed.
 The main translated fragment fell from 10,398 to 10,320 entries.
 
+`src/race_extra_view.c` handles the optional extra camera and the
+frame-end handoff to race progress. The follow view copies rank and lap
+from the selected car and projects its rear point with the authored
+pan, distance and yaw offsets. Trackside mode scans all camera points
+on periodic refreshes and otherwise compares the current point and its
+neighbors. It keeps the original distance ties and bearing lookup, and
+preserves the low words of the fixed-camera coordinates. This replaces
+the formerly untranslated trackside camera arm at `$9171a8`.
+
+The original-code oracle matched 384 camera updates and 96 frame ends,
+including both camera modes and the no-checkpoint return. All 46 tests,
+the earlier crash replays and CU Land 2 Turbo Nutter pause and resume
+passed. Road Circuit, Floating City and Cup replays matched video,
+state and PCM. The five-lap Single Race saved and reloaded its lap record
+and started Floating City 2. These ordinary race replays are not a live extra-camera
+or multiplayer qualification. The main fragment fell to 10,283 entries.
+
 ## Throttle, braking and reverse
 
 `src/race_throttle.c` replaces the six power paths in

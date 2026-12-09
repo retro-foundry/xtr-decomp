@@ -3,6 +3,7 @@
 #include "race_car_motion_abi.hpp"
 #include "race_car_recovery_abi.hpp"
 #include "race_driver_notice_abi.hpp"
+#include "race_extra_view_abi.hpp"
 #include "race_items_abi.hpp"
 #include "amiga_recomp/fragment_68020.hpp"
 
@@ -560,6 +561,115 @@ void check_wrong_way(Fixture& original, Fixture& native) {
     check(shows && hides, "Wrong-way fixtures missed a show or hide");
     std::printf("%u wrong-way steps matched (%u shown, %u hidden)\n", cases, shows, hides);
 }
+
+constexpr u32 fixed_points = 0x1b800, extra_count = 0x8e1fd8, extra_refresh = 0x8e1544;
+
+void compare_view(Fixture& original, Fixture& native, const M68kState& expected, const M68kState& actual,
+                  u32 entry, unsigned sample) {
+    compare(original, native, expected, actual, entry, sample);
+    for (const auto [base, bytes] : {std::pair{u32(XTR_EXTRA_VIEW_RECORD), 0xe2u}, std::pair{u32(XTR_EXTRA_VIEW_CONFIG), 14u},
+                                    std::pair{extra_refresh, 2u}, std::pair{fixed_points, 32u}}) {
+        const auto src = original.ram.host_ptr(base), dst = native.ram.host_ptr(base);
+        const auto diff = std::mismatch(src, src + bytes, dst);
+        if (diff.first == src + bytes) continue;
+        std::fprintf(stderr, "Extra view %06x sample %u RAM %06x has %02x expected %02x\n", entry, sample,
+                     base + static_cast<u32>(diff.first - src), *diff.second, *diff.first);
+        throw std::runtime_error("Extra-view record differs");
+    }
+}
+
+void initialize_extra(Fixture& fixture, unsigned sample, u16 mode, u16 timer, unsigned variant) {
+    auto& ram = fixture.ram;
+    const auto source = sample & 1u ? car : car + 2 * 0xe2;
+    if (source != car) std::fill_n(ram.host_ptr(source), 0xe2, 0xc4);
+    std::fill_n(ram.host_ptr(XTR_EXTRA_VIEW_RECORD), 0xe2, static_cast<u8>(sample + 27));
+    const u16 x = variant == 3 ? 0x7ff0 : 420;
+    const u16 z = variant == 3 ? 0x0020 : 655;
+    ram.write32(source + 0x6c, (u32(x) << 17) + (sample * 6583u & 0x1ffffu));
+    ram.write32(source + 0x70, (u32(z) << 17) + (sample * 8571u & 0x1ffffu));
+    ram.write16(source + 0xa2, static_cast<u16>(1 + sample % 11));
+    ram.write16(source + 0xaa, static_cast<u16>(8 - sample % 8));
+    ram.write16(source + 0x52, sample & 1u ? 0x791 : 0xf9aa);
+    ram.write16(source + 0x86, static_cast<u16>(sample + 81));
+    ram.write16(source + 0x88, sample & 1u ? 628 : 0xff90);
+    ram.write16(source + 0x8a, static_cast<u16>(sample * 391 % 720));
+    ram.write32(source + 0x56, sample & 1u ? 0x7ff61921 : 0x9a631d10);
+    ram.write32(source + 0x5c, 0x7a1f84u - sample * 631u);
+    ram.write16(XTR_EXTRA_VIEW_CONFIG, 1);
+    write_ram32_68020(fixture.runtime, XTR_EXTRA_VIEW_CONFIG + 2, source);
+    ram.write16(XTR_EXTRA_VIEW_CONFIG + 6, mode);
+    ram.write16(XTR_EXTRA_VIEW_CONFIG + 8, static_cast<u16>(sample + 236));
+    ram.write16(XTR_EXTRA_VIEW_CONFIG + 10, sample & 1u ? 30 : 0xfff0);
+    ram.write16(XTR_EXTRA_VIEW_CONFIG + 12, sample % 3 == 0 ? 0xfffe : sample % 3 == 1 ? 360 : 0);
+    ram.write32(0x8e1fd4, fixed_points);
+    ram.write16(extra_count, 6);
+    ram.write16(extra_refresh, timer);
+    const std::array dx{0, 36, -14, 81, -23, 75};
+    const std::array dz{0, -18, -13, 0, 4, -80};
+    std::fill_n(ram.host_ptr(fixed_points), 32, 0x97);
+    for (unsigned i = 0; i < 6; ++i) {
+        const int offset_x = variant == 0 ? 0 : variant == 2 ? dx[i] : dx[i] - 7;
+        const int offset_z = variant == 0 ? 0 : variant == 1 ? 0 : dz[i] + 3;
+        const unsigned p = (i + sample) % 6;
+        ram.write16(fixed_points + p * 4, static_cast<u16>(x + offset_x));
+        ram.write16(fixed_points + p * 4 + 2, static_cast<u16>(z + offset_z));
+    }
+}
+
+void check_extra_view(Fixture& original, Fixture& native) {
+    constexpr u32 done = 0x17f80;
+    unsigned calls = 0, following = 0, complete = 0, neighbors = 0, axis = 0, diagonal = 0, frames = 0;
+    for (const u16 mode : {0xffff, 0x81fa, 0, 2, 5, 255})
+        for (const u16 clock : {0, 1, 3, 0xffff})
+            for (unsigned variant = 0; variant < 4; ++variant)
+                for (unsigned sample = 0; sample < 4; ++sample) {
+                    auto expected = original.initialize(xtr::extra_view_entry, calls);
+                    auto actual = native.initialize(xtr::extra_view_entry, calls);
+                    initialize_extra(original, sample, mode, clock, variant);
+                    initialize_extra(native, sample, mode, clock, variant);
+                    original.runtime.push32(expected, done);
+                    native.runtime.push32(actual, done);
+                    original.run_to(expected, {done});
+                    check(xtr::update_extra_view(actual, native.memory), "Native refused a valid extra camera");
+                    actual.pc = native.runtime.pop32(actual);
+                    compare_view(original, native, expected, actual, xtr::extra_view_entry, calls++);
+                    if (mode & 0x8000u) {
+                        ++following;
+                    } else {
+                        const bool full = mode == 255 || clock == 0xffff || clock == 0;
+                        complete += full;
+                        neighbors += !full;
+                        axis += expected.a[0] == native.memory.vectors;
+                        diagonal += expected.a[0] != native.memory.vectors;
+                        if (!variant) {
+                            const u16 wanted = full ? 0 : static_cast<u16>((mode + 1) % 6);
+                            check(original.ram.read16(XTR_EXTRA_VIEW_CONFIG + 6) == wanted, "Original camera tie order differed");
+                        }
+                    }
+                }
+
+    for (const u16 enabled : {0, 1})
+        for (const u16 checkpoints : {0, 16})
+            for (const u16 mode : {0xffff, 255, 0})
+                for (unsigned sample = 0; sample < 8; ++sample) {
+                    auto expected = original.initialize(xtr::car_frame_end, frames);
+                    auto actual = native.initialize(xtr::car_frame_end, frames);
+                    for (auto* fixture : {&original, &native}) {
+                        initialize_extra(*fixture, sample, mode, 1, sample % 4);
+                        fixture->ram.write16(XTR_EXTRA_VIEW_CONFIG, enabled);
+                        fixture->ram.write16(0x8e1f9e, checkpoints);
+                        fixture->runtime.push32(fixture == &original ? expected : actual, done);
+                    }
+                    original.run_to(expected, {done, xtr::race_progress});
+                    const auto state = xtr::finish_car_frame(actual, native.memory);
+                    check(state != xtr::CarFrameStatus::error, "Frame end refused a valid extra view");
+                    if (state == xtr::CarFrameStatus::finished) actual.pc = native.runtime.pop32(actual);
+                    compare_view(original, native, expected, actual, xtr::car_frame_end, frames++);
+                }
+    check(following && complete && neighbors && axis && diagonal, "Extra-view fixtures omitted a camera path");
+    std::printf("%u extra camera updates (%u follow, %u full scans, %u neighbor scans) and %u frame ends matched\n",
+                calls, following, complete, neighbors, frames);
+}
 }
 
 int main(int argc, char** argv) {
@@ -578,6 +688,9 @@ int main(int argc, char** argv) {
         check_recovery_holds(original, native);
         check_recovery_drop(original, native);
         check_wrong_way(original, native);
+        Fixture view_original(image), view_native(image);
+        generated::install_blocks(view_original.runtime.blocks());
+        check_extra_view(view_original, view_native);
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

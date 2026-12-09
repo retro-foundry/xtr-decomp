@@ -35,6 +35,7 @@
 #include "race_car_motion_abi.hpp"
 #include "race_car_recovery_abi.hpp"
 #include "race_driver_notice_abi.hpp"
+#include "race_extra_view_abi.hpp"
 #include "race_arena_abi.hpp"
 #include "race_raster.h"
 #include "race_scene.h"
@@ -4448,6 +4449,18 @@ private:
             return true;
         case xtr::car_driver_end:
             xtr::finish_car_driver(cpu_, race_effect_memory(), pop_ram32_68020(runtime_, cpu_));
+            return true;
+        case xtr::car_frame_end: case xtr::car_frame_progress:
+            switch (xtr::finish_car_frame(cpu_, race_effect_memory())) {
+            case xtr::CarFrameStatus::error: throw FatalError{"invalid XTR extra view", cpu_.pc};
+            case xtr::CarFrameStatus::finished: cpu_.pc = pop_ram32_68020(runtime_, cpu_); break;
+            case xtr::CarFrameStatus::running: break;
+            }
+            return true;
+        case xtr::extra_view_entry:
+            if (!xtr::update_extra_view(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR extra view", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
         case xtr::wrong_way_entry:
             if (!xtr::update_wrong_way(cpu_, race_effect_memory()))
