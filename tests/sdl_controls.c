@@ -1,0 +1,66 @@
+#include "sdl_view.h"
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CHECK(test) do { if (!(test)) { \
+    fprintf(stderr, "line %d: %s (%s)\n", __LINE__, #test, SDL_GetError()); exit(1); \
+} } while (0)
+
+static SDL_JoystickID attach(XtrSdlView *view)
+{
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    desc.name = "XTR virtual input test";
+    desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
+    desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_COUNT) - 1;
+    const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+    CHECK(id && SDL_IsGamepad(id));
+    xtr_sdl_gamepad_change(view, id, true);
+    return id;
+}
+
+int main(void)
+{
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    CHECK(SDL_Init(SDL_INIT_GAMEPAD));
+    int count = 0;
+    SDL_JoystickID *devices = SDL_GetGamepads(&count);
+    SDL_free(devices);
+    if (count) {
+        SDL_Quit();
+        puts("Physical pads are connected, so virtual socket order cannot be isolated.");
+        return 77;
+    }
+
+    XtrSdlView *view = xtr_sdl_view_create("XTR virtual input", 320, 256);
+    CHECK(view != NULL);
+    const SDL_JoystickID primary = attach(view), secondary = attach(view);
+    SDL_Joystick *one = SDL_OpenJoystick(primary), *two = SDL_OpenJoystick(secondary);
+    CHECK(one && two);
+    CHECK(SDL_SetJoystickVirtualAxis(one, SDL_GAMEPAD_AXIS_LEFTY, -24000));
+    CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_SOUTH, true));
+    CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_EAST, true));
+    CHECK(SDL_SetJoystickVirtualButton(two, SDL_GAMEPAD_BUTTON_DPAD_LEFT, true));
+    SDL_UpdateJoysticks();
+
+    const XtrInputFrame input = xtr_sdl_input(view, xtr_sdl_raw_key(SDL_SCANCODE_I));
+    CHECK(input.port[1] == (1 | 16 | 32) && input.port[0] == 4);
+    CHECK(input.navigation == (1 | 16) && input.pressed_key == 0x17);
+    CHECK(!input.port[2] && !input.port[3]);
+
+    xtr_sdl_gamepad_change(view, primary, false);
+    SDL_CloseJoystick(one);
+    CHECK(SDL_DetachVirtualJoystick(primary));
+    const XtrInputFrame after = xtr_sdl_input(view, 0);
+    CHECK(after.port[1] == 0 && after.port[0] == 4);
+
+    SDL_CloseJoystick(two);
+    xtr_sdl_view_destroy(view);
+    CHECK(SDL_DetachVirtualJoystick(secondary));
+    SDL_Quit();
+    return 0;
+}

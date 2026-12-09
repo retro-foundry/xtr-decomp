@@ -69,6 +69,7 @@ public:
         has_layout_ = false;
         last_layout_ready_ = false;
         last_layout_.clear();
+        clear_control_icon();
         clear_text();
     }
 
@@ -91,6 +92,17 @@ public:
     }
 
     void clear_text() noexcept { text_ = {}; }
+
+    void control_icon(unsigned image) {
+        if (image >= 4) throw std::runtime_error("Invalid original controller diagram");
+        if (!controls_loaded_) {
+            load_exact_file(directory_ / "controls.idx", controls_);
+            controls_loaded_ = true;
+        }
+        controls_icon_ = image + 1;
+    }
+
+    void clear_control_icon() noexcept { controls_icon_ = 0; }
 
     void sponsor() {
         load_exact_file(directory_ / "silltunna.idx", sponsor_);
@@ -181,6 +193,10 @@ public:
                 std::copy_n(lap_record_.data() + y * 192, 192, indices.data() + (61 + y) * width + 64);
         if (const auto place = cup_place())
             stamp<128, 68>(indices, 96, 72, cup_positions_.data() + (place - 1) * 128 * 68);
+        if (controls_icon_)
+            for (unsigned y = 0; y < 24; ++y)
+                std::copy_n(controls_.data() + ((controls_icon_ - 1) * 24 + y) * 32, 32,
+                            indices.data() + (72 + y) * width + 256);
         for (std::size_t i = 0; i < screen.size(); ++i)
             screen[i] = palette[indices[i]];
         if (has_layout_ && (scene_ == Scene::TrackPreview || scene_ == Scene::TrackPicker)) {
@@ -265,6 +281,9 @@ private:
     Indices<5 * 80 * 64> font_;
     Indices<10 * 45 * 64> buttons_;
     Indices<7 * 31 * 64> small_buttons_;
+    Indices<4 * 32 * 24> controls_;
+    bool controls_loaded_ = false;
+    unsigned controls_icon_ = 0;
     std::array<Cell, 32 * 32> text_{};
     std::array<unsigned, 5> modes_{};
     Scene scene_ = Scene::Title;

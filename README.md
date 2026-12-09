@@ -77,5 +77,7 @@ startup checks. Both Season Race choices start and drive. Silltunna
 Grandprix also finishes its first race and starts the second through the
 results and upgrade screens. The Save button persists Setup and lap
 records, and the two autosave options apply independently on exit.
+Change Controls can rebind the five driving actions. Use Enter to
+confirm Redefine Controls when changing to keyboard input.
 Complete seasons, other cups and modes,
 and multiplayer are not yet fully qualified.

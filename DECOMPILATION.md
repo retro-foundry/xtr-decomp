@@ -9,13 +9,32 @@ from the canonical Road Circuit layout.
 The builder also checks direct branches into lifted ranges against their
 declared entries. Indirect entries remain covered by playback.
 
+## Change Controls
+
+`src/control_editor.c` owns the four original 14-byte binding records,
+controller changes, device swapping and the five-action remap. The
+wizard rejects keys already assigned to another player. SDL input is
+sampled at the host field boundary, so the wizard no longer waits on
+the Amiga video beam or keyboard interrupt. Controller diagrams use
+the original art staged as flat indices.
+
+Eleven original remap checkpoints matched, including the duplicate-key
+rejection. All nine visible controller diagrams and the entire
+56-byte `.controls` save matched. In a fresh Road Circuit race, the
+previous pad binding did not accelerate the car, while the new key did.
+The new steering key also changed the car's position. The Setup and
+Race soundtrack verifiers and the unchanged Tortoise Cup regression
+passed. All 63 tests passed, including virtual SDL gamepad hotplug,
+direction and button tests. The main fragment fell from 2,210 to
+2,041 translated blocks.
+
 ## Set-up Options and persistence
 
 `src/setup_options.c` owns the ordinary Setup adjustments and their
 readouts. It keeps the original bounds and flags for laps, sound and
 module selection, weapons, car equality, the adaptor flag and the two
 autosave switches. Reset uses the cold preference defaults. Change
-Controls is a separate modal path.
+Controls uses the separate native editor above.
 
 The FrontEnd Save button writes the same five binary records as the
 original. On Quit, Setup and lap-time autosaves are independent. The

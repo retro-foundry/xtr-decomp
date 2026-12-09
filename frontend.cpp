@@ -59,6 +59,7 @@
 #include "race_sound_transport.h"
 #include "tracker.h"
 #include "setup_options_abi.hpp"
+#include "control_editor.h"
 #include "race_display.hpp"
 #include "race_pause.hpp"
 #include "race_pause_abi.hpp"
@@ -157,9 +158,29 @@ public:
     }
 
     void tick(u8 controls) {
+        XtrInputFrame input{};
+        input.navigation = controls;
+        input.port[1] = controls & 31u;
+        tick(input);
+    }
+
+    void tick(const XtrInputFrame& input) {
         if (exited()) return;
+        input_ = input;
+        u8 controls = input.navigation;
         if (race_started_) {
             advance_race(static_cast<u8>(controls & ~help_key));
+            return;
+        }
+        if (control_editor_.binding) {
+            const auto* labels = track_memory(0x878184, XTR_CONTROL_KEYS);
+            if (xtr_editor_bind(&control_editor_, controller_map(), &input_, labels)) {
+                const auto foreground = cpu_;
+                draw_menu_rows();
+                cpu_ = foreground;
+                if (!control_editor_.binding) awaiting_menu_confirm_release_ = true;
+            }
+            xtr_menu_tick_timers(menu_memory());
             return;
         }
         const bool course_menu = art_.scene() == xtr::FrontendArt::Scene::TrackPicker ||
@@ -287,6 +308,19 @@ public:
         for (unsigned i = 0; i < 3; ++i) out << ' ' << unsigned(ram_.peek8(menu_preferences + 0x6a + i));
         out << '\n';
         if (!out) throw std::runtime_error("Could not write XTR setup-state capture");
+    }
+
+    void save_controller_witness(const fs::path& path) const {
+        std::ofstream out(path, std::ios::binary);
+        const auto menu = ram_.peek32(0x876a72);
+        const auto word = [&](u32 value) {
+            for (int i = 24; i >= 0; i -= 8) out.put(static_cast<char>(value >> i));
+        };
+        word(menu);
+        word(menu ? ram_.peek16(menu + 0x16) : 0);
+        for (unsigned i = 0; i < XTR_CONTROL_BYTES * XTR_CONTROL_SLOTS; ++i)
+            out.put(static_cast<char>(ram_.peek8(XTR_BOOT_INPUT_MAP + i)));
+        if (!out) throw std::runtime_error("Could not write XTR controller capture");
     }
 
     std::string course_name() const {
@@ -881,6 +915,7 @@ private:
     }
 
     void draw_menu_rows() {
+        if (menu() == control_menu) art_.clear_text();
         const auto memory = menu_memory();
         const auto low_word = [&](unsigned d, u16 value) {
             cpu_.d[d] = (cpu_.d[d] & 0xffff0000u) | value;
@@ -954,6 +989,95 @@ private:
             if (!art_.buttons(runtime_.read16(main_menu + 0x16), 1))
                 throw FatalError{"unsupported FrontEnd button", main_menu};
             sem::logic_flags32(cpu_, 1);
+        }
+        if (menu() == control_menu) draw_control_bindings();
+    }
+
+    static constexpr u32 control_menu = 0x877e30;
+
+    u8* controller_map() {
+        return track_memory(XTR_BOOT_INPUT_MAP, XTR_CONTROL_BYTES * XTR_CONTROL_SLOTS);
+    }
+
+    void update_control_selection() {
+        const u32 address = XTR_BOOT_INPUT_MAP + XTR_CONTROL_BYTES * control_editor_.player;
+        runtime_.write16(0x877ee4, control_editor_.player);
+        runtime_.write32(0x877ee6, address);
+        runtime_.write8(0x877f72, runtime_.read8(address) >= XTR_CONTROL_KEYBOARD ? 1 : 0);
+    }
+
+    void draw_control_bindings() {
+        static constexpr u32 labels[] = {0x878041, 0x87804d, 0x878054, 0x878060, 0x87806d};
+        const auto* record = controller_map() + XTR_CONTROL_BYTES * control_editor_.player;
+        art_.control_icon(xtr_editor_icon(record));
+        for (unsigned i = 0; i < XTR_CONTROL_ACTIONS; ++i)
+            print_preview_line({labels[i], 0, static_cast<u16>(9 + i), 3});
+
+        if (record[0] == XTR_CONTROL_KEYBOARD) {
+            for (unsigned i = 0; i < XTR_CONTROL_ACTIONS; ++i) {
+                const auto key = record[4 + i];
+                const auto row = static_cast<u16>(9 + i);
+                if (!key) {
+                    if (!control_editor_.binding) print_preview_line({0x878176, 13, row, 4});
+                    continue;
+                }
+                if (key >= XTR_CONTROL_KEYS) continue;
+                const auto name = runtime_.read8(0x878184 + key);
+                if (name < 0x80) art_.glyph(name, 13, row, 4);
+                else if (name != 0xff) print_preview_line({runtime_.read32(0x8781f4 + 4u * (254u - name)), 13, row, 4});
+            }
+        } else {
+            const u32 names = record[1] == 2 ? 0x877ebc : 0x877ea4;
+            for (unsigned b = 0; b < XTR_CONTROL_ASSIGNMENTS; ++b) {
+                const auto action = record[4 + b];
+                if (!action) continue;
+                const auto row = action == 1 ? 9u : action == 2 ? 10u : action == 4 ? 11u : action == 8 ? 12u : 13u;
+                print_preview_line({runtime_.read32(names + 4u * b), 13, static_cast<u16>(row), 4});
+            }
+        }
+    }
+
+    void change_control_option(u32 entry) {
+        const auto step = static_cast<std::int16_t>(runtime_.read16(0x876a76));
+        auto* map = controller_map();
+        switch (entry) {
+        case 0x86ea84:
+            if (step) break;
+            control_editor_ = {};
+            update_control_selection();
+            cpu_.a[0] = control_menu;
+            call(xtr::menu_open_entry);
+            break;
+        case 0x871b90: xtr_editor_player(&control_editor_, step); update_control_selection(); break;
+        case 0x871bee:
+            xtr_editor_device(&control_editor_, map, step, runtime_.read8(menu_preferences + 0x6a) != 0);
+            update_control_selection();
+            break;
+        case 0x871d42: xtr_editor_type(&control_editor_, map, step); break;
+        case 0x871db0: case 0x871dd0:
+            xtr_editor_flag(&control_editor_, map, entry == 0x871db0 ? 2 : 3, step);
+            break;
+        case 0x871df0:
+            if (!step) xtr_editor_begin(&control_editor_, map);
+            break;
+        case 0x871e02:
+            if (!step) {
+                art_.clear_control_icon();
+                cpu_.a[0] = 0x876b84;
+                call(xtr::menu_open_entry);
+            }
+            break;
+        }
+    }
+
+    void control_caption(u32 entry) {
+        const auto* record = controller_map() + XTR_CONTROL_BYTES * control_editor_.player;
+        switch (entry) {
+        case 0x871e1e: cpu_.a[0] = 0x877fb5 + 3u * control_editor_.player; break;
+        case 0x871e42: cpu_.a[0] = 0x877fc1 + 12u * record[0]; break;
+        case 0x871e64: cpu_.a[0] = 0x877ffd + 14u * record[1]; break;
+        case 0x871e88: cpu_.a[0] = 0x878027 + (record[2] ? 5u : 0u); break;
+        case 0x871eac: cpu_.a[0] = 0x878031 + (record[3] ? 8u : 0u); break;
         }
     }
 
@@ -2811,6 +2935,11 @@ private:
                         fire && !awaiting_race_release_);
         // Supply the original raw key after its hardware keyboard handshake.
         runtime_.write8(0x8dd8d6, controls & escape_key ? 0x45 : 0);
+        unsigned held_count = 0;
+        auto* keys = track_memory(0x8dd8d8, 6);
+        for (unsigned key = 1; key < XTR_CONTROL_KEYS && held_count < 6; ++key)
+            if (input_.key[key]) keys[held_count++] = static_cast<u8>(key);
+        std::fill(keys + held_count, keys + 6, 0);
         const auto foreground = cpu_;
         cpu_.pc = 0x91d144;
         cpu_.a[6] = 0xdff000;
@@ -4931,6 +5060,13 @@ private:
             sem::cmp16(cpu_, runtime_.read16(0x876a76), 0);
             if (cpu_.z) runtime_.write8(0x8768c6, 0xff);
             break;
+        case 0x86ea84: case 0x871b90: case 0x871bee: case 0x871d42:
+        case 0x871db0: case 0x871dd0: case 0x871df0: case 0x871e02:
+            change_control_option(cpu_.pc);
+            break;
+        case 0x871e1e: case 0x871e42: case 0x871e64: case 0x871e88: case 0x871eac:
+            control_caption(cpu_.pc);
+            break;
         case 0x86eaca: case 0x86eaf6: case 0x86eb04: case 0x86eb3a:
         case 0x86eb7c: case 0x86eb8a: case 0x86eb98: case 0x86eba6: case 0x86ebb4:
             xtr::adjust_setup(cpu_, menu_memory(), static_cast<XtrSetupOption>(
@@ -5291,10 +5427,24 @@ private:
                 throw FatalError{"invalid XTR wrong-way notice slot", cpu_.pc};
             return true;
         case xtr::scan_race_controls_entry: {
-            const XtrControlSignals signals{
-                .joystick = {0, race_input_.joystick}, .fire = {false, race_input_.fire},
-                .pot_lines = 0xffff, .parallel_lines = 0xff,
-            };
+            XtrControlSignals signals{.pot_lines = 0xffff, .parallel_lines = 0xff};
+            for (unsigned socket = 0; socket < 2; ++socket) {
+                const auto port = input_.port[socket];
+                xtr::RaceInput digital;
+                digital.set(port & 4, port & 8, port & 1, port & 2,
+                            (port & 16) && (socket != 1 || !awaiting_race_release_));
+                signals.joystick[socket] = digital.joystick;
+                signals.fire[socket] = digital.fire;
+                if (port & 32) signals.pot_lines &= socket ? ~0x4000u : ~0x400u;
+                constexpr unsigned serial_bits[]{7, 5, 4, 3, 2};
+                for (unsigned p = 0; p < 5; ++p)
+                    if (port & (32u << p)) signals.serial_pad[socket] |= 1u << serial_bits[p];
+            }
+            for (unsigned socket = 0; socket < 2; ++socket) {
+                const auto port = input_.port[2 + socket];
+                signals.parallel_lines ^= (port & 15u) << (socket * 4u);
+                signals.parallel_fire[socket] = (port & 16) != 0;
+            }
             xtr::sample_race_controls(cpu_, race_effect_memory(), signals);
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
@@ -5760,6 +5910,8 @@ private:
     bool awaiting_menu_confirm_release_ = false;
     bool trace_items_ = false;
     xtr::RaceInput race_input_;
+    XtrControlEditor control_editor_{};
+    XtrInputFrame input_{};
     xtr::RaceAudio race_audio_;
     XtrMusic music_{}, race_music_{};
     xtr::Palette race_palette_{};
@@ -5867,6 +6019,10 @@ public:
             throw sdl_error("Present chunky XTR frame");
     }
 
+    XtrInputFrame input(u8 key_edge) const { return xtr_sdl_input(view_.get(), key_edge); }
+
+    void gamepad(u32 id, bool added) { xtr_sdl_gamepad_change(view_.get(), id, added); }
+
 private:
     std::unique_ptr<XtrSdlView, decltype(&xtr_sdl_view_destroy)> view_;
 };
@@ -5929,26 +6085,28 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     std::string line;
     if (!std::getline(input, line) || (line != "E9K_INPUT_V1" && line != "E9K_INPUT_V1\r"))
         throw std::runtime_error("Invalid E9K input header");
-    struct Control { u8 bit; bool pressed; };
+    struct Control { u16 bit; u8 port, key; bool pressed; };
     std::multimap<unsigned, Control> events;
     while (std::getline(input, line)) {
         if (line.empty() || line == "\r") continue;
         std::istringstream row(line);
         char time, device;
         unsigned field, port, button, pressed, mods;
-        u8 bit{};
+        Control event{};
         if (row >> time >> field >> device && time == 'F') {
-            if (device == 'J' && row >> port >> button >> pressed && port == 0 &&
-                (!button || (button >= 4 && button <= 7)))
-                bit = static_cast<u8>(button ? 1u << (button - 4) : 16u);
+            if (device == 'J' && row >> port >> button >> pressed && port < XTR_CONTROL_SLOTS) {
+                static constexpr u16 bits[]{16, 32, 0, 0, 1, 2, 4, 8, 64, 128, 256, 512};
+                if (button < std::size(bits)) event.bit = bits[button];
+                event.port = static_cast<u8>(port < 2 ? 1 - port : port);
+            }
             else if (device == 'K' && row >> button >> port >> mods >> pressed && !port && !mods) {
-                if (button == 27) bit = Frontend::escape_key;
-                else if (button == 315 || button == 277) bit = Frontend::help_key; // Retro Help/Insert.
+                event.key = xtr_replay_raw_key(button);
             }
         }
-        if (!bit || pressed > 1)
+        if ((!event.bit && !event.key) || pressed > 1)
             throw std::runtime_error("Unsupported FrontEnd playback input: " + line);
-        events.emplace(field, Control{bit, pressed != 0});
+        event.pressed = pressed != 0;
+        events.emplace(field, event);
     }
     const unsigned start = number(argv[6]);
     const fs::path output(argv[7]);
@@ -5960,7 +6118,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             throw std::runtime_error("Playback frames must follow the startup field in order");
         frames.push_back(field);
     }
-    u8 controls = 0;
+    XtrInputFrame controls{};
     xtr::Screen screen;
     unsigned i = 0, race_presents = 0;
     std::optional<SdlView> view;
@@ -5972,6 +6130,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     const bool capture_setup = std::getenv("XTR_TEST_RACE_SETUP") != nullptr;
     const bool capture_fields = std::getenv("XTR_TEST_RACE_FIELDS") != nullptr;
     const bool capture_setup_options = std::getenv("XTR_TEST_SETUP_OPTIONS") != nullptr;
+    const bool capture_controllers = std::getenv("XTR_TEST_CONTROL_MAP") != nullptr;
     auto open_pcm = [&](const char* env, const char* file, std::ofstream& stream) {
         const auto* value = std::getenv(env);
         if (!value) return 0u;
@@ -5998,9 +6157,21 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     };
     for (unsigned field = start + 1; i < frames.size(); ++field) {
         const auto [first, past] = events.equal_range(field);
-        for (auto event = first; event != past; ++event)
-            if (event->second.pressed) controls |= event->second.bit;
-            else controls &= static_cast<u8>(~event->second.bit);
+        controls.pressed_key = 0;
+        for (auto event = first; event != past; ++event) {
+            const auto next = event->second;
+            if (next.key) {
+                if (next.pressed && !controls.key[next.key] && !controls.pressed_key)
+                    controls.pressed_key = next.key;
+                controls.key[next.key] = next.pressed;
+            } else if (next.pressed) controls.port[next.port] |= next.bit;
+            else controls.port[next.port] &= ~next.bit;
+        }
+        controls.navigation = static_cast<u8>((controls.port[1] & 31u) |
+            (controls.key[0x4c] ? 1 : 0) | (controls.key[0x4d] ? 2 : 0) |
+            (controls.key[0x4f] ? 4 : 0) | (controls.key[0x4e] ? 8 : 0) |
+            ((controls.key[0x44] || controls.key[0x40]) ? 16 : 0) |
+            (controls.key[0x45] ? Frontend::escape_key : 0) | (controls.key[0x5f] ? Frontend::help_key : 0));
         const auto previous_frame = frontend.race_frames();
         const bool was_racing = frontend.race_started();
         const bool was_paused = capture_setup && frontend.race_paused();
@@ -6043,6 +6214,8 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             if (frontend.race_started()) ++race_presents;
         }
         if (capture) {
+            if (capture_controllers)
+                frontend.save_controller_witness(output / ("controls-" + std::to_string(field) + ".bin"));
             if (capture_setup_options)
                 frontend.save_setup_witness(output / ("setup-" + std::to_string(field) + ".txt"));
             if (frontend.race_started()) {
@@ -6085,20 +6258,27 @@ void play(Frontend& frontend, unsigned limit) {
     SdlAudio audio;
     auto deadline = SDL_GetTicks();
     xtr::Screen screen;
+    u8 key_edge = 0;
     for (unsigned frames = 0; !frontend.exited() && (!limit || frames < limit);) {
         SDL_Event event;
-        while (SDL_PollEvent(&event))
+        while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 frontend.shutdown();
                 return;
             }
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !key_edge)
+                key_edge = xtr_sdl_raw_key(event.key.scancode);
+            if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED)
+                view.gamepad(event.gdevice.which, event.type == SDL_EVENT_GAMEPAD_ADDED);
+        }
         const auto now = SDL_GetTicks();
         if (now < deadline) {
             SDL_Delay(static_cast<Uint32>(std::min<Uint64>(deadline - now, 2)));
             continue;
         }
         const auto previous_race_frame = frontend.race_frames();
-        frontend.tick(xtr_sdl_game_keys());
+        frontend.tick(view.input(key_edge));
+        key_edge = 0;
         audio.tick(frontend);
         deadline = std::max(deadline + 20, now);
         ++frames;

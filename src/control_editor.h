@@ -1,0 +1,42 @@
+#ifndef XTR_CONTROL_EDITOR_H
+#define XTR_CONTROL_EDITOR_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum {
+    XTR_CONTROL_SLOTS = 4, XTR_CONTROL_BYTES = 14, XTR_CONTROL_ACTIONS = 5,
+    XTR_CONTROL_ASSIGNMENTS = 10, XTR_CONTROL_KEYBOARD = 2,
+    XTR_CONTROL_KEYS = 0x70,
+};
+
+typedef struct {
+    unsigned player, action;
+    bool binding, armed;
+} XtrControlEditor;
+
+typedef struct {
+    uint16_t port[XTR_CONTROL_SLOTS]; // Physical device order as shown in Change Controls.
+    uint8_t key[XTR_CONTROL_KEYS];    // Original raw key index, normalized to 0 or 1.
+    uint8_t pressed_key;             // A key edge retained until the next game field.
+    uint8_t navigation;
+} XtrInputFrame;
+
+bool xtr_editor_player(XtrControlEditor *, int step);
+bool xtr_editor_device(XtrControlEditor *, uint8_t *, int step, bool adaptor);
+bool xtr_editor_type(XtrControlEditor *, uint8_t *, int step);
+void xtr_editor_flag(XtrControlEditor *, uint8_t *, unsigned byte, int step);
+void xtr_editor_begin(XtrControlEditor *, uint8_t *);
+bool xtr_editor_bind(XtrControlEditor *, uint8_t *, const XtrInputFrame *,
+                     const uint8_t key_labels[XTR_CONTROL_KEYS]);
+unsigned xtr_editor_icon(const uint8_t *slot);
+uint8_t xtr_replay_raw_key(unsigned key);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

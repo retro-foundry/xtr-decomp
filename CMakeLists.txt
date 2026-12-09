@@ -37,7 +37,7 @@ target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/sr
 add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c
     src/menu_race.c src/menu_frontend.c src/menu_text.c src/menu_driver.c src/menu_preview.c
     src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_startup.c src/track_chunks.c
-    src/tracker.c src/setup_options.c)
+    src/tracker.c src/setup_options.c src/control_editor.c)
 target_compile_features(xtr_menu_rules PUBLIC c_std_11)
 target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(XTR_BUILD_TESTS)
@@ -45,6 +45,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_tracker_test tests/tracker.c)
   target_link_libraries(xtr_tracker_test PRIVATE xtr_menu_rules)
   add_test(NAME xtr_tracker COMMAND xtr_tracker_test "${CMAKE_CURRENT_SOURCE_DIR}/data/assets")
+  add_executable(xtr_control_editor_test tests/control_editor.c)
+  target_link_libraries(xtr_control_editor_test PRIVATE xtr_menu_rules)
+  add_test(NAME xtr_control_editor COMMAND xtr_control_editor_test)
   add_executable(xtr_launch_input_test tests/launch_input.c)
   target_link_libraries(xtr_launch_input_test PRIVATE xtr_race_rules)
   add_test(NAME xtr_launch_input COMMAND xtr_launch_input_test)
@@ -253,6 +256,7 @@ if(XTR_WITH_SDL AND (TARGET xtr_race OR (XTR_FRONTEND_ROUTE_FRAGMENT_DIR AND XTR
   find_package(SDL3 3.2 CONFIG REQUIRED)
   function(xtr_link_sdl target)
     target_sources(${target} PRIVATE src/sdl_view.c)
+    target_link_libraries(${target} PRIVATE xtr_menu_rules)
     if(WIN32 AND TARGET SDL3::SDL3-shared)
       target_link_libraries(${target} PRIVATE SDL3::SDL3-shared)
       add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E
@@ -261,6 +265,13 @@ if(XTR_WITH_SDL AND (TARGET xtr_race OR (XTR_FRONTEND_ROUTE_FRAGMENT_DIR AND XTR
       target_link_libraries(${target} PRIVATE SDL3::SDL3)
     endif()
   endfunction()
+  if(XTR_BUILD_TESTS)
+    add_executable(xtr_sdl_controls_test tests/sdl_controls.c)
+    xtr_link_sdl(xtr_sdl_controls_test)
+    add_test(NAME xtr_sdl_controls COMMAND xtr_sdl_controls_test)
+    set_tests_properties(xtr_sdl_controls PROPERTIES
+      ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" SKIP_RETURN_CODE 77)
+  endif()
   if(TARGET xtr_race)
     xtr_link_sdl(xtr_race)
     target_compile_definitions(xtr_race PRIVATE XTR_WITH_SDL=1)

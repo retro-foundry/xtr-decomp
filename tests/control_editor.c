@@ -1,0 +1,57 @@
+#include "control_editor.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(v) do { if (!(v)) { fprintf(stderr, "line %d: %s\n", __LINE__, #v); abort(); } } while (0)
+
+int main(void)
+{
+    uint8_t map[56] = {1, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0, 0, 0, 0,
+                       0, 1, 0xff, 0, 1, 2, 4, 8, 16, 0, 0, 0, 0, 0,
+                       2, 0, 0, 0, 0x10, 0x20, 0x36, 0x37, 0x64};
+    XtrControlEditor state = {0};
+    CHECK(!xtr_editor_player(&state, -1));
+    CHECK(xtr_editor_player(&state, 4) && state.player == 3);
+    CHECK(xtr_editor_player(&state, -4) && state.player == 0);
+    CHECK(xtr_editor_device(&state, map, -1, false));
+    CHECK(map[0] == 0 && map[1] == 1 && map[2] == 0xff && map[14] == 1 && map[15] == 0);
+    CHECK(xtr_editor_device(&state, map, 2, false) && map[0] == 2 && xtr_editor_icon(map) == 3);
+    CHECK(!xtr_editor_device(&state, map, 1, false));
+    CHECK(map[1] == 1 && map[2] == 0xff && map[4] == 0);
+    xtr_editor_flag(&state, map, 2, -1);
+    xtr_editor_flag(&state, map, 3, 1);
+    CHECK(!map[2] && map[3] == 0xff);
+
+    uint8_t labels[XTR_CONTROL_KEYS] = {0};
+    labels[0x45] = 0xff;
+    XtrInputFrame in = {0};
+    const uint8_t keys[] = {0x17, 0x27, 0x26, 0x28, 0x40};
+    const char sequence[] = "ikjl ";
+    xtr_editor_begin(&state, map);
+    CHECK(!xtr_editor_bind(&state, map, &in, labels));
+    in.pressed_key = 0x20; // A is already used by player three.
+    CHECK(!xtr_editor_bind(&state, map, &in, labels));
+    in.pressed_key = 0x45; // Not admitted by the original label table.
+    CHECK(!xtr_editor_bind(&state, map, &in, labels));
+    for (unsigned i = 0; i < 5; ++i) {
+        in.pressed_key = xtr_replay_raw_key(sequence[i]);
+        CHECK(in.pressed_key == keys[i] && xtr_editor_bind(&state, map, &in, labels));
+        CHECK(!xtr_editor_bind(&state, map, &in, labels)); // Cannot bind a key twice.
+    }
+    CHECK(!state.binding && !memcmp(map + 4, keys, 5));
+    CHECK(xtr_editor_device(&state, map, 2, true) && map[0] == 4 && map[4] == 1);
+    xtr_editor_begin(&state, map);
+    in.port[3] = 1 << 4;
+    CHECK(!xtr_editor_bind(&state, map, &in, labels));
+    const unsigned physical[] = {4, 3, 2, 1, 0};
+    for (unsigned i = 0; i < 5; ++i) {
+        in.port[3] = 0;
+        CHECK(!xtr_editor_bind(&state, map, &in, labels));
+        in.port[3] = (uint16_t)(1u << physical[i]);
+        CHECK(xtr_editor_bind(&state, map, &in, labels));
+        CHECK(!xtr_editor_bind(&state, map, &in, labels));
+    }
+    CHECK(!state.binding && map[4] == 16 && map[8] == 1);
+    return 0;
+}

@@ -37,6 +37,13 @@ entries = [0x86eaca, 0x86eaf6, 0x86eb04, 0x86eb3a, 0x86eb7c, 0x86eb8a, 0x86eb98,
            0x86ed44, 0x86ed66]
 
 [[lift]]
+name = "FrontEnd input IRQ and Change Controls device capture, now sampled from SDL"
+source = "src/control_editor.c"
+spans = [{start = 0x86cc56, end = 0x86ccaa}, {start = 0x86dc80, end = 0x86df3a},
+         {start = 0x86df76, end = 0x86dfa4}, {start = 0x87242c, end = 0x87270c}]
+entries = []
+
+[[lift]]
 name = "Cold Cup, Season, vehicle and module catalogue loader"
 source = "src/startup_catalog.c"
 spans = [{start = 0x86db24, end = 0x86dc16}, {start = 0x884428, end = 0x8844de},
