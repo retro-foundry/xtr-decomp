@@ -22,7 +22,7 @@ if((XTR_BUILD_TESTS AND XTR_RACE_RULES_ORACLE_DIR) OR XTR_FRAGMENT_DIR
   add_subdirectory("${XTR_FRAMEWORK_DIR}" recomp EXCLUDE_FROM_ALL)
 endif()
 
-add_library(xtr_storage STATIC src/native_storage.c src/program_data.c src/asset_arena.c src/front_heap.c
+add_library(xtr_storage STATIC src/native_storage.c src/program_data.c src/game_images.c src/asset_arena.c src/front_heap.c
     src/asset_files.c src/front_assets.c src/front_music.c)
 target_compile_features(xtr_storage PUBLIC c_std_11)
 target_include_directories(xtr_storage PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -49,7 +49,7 @@ target_link_libraries(xtr_race_rules PRIVATE xtr_storage)
 add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c src/competition_flow.c
     src/menu_race.c src/menu_frontend.c src/menu_flow.c src/menu_text.c src/menu_art.c src/menu_present.c src/menu_driver.c src/driver_art.c
     src/menu_preview.c src/course_menu.c src/frontend_art.c
-    src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_startup.c src/frontend_field.c src/track_chunks.c src/course_service.c
+    src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_boot.c src/frontend_startup.c src/frontend_field.c src/track_chunks.c src/course_service.c
     src/tracker.c src/setup_options.c src/control_editor.c src/post_race.c src/menu_panels.c)
 target_compile_features(xtr_menu_rules PUBLIC c_std_11)
 target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -60,6 +60,10 @@ if(XTR_BUILD_TESTS)
   target_link_libraries(xtr_program_data_test PRIVATE xtr_storage)
   add_test(NAME xtr_program_data COMMAND xtr_program_data_test
     "${CMAKE_CURRENT_SOURCE_DIR}/data/FrontEnd.xtrp" "${CMAKE_CURRENT_SOURCE_DIR}/data/Race.xtrp")
+  add_executable(xtr_cold_boot_test tests/cold_boot.c)
+  target_link_libraries(xtr_cold_boot_test PRIVATE xtr_menu_rules)
+  add_test(NAME xtr_cold_boot COMMAND xtr_cold_boot_test "${CMAKE_CURRENT_SOURCE_DIR}/data/FrontEnd.xtrp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/Race.xtrp" "${CMAKE_CURRENT_SOURCE_DIR}/data/assets")
   add_executable(xtr_asset_arena_test tests/asset_arena.c)
   target_link_libraries(xtr_asset_arena_test PRIVATE xtr_storage)
   add_test(NAME xtr_asset_arena COMMAND xtr_asset_arena_test)
@@ -359,7 +363,6 @@ if(XTR_WITH_SDL)
   endif()
   add_executable(xtr_frontend frontend.cpp src/sdl_run.c)
   target_compile_features(xtr_frontend PRIVATE c_std_11 cxx_std_20)
-  target_include_directories(xtr_frontend PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/recomp")
   target_link_libraries(xtr_frontend PRIVATE xtr_storage xtr_race_rules)
   xtr_link_sdl(xtr_frontend)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

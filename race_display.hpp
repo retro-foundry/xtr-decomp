@@ -12,7 +12,7 @@ using RacePixels = std::array<abi::u8, XTR_CHUNKY_PIXELS>;
 class LiveRaceDisplay {
 public:
     explicit LiveRaceDisplay(const std::filesystem::path& art) {
-        require_art(xtr_race_art_load(art_path_utf8(art).c_str(), &art_), art);
+        require_art(xtr_race_art_load(path_utf8(art).c_str(), &art_), art);
     }
 
     static std::size_t capture(const abi::HostStorage& ram, RacePixels& pixels) {

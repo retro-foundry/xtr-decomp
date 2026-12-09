@@ -24,6 +24,9 @@ XtrFileStatus xtr_asset_file_read(const XtrAssetRoots *roots, const char *name, 
 void xtr_asset_file_destroy(XtrAssetFile *file);
 /* Raw staged data, with neither save overrides nor compressed-file detection. */
 XtrFileStatus xtr_asset_read_exact(const char *root, const char *name, bool fold_names, uint8_t *bytes, size_t size);
+/* Explicit UTF-8 host path. Only regular files are loaded and the limit
+ * is checked before allocation. No resource lookup or save override. */
+XtrFileStatus xtr_file_read_bounded(const char *path, size_t limit, XtrAssetFile *file);
 XtrFileStatus xtr_asset_read_setting(const XtrAssetRoots *roots, const char *name, uint8_t *bytes, size_t size);
 XtrFileStatus xtr_asset_write_setting(const XtrAssetRoots *roots, const char *name,
                                       const uint8_t *bytes, size_t size);

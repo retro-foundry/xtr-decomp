@@ -270,24 +270,31 @@ static XtrFileStatus find_member(const char *root, const char *name, char **out,
     return XTR_FILE_OK;
 }
 
-static XtrFileStatus read_member(char *path, FileInfo info, bool unpacked, XtrAssetFile *file)
+static XtrFileStatus read_sized(const char *path, size_t size, bool exact, XtrAssetFile *file)
 {
-    if (info.kind != FILE_REGULAR || !info.size || info.size > 0x800000) {
-        free(path);
-        return XTR_FILE_BAD_SIZE;
-    }
     FILE *f = open_file(path, false);
-    free(path);
     if (!f) return XTR_FILE_IO;
-    const size_t size = (size_t)info.size;
     uint8_t *bytes = malloc(size);
     if (!bytes) { fclose(f); return XTR_FILE_NO_MEMORY; }
-    const bool complete = fread(bytes, 1, size, f) == size;
+    const bool complete = fread(bytes, 1, size, f) == size && (!exact || (fgetc(f) == EOF && !ferror(f)));
     const int closed = fclose(f);
     if (!complete || closed != 0) { free(bytes); return XTR_FILE_IO; }
-    if (unpacked && size >= 4 && !memcmp(bytes, "XPKZ", 4)) { free(bytes); return XTR_FILE_COMPRESSED; }
     *file = (XtrAssetFile){bytes, size};
     return XTR_FILE_OK;
+}
+
+static XtrFileStatus read_member(char *path, FileInfo info, bool unpacked, XtrAssetFile *file)
+{
+    XtrFileStatus status = XTR_FILE_BAD_SIZE;
+    if (info.kind == FILE_REGULAR && info.size && info.size <= 0x800000) {
+        status = read_sized(path, (size_t)info.size, false, file);
+        if (status == XTR_FILE_OK && unpacked && file->size >= 4 && !memcmp(file->bytes, "XPKZ", 4)) {
+            xtr_asset_file_destroy(file);
+            status = XTR_FILE_COMPRESSED;
+        }
+    }
+    free(path);
+    return status;
 }
 
 static char *exact_save(const XtrAssetRoots *roots, const char *name, size_t size, FileInfo *info,
@@ -329,6 +336,17 @@ void xtr_asset_file_destroy(XtrAssetFile *file)
 {
     free(file->bytes);
     *file = (XtrAssetFile){0};
+}
+
+XtrFileStatus xtr_file_read_bounded(const char *path, size_t limit, XtrAssetFile *file)
+{
+    *file = (XtrAssetFile){0};
+    FileInfo info;
+    const XtrFileStatus status = path_info(path, &info);
+    if (status != XTR_FILE_OK) return status;
+    if (info.kind != FILE_REGULAR) return XTR_FILE_ABSENT;
+    if (!info.size || info.size > limit) return XTR_FILE_BAD_SIZE;
+    return read_sized(path, (size_t)info.size, true, file);
 }
 
 XtrFileStatus xtr_asset_read_exact(const char *root, const char *name, bool fold_names, uint8_t *bytes, size_t size)

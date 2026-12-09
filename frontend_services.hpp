@@ -146,14 +146,10 @@ public:
         write_setup_file(".laptimes", bytes.data(), static_cast<Word>(bytes.size()));
     }
 
-    void reserve_fast_program(Word address, Word bytes) {
-        check_heap(xtr_front_heap_claim(&heap_, false, address, bytes), address,
-                   "XTR canonical Race fast pool is not available");
-    }
-
-    void reserve_low_program(Word address, Word bytes) {
-        check_heap(xtr_front_heap_claim(&heap_, true, address, bytes), address,
-                   "XTR Race low pool overlaps live FrontEnd data");
+    XtrFrontHeap& native_heap() noexcept { return heap_; }
+    XtrAssetRoots asset_roots() const noexcept { return roots(); }
+    void require_boot_asset(XtrFileStatus status, const char* name, Word caller) const {
+        if (status != XTR_FILE_OK) check_file(status, name, caller);
     }
 
     Word allocate_track_chunk(Word bytes, XtrCoursePool pool = XTR_COURSE_FAST) {

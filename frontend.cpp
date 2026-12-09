@@ -1,6 +1,6 @@
 #include "native_callback.hpp"
 #include "art_io.hpp"
-#include "frontend_init_contract.hpp"
+#include "frontend_boot.h"
 #include "frontend_services.hpp"
 #include "race_match_control.h"
 #include "lap_record.h"
@@ -34,7 +34,7 @@
 #include "competition_flow.h"
 #include "menu_race.h"
 #include "course_service.h"
-#include "program_image.hpp"
+#include "game_images.h"
 #include "race_audio.hpp"
 #include "race_music.h"
 #include "tracker.h"
@@ -47,7 +47,6 @@
 #include "course_menu.h"
 #include "menu_panels.h"
 #include "season_flow.h"
-#include "startup_catalog.h"
 #include "frontend_startup.h"
 #include "frontend_field.h"
 #include "race_ports.hpp"
@@ -83,12 +82,11 @@ namespace fs = std::filesystem;
 class Frontend {
     static constexpr u32 dispatcher = XTR_MENU_DISPATCH_ENTRY;
     static constexpr u32 native_return = 0xfffffff0;
-    static constexpr u32 menu_stack_top = 0x9f1e00;
-    static constexpr xtr::ProgramImage::Pool race_low{0xf158, 0x3000};
-    static constexpr xtr::ProgramImage::Pool race_fast{0x8dce38, 0x47000};
-
 public:
-    ~Frontend() { xtr_race_renderer_release(&renderer_); }
+    ~Frontend() {
+        xtr_race_renderer_release(&renderer_);
+        xtr_race_image_close(&race_image_);
+    }
 
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
              bool deterministic_replay, fs::path save_dir = {})
@@ -100,33 +98,13 @@ public:
         trace_renderer_ = deterministic_replay && std::getenv("XTR_TEST_RENDER_TRACE");
         trace_standings_ = deterministic_replay && std::getenv("XTR_TEST_STANDINGS_TRACE");
         trace_items_ = deterministic_replay && std::getenv("XTR_TEST_ITEMS");
-        const auto size = fs::file_size(program_path);
-        if (!size || size > 0xa00000) throw std::runtime_error("Invalid FrontEnd program size");
-        std::vector<u8> bytes(static_cast<std::size_t>(size));
-        xtr::load_exact_file(program_path, bytes);
-        const xtr::ProgramImage image(bytes);
-        if (image.entry() != 0x86c008 || image.hunk_count() != 17)
-            throw std::runtime_error("Expected the original XTR FrontEnd layout");
-        image.install(ram_);
+        require_image(xtr_front_image_install(&ram_.native_data(), xtr::path_utf8(program_path).c_str()), program_path);
         services_ = std::make_unique<xtr::FrontendServices>(runtime_, assets, std::span<const u16>{},
             deterministic_replay ? std::optional<u32>{0x585452} : std::nullopt, std::move(save_dir));
-        for (const auto& byte : xtr::frontend_loader_data)
-            runtime_.write8(byte.address, byte.value);
         initialize_frontend();
         const auto race_path = program_path.parent_path() / "Race.xtrp";
-        if (xtr::frontend_race_entry && fs::is_regular_file(race_path)) {
-            const auto race_size = fs::file_size(race_path);
-            if (!race_size || race_size > 0x80000) throw std::runtime_error("Invalid Race program size");
-            race_bytes_.resize(static_cast<std::size_t>(race_size));
-            xtr::load_exact_file(race_path, race_bytes_);
-            race_image_.emplace(race_bytes_);
-            if (race_image_->entry() != xtr::frontend_race_entry || race_image_->hunk_count() != 8)
-                throw std::runtime_error("Race program does not use the compiled layout");
-            constexpr std::array pools{race_low, race_fast};
-            race_image_->require_pools(pools);
-            // Keep this code range fixed even when different tracks allocate different data sizes.
-            services_->reserve_fast_program(race_fast.base, race_fast.size);
-        }
+        require_image(xtr_race_image_open(&race_image_, &services_->native_heap(),
+                                         xtr::path_utf8(race_path).c_str()), race_path);
     }
 
     void tick(u8 controls) {
@@ -140,7 +118,7 @@ public:
         const auto scene = xtr_frontend_art_scene(art_.get());
         const XtrFrontendField field{
             menu_memory(), &cpu_, &input_, &control_editor_, &awaiting_menu_confirm_release_,
-            &race_started_, xtr::frontend_race_start_stop,
+            &race_started_, XTR_RACE_FRAME_PUBLISHED,
             [](void* context, u8 controls) { static_cast<Frontend*>(context)->advance_race(controls); },
             [](void* context) { static_cast<Frontend*>(context)->draw_menu_rows(); },
             [](void* context) { static_cast<Frontend*>(context)->step(); },
@@ -646,46 +624,20 @@ private:
         return static_cast<Frontend*>(context)->services_->write_setup_file(name, bytes, size);
     }
 
-    void initialize_frontend() {
-        cpu_.set_ccr(0);
-        cpu_.a[7] = menu_stack_top;
-        cpu_.pc = dispatcher;
-        runtime_.write32(0x8785ec, menu_stack_top);
-        runtime_.write32(0x87b770, menu_stack_top);
-        runtime_.write32(0x8785d8, xtr::FrontendServices::exec_base);
-        runtime_.write32(0x8785d0, xtr::FrontendServices::racing_library);
-        runtime_.write8(0x87645e, 0); // No removable-media requester.
-        if (!apply_menu_race_service(XTR_MENU_ALLOCATE_DISPLAY))
-            throw FatalError{"not enough XTR FrontEnd compatibility memory", menu_display_buffer};
-        const auto memory = menu_memory();
-        xtr_default_preferences(memory, boot_entropy, this);
-        xtr_load_preferences(memory, boot_setting, boot_entropy, this);
-        load_frontend_catalog();
-        if (!xtr_build_competition_menus(memory))
-            throw FatalError{"XTR competition menu exceeds its catalogue", XTR_CATALOG_BASE};
-        xtr_install_menu_art_ids(memory);
-        xtr_clear_menu_input(memory);
-        xtr_request_first_title(memory);
-        cpu_.a[6] = 0xdff000; // Compatibility token for remaining callers.
-        push_data32(runtime_, cpu_, XTR_FRONTEND_SHUTDOWN);
+    static void require_image(XtrImageFault fault, const fs::path& path = {}) {
+        if (fault.reason) throw std::runtime_error(fault.reason);
+        if (fault.file == XTR_FILE_NO_MEMORY) throw std::bad_alloc{};
+        if (fault.file != XTR_FILE_OK) throw std::runtime_error("Missing or invalid FrontEnd file: " + path.string());
     }
 
-    void load_frontend_catalog() {
-        auto* table = track_memory(XTR_CATALOG_BASE, XTR_CATALOG_BYTES);
-        const auto season = services_->read_data_asset("Misc/Season", cpu_.pc);
-        if (!xtr_catalog_season(table, {season.data(), season.size()}))
-            throw FatalError{"invalid XTR Cup and Season catalogue (Misc/Season)", cpu_.pc};
-        const auto cars = services_->read_data_asset("Misc/CarTypes", cpu_.pc);
-        if (!xtr_catalog_cars(table, {cars.data(), cars.size()}))
-            throw FatalError{"invalid XTR car presets (Misc/CarTypes)", cpu_.pc};
-        const auto modules = services_->read_data_asset("Misc/Modules", cpu_.pc);
-        xtr_catalog_modules(table, {modules.data(), modules.size()});
-
-        cpu_.a[0] = XTR_CATALOG_BASE + XTR_CATALOG_SOUND_SETS;
-        cpu_.a[1] = XTR_CATALOG_BASE + 0x44; // Original Sounds/#?.Sfx filter.
-        cpu_.d[0] = 32;
-        call(0x9fb25a);
-        runtime_.write16(XTR_CATALOG_BASE + XTR_CATALOG_SOUND_COUNT, static_cast<u16>(cpu_.d[0]));
+    void initialize_frontend() {
+        const XtrFrontendBoot host{menu_memory(), services_->asset_roots(), boot_setting, boot_entropy,
+            [](void* ctx) { return static_cast<Frontend*>(ctx)->apply_menu_race_service(XTR_MENU_ALLOCATE_DISPLAY); },
+            [](void* ctx, u32 entry) { static_cast<Frontend*>(ctx)->call(entry); },
+        };
+        const auto fault = xtr_frontend_boot(&cpu_, &host);
+        if (fault.reason) throw FatalError{fault.reason, fault.address};
+        services_->require_boot_asset(fault.file, fault.path, fault.address);
     }
 
     bool suppress_menu_theme() {
@@ -1021,28 +973,27 @@ private:
     }
 
     void begin_race() {
-        if (!race_image_)
+        if (!race_image_.data.entry)
             throw FatalError{"No compatible cold Race program staged beside FrontEnd.xtrp", cpu_.pc};
-        services_->reserve_low_program(race_low.base, race_low.size);
-        race_image_->install(ram_);
+        require_image(xtr_race_image_install(&race_image_, &services_->native_heap(), &ram_.native_data()));
         race_audio_.install(runtime_);
         // Recreate the RunSeg return frame, retaining the live menu call
         // context. Race gets its parameters from the shared library, not
         // from a register snapshot or a different game's RAM.
         for (int i = 6; i >= 0; --i) runtime_.push32(cpu_, cpu_.a[i]);
         for (int i = 7; i >= 0; --i) runtime_.push32(cpu_, cpu_.d[i]);
-        cpu_.d[4] = race_low.base;
-        cpu_.d[5] = race_fast.base;
-        cpu_.d[6] = race_fast.size;
-        cpu_.d[7] = race_low.size;
+        cpu_.d[4] = XTR_RACE_LOW_BASE;
+        cpu_.d[5] = XTR_RACE_FAST_BASE;
+        cpu_.d[6] = XTR_RACE_FAST_BYTES;
+        cpu_.d[7] = XTR_RACE_LOW_BYTES;
         for (int i = 7; i >= 4; --i) runtime_.push32(cpu_, cpu_.d[i]);
-        cpu_.a[0] = race_fast.base;
+        cpu_.a[0] = XTR_RACE_FAST_BASE;
         cpu_.a[6] = xtr::FrontendServices::exec_base;
         runtime_.push32(cpu_, 0x9fb3d4);
-        cpu_.pc = race_image_->entry();
+        cpu_.pc = race_image_.data.entry;
         race_started_ = true;
         awaiting_race_release_ = true;
-        for (unsigned limit = 18000000; race_started_ && cpu_.pc != xtr::frontend_race_start_stop; --limit) {
+        for (unsigned limit = 18000000; race_started_ && cpu_.pc != XTR_RACE_FRAME_PUBLISHED; --limit) {
             if (!limit) throw FatalError{"XTR race did not start or return", cpu_.pc};
             step();
         }
@@ -2455,8 +2406,7 @@ private:
     fs::path art_path_;
     CallbackFrame cpu_{};
     std::unique_ptr<xtr::FrontendServices> services_;
-    std::vector<u8> race_bytes_;
-    std::optional<xtr::ProgramImage> race_image_;
+    XtrRaceImage race_image_{};
     bool race_started_ = false;
     bool saved_on_exit_ = false;
     bool awaiting_race_release_ = true;

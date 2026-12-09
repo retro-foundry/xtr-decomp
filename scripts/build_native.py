@@ -128,7 +128,8 @@ def build_native(args):
     if args.sdl3_dir:
         options.append(f'-DSDL3_DIR={args.sdl3_dir.resolve()}')
     run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
-    tests = ['xtr_program_data_test', 'xtr_asset_arena_test', 'xtr_asset_files_test', 'xtr_race_pcm_test', 'xtr_race_present_test',
+    tests = ['xtr_program_data_test', 'xtr_cold_boot_test', 'xtr_asset_arena_test', 'xtr_asset_files_test',
+             'xtr_race_pcm_test', 'xtr_race_present_test',
              'xtr_launch_input_test', 'xtr_race_clock_test', 'xtr_lap_record_test',
              'xtr_track_picker_test', 'xtr_cup_grid_test', 'xtr_cup_flow_test', 'xtr_competition_flow_test',
              'xtr_menu_art_test', 'xtr_menu_present_test',
