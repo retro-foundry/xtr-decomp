@@ -1790,7 +1790,7 @@ private:
     void race_phase(u32 entry, u32 continuation) {
         push_ram32_68020(runtime_, cpu_, continuation);
         cpu_.pc = entry;
-        until(continuation);
+        until(continuation, 1500000);
     }
 
     void start_race_render_field() {
@@ -1851,6 +1851,140 @@ private:
         cpu_.pc = runtime_.pop32(cpu_);
     }
 
+    void tick_race_cadence(bool playing) {
+        XtrRaceCadence cadence{
+            runtime_.read16(0x8e14b0), runtime_.read16(0x8e14ae), runtime_.read16(0x8e14a6),
+            runtime_.read16(0x8e14aa), runtime_.read16(0x8e145c), runtime_.read16(0x8e145e),
+        };
+        const auto cap = runtime_.read16(0x8e14b4);
+        const auto before = cadence;
+        const auto action = xtr_race_cadence_tick(&cadence, cap, playing);
+        runtime_.write16(0x8e14b0, cadence.elapsed);
+        if (action == XTR_CADENCE_WAIT_CAP) {
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | cadence.elapsed;
+            cpu_.x = before.elapsed == 0xffff;
+            sem::cmp16(cpu_, cadence.elapsed, cap);
+            return;
+        }
+        runtime_.write16(0x8e14ae, cadence.ready);
+        if (action == XTR_CADENCE_WAIT_DISPLAY) {
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | cadence.busy;
+            cpu_.x = before.ready == 0xffff;
+            sem::logic_flags16(cpu_, cadence.busy);
+            return;
+        }
+        runtime_.write16(0x8e145e, cadence.latched);
+        runtime_.write16(0x8e14a6, cadence.busy);
+        if (playing) runtime_.write16(0x8e14aa, cadence.frames);
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | cadence.shown;
+        cpu_.d[1] = runtime_.read32(0x902224 + 4u * sign_extend_16(cadence.shown));
+        cpu_.x = (playing ? before.frames : before.ready) == 0xffff;
+        sem::logic_flags16(cpu_, 0);
+    }
+
+    void tick_race_notice_timer() {
+        auto timer = runtime_.read16(0x90fa0a);
+        sem::logic_flags16(cpu_, timer);
+        if (!timer) return;
+        const auto action = xtr_race_notice_tick(&timer);
+        runtime_.write16(0x90fa0a, timer);
+        cpu_.x = false;
+        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | 6;
+        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | 9;
+        cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | 1;
+        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | runtime_.read16(0x90fa08);
+        const auto phase = timer & 15u;
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | phase;
+        if (phase) sem::cmp16(cpu_, phase, 8);
+        else sem::logic_flags16(cpu_, 0);
+        if (action == XTR_NOTICE_SHOW) race_phase(0x91ca64, 0x91d1aa);
+        if (action == XTR_NOTICE_HIDE) race_phase(0x91cad0, 0x91d1b0);
+    }
+
+    void poll_live_race_controls() {
+        auto remaining = runtime_.read16(0x8e153c);
+        sem::sub<16>(cpu_, remaining, 1);
+        const bool sample = xtr_race_control_poll(&remaining, runtime_.read16(0x8e153e));
+        runtime_.write16(0x8e153c, remaining);
+        if (sample) {
+            sem::logic_flags16(cpu_, remaining);
+            cpu_.a[6] = 0xdff000;
+            race_phase(0x911a8a, 0x91d22e);
+            const auto linked = runtime_.read16(0x8e1414);
+            sem::logic_flags16(cpu_, linked);
+            if (linked) {
+                cpu_.a[6] = 0xdff000;
+                race_phase(0x91bd68, 0x91d240);
+            }
+        }
+    }
+
+    void update_race_simulation() {
+        const auto paused = runtime_.read16(0x8e151c);
+        const bool playing = paused != 1;
+        // Reserve the same scratch save area while calling the remaining
+        // translated rules. SDL supplies fields, not an Amiga interrupt.
+        for (int i = 5; i >= 0; --i) push_ram32_68020(runtime_, cpu_, cpu_.a[i]);
+        for (int i = 7; i >= 1; --i) push_ram32_68020(runtime_, cpu_, cpu_.d[i]);
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | paused;
+        sem::cmp16(cpu_, paused, 1);
+
+        if (playing) {
+            cpu_.d[1] = 1;
+            tick_race_cadence(true);
+            const auto phase = runtime_.read16(0x90ecc4);
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | phase;
+            sem::cmp16(cpu_, phase, 0xfffd);
+            if (phase != 0xfffd)
+                race_phase(0x91c726, 0x91d16c);
+            race_phase(0x91dbf6, 0x91d170); // Course animation.
+            race_phase(0x91ddf2, 0x91d174); // HUD state.
+            tick_race_notice_timer();
+
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | 3;
+            sem::logic_flags16(cpu_, 3);
+            race_phase(0x91cd50, 0x91d1b8);
+            const auto draw = static_cast<u16>(cpu_.d[0]);
+            if (!draw)
+                runtime_.write32(0x8e14c2, sem::add<32>(cpu_, runtime_.read32(0x8e14c2), 1));
+            if (static_cast<std::int16_t>(draw) < 3)
+                runtime_.write32(0x8e14c6, sem::add<32>(cpu_, runtime_.read32(0x8e14c6), 1));
+            draw_race_effect_slot();
+            race_phase(0x918122, 0x91d210); // Moving objects.
+            poll_live_race_controls();
+            cpu_.d[6] = runtime_.read32(0x912c26);
+            sem::logic_flags32(cpu_, cpu_.d[6]);
+            race_phase(0x913548, 0x91d24c);
+
+            const auto start = runtime_.read16(0x90ecc4);
+            sem::logic_flags16(cpu_, start);
+            if (static_cast<std::int16_t>(start) > 0)
+                race_phase(0x91c926, 0x91d258);
+            else
+                race_phase(0x915224, 0x91d260); // Car and AI simulation.
+            tick_race_results();
+            cpu_.a[6] = 0xdff000;
+            race_phase(0x91fdb6, 0x91d434);
+            race_phase(0x91ddb6, 0x91d438);
+        } else {
+            const auto debounce = runtime_.read16(0x912c18);
+            sem::logic_flags16(cpu_, debounce);
+            if (debounce) runtime_.write16(0x912c18, sem::sub<16>(cpu_, debounce, 1));
+            cpu_.d[1] = 0;
+            tick_race_cadence(false);
+            const auto linked = runtime_.read16(0x8e1414);
+            sem::logic_flags16(cpu_, linked);
+            if (linked) {
+                cpu_.a[6] = 0xdff000;
+                race_phase(0x91be8e, 0x91d476);
+            }
+            race_phase(0x91fdb6, 0x91d47c); // Keep sound advancing while the race is paused.
+        }
+        for (unsigned i = 1; i < 8; ++i) cpu_.d[i] = pop_ram32_68020(runtime_, cpu_);
+        for (unsigned i = 0; i < 6; ++i) cpu_.a[i] = pop_ram32_68020(runtime_, cpu_);
+        cpu_.pc = playing ? 0x91d43c : 0x91d480;
+    }
+
     void advance_race(u8 controls) {
         if (cpu_.pc == xtr::race_publish) finish_race_publication();
         const bool fire = controls & 16;
@@ -1860,10 +1994,9 @@ private:
         // Supply the original raw key after its hardware keyboard handshake.
         runtime_.write8(0x8dd8d6, controls & escape_key ? 0x45 : 0);
         const auto foreground = cpu_;
-        const auto irq_end = race_paused() ? 0x91d480u : 0x91d43cu;
         cpu_.pc = 0x91d144;
         cpu_.a[6] = 0xdff000;
-        until(irq_end, 1500000);
+        update_race_simulation();
         cpu_ = foreground;
         for (unsigned limit = 1000000; cpu_.pc != xtr::race_publish; --limit) {
             if (!race_started_ && tick_boundary()) return;
@@ -2705,7 +2838,6 @@ private:
             show_race_result_notices(active, false);
             break;
         }
-        cpu_.pc = 0x91d428; // Resume the field's sound and clock work.
     }
 
     void load_cup_opponent_presets() {
@@ -3730,7 +3862,6 @@ private:
         cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | slots;
         sem::logic_flags16(cpu_, effect);
         cpu_.x = 1;
-        cpu_.pc = 0x91d20c;
     }
 
     void propose_race_position() {
@@ -3875,7 +4006,6 @@ private:
         case 0x91face: cpu_.pc = 0x91fae6; return true; // Leave the original sound state writes in RAM.
         case 0x91fb04: cpu_.pc = 0x91fb5a; return true;
         case 0x91fbf0: cpu_.pc = 0x91fc20; return true;
-        case 0x91dd32: cpu_.pc = 0x91dda6; return true; // Identical ready/countdown write tail, without plane pointer writes.
         case 0x91ddb6:
             tick_race_clock();
             return true;
@@ -3911,13 +4041,12 @@ private:
         case 0x913fac: begin_level_car_contact(); return true;
         case 0x914038: exchange_car_impulse(); return true;
         case 0x91cd50: draw_race_random(); break;
-        case 0x91d1ce: draw_race_effect_slot(); return true;
         case 0x916e5e: propose_race_position(); return true;
         case 0x916ecc: commit_race_position(); return true;
         case 0x91758a: update_race_progress(); return true;
         case 0x917a04: return_from_standings(false); return true;
         case 0x91923e: export_race_results(); return true;
-        case 0x91d260: tick_race_results(); return true;
+        case 0x91d144: update_race_simulation(); return true;
         case 0x8861f8: load_cup_opponent_presets(); return true;
         case 0x886402: reverse_cup_grid(); return true;
         case 0x87309a: order_cup_points(); return true;

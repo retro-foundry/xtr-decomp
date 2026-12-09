@@ -218,6 +218,7 @@ entries = [0x91758a]
 name = "post-finish result countdown and notice pages"
 source = "src/race_results.c"
 spans = [{start = 0x91d260, end = 0x91d428}]
+entries = []
 
 [[lift]]
 name = "transfer race results and ordered grid to the FrontEnd"
@@ -232,7 +233,7 @@ spans = [{start = 0x91cfae, end = 0x91d0a4}]
 [[lift]]
 name = "original race RNG and independent field effect draw"
 source = "src/race_random.c"
-spans = [{start = 0x91cd50, end = 0x91cd88}, {start = 0x91d1ce, end = 0x91d20c}]
+spans = [{start = 0x91cd50, end = 0x91cd88}]
 
 [[lift]]
 name = "race field clock and input cooldown"
@@ -317,6 +318,13 @@ name = "race field dispatch and chunky publication"
 source = "src/race_field.c"
 spans = [{start = 0x91cc2c, end = 0x91cc64}]
 entries = [0x91cc2c, 0x91cc54]
+
+[[lift]]
+name = "race simulation field scheduler, publication cadence and notice timing"
+source = "src/race_field.c"
+spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},
+         {start = 0x91d450, end = 0x91d480}, {start = 0x91dcee, end = 0x91ddb6}]
+entries = [0x91d144]
 
 [[lift]]
 name = "Race allocation registry, marker checks and release"

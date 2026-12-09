@@ -507,6 +507,13 @@ pause actions, draws the indexed field and hands it to SDL from C.
 The original three-buffer rotation and the post-publication finish
 check are retained.
 
+SDL now drives the simulation field schedule in C. Frame-cap and
+control polling counters, notice timing and the original order of
+countdown, car updates, results, sound and clock work are retained.
+Pause still advances sound and redraws without advancing the race
+clock. Individual game rules and the legacy link exchange still
+include translated routines.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,
