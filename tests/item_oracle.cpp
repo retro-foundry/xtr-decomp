@@ -47,7 +47,7 @@ struct Fixture {
     }
 
     void initialize(unsigned sample, unsigned sprites = 0) {
-        std::fill_n(ram.host_ptr(car), 2 * 0xe2, 0x45);
+        std::fill_n(ram.host_ptr(car), 4 * 0xe2, 0x45);
         std::fill_n(ram.host_ptr(primary), sprite_last + 2 - primary, 0x57);
         ram.write32(car + 0xba, deck);
         ram.write16(car + 0x32, 0);
@@ -102,6 +102,8 @@ struct Fixture {
         case 0x91597a: case 0x915ae6: case 0x9156e6: case 0x915b86:
         case 0x915bc0: case 0x91576a: case 0x9158f6: case 0x915df8:
             return xtr::fire_single_item(cpu, memory, static_cast<u16>(cpu.d[3]));
+        case 0x9159dc: return xtr::fire_homing_item(cpu, memory);
+        case 0x915e44: return xtr::tick_planted_item(cpu, memory);
         case 0x9160c0: return xtr::start_timed_item(cpu, memory, 5);
         case 0x916082: return xtr::start_timed_item(cpu, memory, 6);
         case 0x916130: return xtr::start_timed_item(cpu, memory, 8);
@@ -129,7 +131,7 @@ void compare(Fixture& original, Fixture& native, u32 entry, unsigned sample, u16
     original.run_original(entry, expected, selection);
     check(native.run_native(entry, actual), "Native item step rejected a valid fixture");
     const std::array regions{
-        std::pair{primary, sprite_last + 2 - primary}, std::pair{car, 2u * 0xe2}, std::pair{scratch, 12u},
+        std::pair{primary, sprite_last + 2 - primary}, std::pair{car, 4u * 0xe2}, std::pair{scratch, 12u},
         std::pair{seed, 4u}, std::pair{cue, 1u},
     };
     for (const auto [address, size] : regions)
@@ -221,6 +223,86 @@ void check_activation(Fixture& original, Fixture& native) {
     check(placed && waypoint, "Single-item cases missed placement or waypoint initialization");
     std::printf("%u waypoint launches and %u placements matched\n", waypoint, placed);
 }
+
+void check_homing_launch(Fixture& original, Fixture& native) {
+    unsigned sample = 0, ranked = 0, arena = 0, refused = 0;
+    constexpr std::array shifts{
+        std::pair{0, -132}, std::pair{0, 180}, std::pair{424, 0}, std::pair{-424, 0},
+        std::pair{200, -300}, std::pair{-350, 530}, std::pair{411, 1}, std::pair{1, -491},
+    };
+    for (unsigned race : {0, 1})
+        for (const unsigned sprites : {0, 39, 40})
+            for (const u16 rank : {1, 2, 3, 4})
+                for (const auto [dx, dz] : shifts) {
+                    for (auto* fixture : {&original, &native}) {
+                        fixture->initialize(sample, sprites);
+                        auto& ram = fixture->ram;
+                        ram.write16(0x8e1540, race ? 0x8000 : 0);
+                        ram.write16(0x8e1422, 4);
+                        ram.write16(car + 0xaa, rank);
+                        ram.write16(car + 0x7e, 0); // Use the supplied axis or diagonal exactly.
+                        const u32 x = ram.read32(car + 0x6c), z = ram.read32(car + 0x70);
+                        for (unsigned i = 0; i < 4; ++i)
+                            ram.write32(0x8e1efa + 4 * i, ((i + 1) % 4 + 1) << 16);
+                        for (unsigned i = 1; i < 4; ++i) {
+                            const u32 address = car + 0xe2 * i;
+                            const u32 multiple = i == 2 && sample % 2 ? 1 : i;
+                            ram.write32(address + 0x6c, x + 65536u * multiple * static_cast<u32>(dx));
+                            ram.write32(address + 0x70, z + 65536u * multiple * static_cast<u32>(dz));
+                        }
+                    }
+                    compare(original, native, original.targets[3], sample++, 3, 48, false);
+                    if (sprites == 40) {
+                        ++refused;
+                    } else {
+                        const u32 target = car + 0xe2 * (race ? 1 : rank == 1 ? 2 : rank - 1);
+                        check(original.ram.read32(shots + sprites * XTR_PROJECTILE_BYTES + 12) == target,
+                              "Homing did not use ranked or closest-car selection");
+                        ranked += !race;
+                        arena += race;
+                    }
+                }
+    std::printf("%u homing launches matched (%u ranked, %u arena, %u refused)\n", sample, ranked, arena, refused);
+}
+
+void check_planted_detonation(Fixture& original, Fixture& native) {
+    unsigned sample = 0, held = 0, partial = 0, complete = 0;
+    for (const unsigned sprites : {1, 36, 38, 39, 40})
+        for (const u32 previous : {1999u, 1998u, 0xffffffffu})
+            for (const u16 z : {12, 1210, 65535}) {
+                const u32 planted = shots + (sprites - 1) * XTR_PROJECTILE_BYTES;
+                const u32 sprite = primary + (sprites - 1) * XTR_EFFECT_OBJECT_BYTES;
+                for (auto* fixture : {&original, &native}) {
+                    fixture->initialize(sample, sprites);
+                    auto& ram = fixture->ram;
+                    ram.write16(car + 0x20, 18);
+                    ram.write16(car + 0x2c, 0xffef);
+                    ram.write32(car + 0x22, previous);
+                    ram.write32(car + 0x28, planted);
+                    ram.write16(planted, 17);
+                    ram.write32(planted + 2, sprite);
+                    ram.write16(sprite, 17);
+                    ram.write16(sprite + 2, 727);
+                    ram.write16(sprite + 4, z);
+                    ram.write16(primary + 40 * XTR_EFFECT_OBJECT_BYTES + 2, 0xffff);
+                    if (previous == 0xffffffffu) ram.write32(field, 0); // Consecutive across wrap.
+                }
+                compare(original, native, original.targets[18], sample++, 18, 48, false);
+                if (previous == 1998) {
+                    const unsigned spawned = std::min(5u, 41u - sprites);
+                    const u32 first = primary + (sprites - 1) * XTR_EFFECT_OBJECT_BYTES;
+                    check(original.ram.read16(first) == 25, "Detonation center was missing");
+                    check(original.ram.read16(shot_last) == sprites - 2 + spawned, "Incorrect detonation size");
+                    partial += spawned < 5;
+                    complete += spawned == 5;
+                } else {
+                    check(original.ram.read16(planted) == 17, "Continuous Fire detonated the planted item");
+                    ++held;
+                }
+            }
+    std::printf("%u planted-item updates matched (%u held, %u partial detonation, %u complete)\n",
+                sample, held, partial, complete);
+}
 }
 
 int main(int argc, char** argv) {
@@ -233,6 +315,8 @@ int main(int argc, char** argv) {
         generated::install_blocks(original.runtime.blocks());
         check_selection(original, native);
         check_activation(original, native);
+        check_homing_launch(original, native);
+        check_planted_detonation(original, native);
         return 0;
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "%s\n", problem.what());

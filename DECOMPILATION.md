@@ -39,10 +39,12 @@ the original field phase controls the activated icon's blink.
 The pickup roll, Fire dispatch and several activation arms use C in
 `src/race_items.c`. These include timed effects, jump and held marker,
 straight and ballistic launches, waypoint initialization, placed
-objects and volleys. A volley retains shots already fired if the next
-primary sprite reservation fails. The homing launch, planted object's
-detonation and collision responses still run statically translated.
-The arena impact route can call the existing native standings sort.
+objects, volleys, homing launch and planted-item detonation. A volley
+retains shots already fired if the next primary sprite reservation
+fails. Homing selects the car ahead by rank or the nearest other
+car in the arena. Continuing to hold Fire does not detonate a planted
+item. Item contact detection and responses remain separate translated
+routines, including the arena route to the native standings sort.
 Verification matched the held icon's visible
 pixels against the original and exercised pickups on Road Circuit,
 Tropical Islands and Floating City, and a Season Race boost.
@@ -53,7 +55,9 @@ refusals, waypoint launches and placements. Road pickup, Season
 boost and Cup protection windows matched 5,057, 3,609 and 1,849
 artifacts with PCM. The Tropical Islands waypoint and Floating City
 planted-object replays matched another 2,929 and 1,689 artifacts
-with live projectiles required.
+with live projectiles required. An additional 192 homing launch and
+45 planted-item cases matched the original routines, including
+partial detonations at sprite capacity.
 
 Projectile scheduling, sprite and slot allocation, movement, expiry
 and moving ballistic landings also use C. The guided and ballistic

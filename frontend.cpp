@@ -4362,6 +4362,14 @@ private:
             if (!xtr::fire_single_item(cpu_, race_effect_memory(), static_cast<u16>(cpu_.d[3])))
                 throw FatalError{"invalid XTR single item launch", cpu_.pc};
             return true;
+        case 0x9159dc:
+            if (!xtr::fire_homing_item(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR homing launch", cpu_.pc};
+            return true;
+        case 0x915e44:
+            if (!xtr::tick_planted_item(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR planted item state", cpu_.pc};
+            return true;
         case 0x9160c0: case 0x916082: case 0x916130: {
             const unsigned item = cpu_.pc == 0x9160c0 ? 5 : cpu_.pc == 0x916082 ? 6 : 8;
             if (!xtr::start_timed_item(cpu_, race_effect_memory(), item))

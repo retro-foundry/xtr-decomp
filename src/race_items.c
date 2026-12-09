@@ -5,14 +5,14 @@ enum {
     CAR_MODE = 4, CAR_MODE_HEIGHT = 6, CAR_Y_VELOCITY = 8, CAR_BOUNCE = 10,
     CAR_STATE = 0x20, CAR_TIMER = 0x22, CAR_ROLLS = 0x24, CAR_FINAL_ROLL = 0x26,
     CAR_LINKED_ITEM = 0x28, CAR_ITEM = 0x2c, CAR_ID = 0x32, CAR_HANDLING = 0x40,
-    CAR_SPEED = 0x64, CAR_WAYPOINT = 0xae, CAR_CUE = 0xb4,
+    CAR_SPEED = 0x64, CAR_X = 0x6c, CAR_Z = 0x70, CAR_RANK = 0xaa, CAR_WAYPOINT = 0xae, CAR_CUE = 0xb4,
     CAR_DECK = 0xba, CAR_BYTES = 0xbe, CAR_BASE = 0x8e16da, CAR_STRIDE = 0xe2,
     ROLL_TABLE = 0x903afa, ITEM_DISPATCH = 0x9161e2, DECK_SIZE = 39, ITEM_STATES = 25,
     GAME_RNG = 0x91cd88, GLOBAL_CUE = 0x9202b0, FIELD = 0x8e14b6, RACE_MODE = 0x8e1540,
-    MARKER_OWNER = 0x903b1a, MARKER_CLOCK = 0x903b1c,
+    MARKER_OWNER = 0x903b1a, MARKER_CLOCK = 0x903b1c, DRIVER_COUNT = 0x8e1422, STANDINGS = 0x8e1efa,
     ITEM_ROLLING = 22, ITEM_BLINKING = 24,
-    SHOT_SPEED = 8, SHOT_HEADING = 10, SHOT_Y_VELOCITY = 12, SHOT_WAYPOINT = 12,
-    SHOT_Y = 24, SHOT_CLOSEST = 24, SHOT_LIFE = 28,
+    SHOT_SPRITE = 2, SHOT_SPEED = 8, SHOT_HEADING = 10, SHOT_Y_VELOCITY = 12, SHOT_WAYPOINT = 12, SHOT_TARGET = 12,
+    SHOT_X = 16, SHOT_Z = 20, SHOT_Y = 24, SHOT_CLOSEST = 24, SHOT_CUE_CLOCK = 24, SHOT_LIFE = 28,
     SPRITE_KIND = 0, SPRITE_HEIGHT = 6, SPRITE_ART = 8, SPRITE_PROJECTILE = 12,
 };
 
@@ -24,6 +24,11 @@ static uint16_t word(const uint8_t *p)
 static uint32_t longword(const uint8_t *p)
 {
     return (uint32_t)word(p) << 16 | word(p + 2);
+}
+
+static int32_t signed_word(uint16_t value)
+{
+    return value & 0x8000u ? (int32_t)value - 65536 : value;
 }
 
 static void set_word(uint8_t *p, uint16_t value)
@@ -291,6 +296,126 @@ bool xtr_fire_single_item(XtrEffectMemory memory, uint32_t address, unsigned ite
         set_word(car + CAR_STATE, 18);
         set_long(car + CAR_TIMER, longword(span(memory, FIELD, 4)));
         set_long(car + CAR_LINKED_ITEM, result->allocation.slot);
+    }
+    return true;
+}
+
+static uint16_t read_item_angle(void *context, int32_t offset)
+{
+    const XtrEffectMemory *memory = context;
+    return word(span(*memory, memory->angles + (uint32_t)offset, 2));
+}
+
+static int32_t half_projectile_delta(uint32_t delta)
+{
+    const int32_t word_delta = signed_word((uint16_t)(delta >> 16));
+    return word_delta >= 0 ? word_delta / 2 : (word_delta - 1) / 2;
+}
+
+static bool choose_homing_target(XtrEffectMemory memory, uint32_t address, const uint8_t *car,
+                                 XtrHomingItem *item)
+{
+    /* In a ranked race aim at the car immediately ahead, or second
+     * place if already leading. Arena play chooses the nearest other
+     * car in slot order, retaining the earlier car on an exact tie. */
+    if (!(item->race_mode & 0x8000u)) {
+        const uint16_t rank = word(car + CAR_RANK);
+        const int32_t index = rank == 1 ? 1 : signed_word((uint16_t)(rank - 2u));
+        const uint16_t id = word(span(memory, STANDINGS + (uint32_t)(4 * index), 2));
+        const uint16_t offset = (uint16_t)(CAR_STRIDE * (uint16_t)(id - 1u));
+        item->target = CAR_BASE + (uint32_t)signed_word(offset);
+        return true;
+    }
+    const unsigned count = word(span(memory, DRIVER_COUNT, 2));
+    if (!count || count > 8) return false;
+    item->nearest_squared = 0x3fffffffu;
+    for (unsigned i = 0; i < count; ++i) {
+        const uint32_t candidate = CAR_BASE + i * CAR_STRIDE;
+        if (candidate == address) continue;
+        const uint8_t *other = span(memory, candidate, CAR_BYTES);
+        const int32_t x = signed_word((uint16_t)((longword(other + CAR_X) - item->launch.x) >> 16));
+        const int32_t z = signed_word((uint16_t)((longword(other + CAR_Z) - item->launch.z) >> 16));
+        item->last_x_squared = (uint32_t)(x * x);
+        const uint32_t distance = item->last_x_squared + (uint32_t)(z * z);
+        if ((distance ^ 0x80000000u) < (item->nearest_squared ^ 0x80000000u)) {
+            item->nearest_squared = distance;
+            item->target = candidate;
+        }
+    }
+    return item->target != 0;
+}
+
+bool xtr_fire_homing_item(XtrEffectMemory memory, uint32_t address, XtrHomingItem *item)
+{
+    *item = (XtrHomingItem){0};
+    if (!xtr_launch_projectile_sprite(memory, address, true, &item->launch)) return false;
+    if (item->launch.full) return true;
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    consume_item(car, 3);
+    if (!xtr_allocate_projectile(memory, address, item->launch.sprite, 3, item->launch.heading, &item->allocation))
+        return false;
+    uint8_t *shot = span(memory, item->allocation.slot, XTR_PROJECTILE_BYTES);
+    uint8_t *sprite = span(memory, item->launch.sprite, XTR_EFFECT_OBJECT_BYTES);
+    set_long(sprite + SPRITE_PROJECTILE, item->allocation.slot);
+    car[CAR_CUE] = 15;
+    *span(memory, GLOBAL_CUE, 1) = 15;
+    set_word(sprite + SPRITE_KIND, 3);
+    set_word(sprite + SPRITE_HEIGHT, 18);
+    set_long(sprite + SPRITE_ART, 0x906b52);
+    set_word(shot + SHOT_LIFE, 700);
+    set_word(shot + SHOT_CUE_CLOCK, 20000);
+    item->race_mode = word(span(memory, RACE_MODE, 2));
+    if (!choose_homing_target(memory, address, car, item)) return false;
+    const uint8_t *target = span(memory, item->target, CAR_BYTES);
+    item->dx = longword(target + CAR_X) - longword(shot + SHOT_X);
+    item->dz = longword(target + CAR_Z) - longword(shot + SHOT_Z);
+    item->half_x = half_projectile_delta(item->dx);
+    item->half_z = half_projectile_delta(item->dz);
+    item->heading = xtr_bearing_with_lookup(item->half_x, item->half_z, read_item_angle, &memory, &item->lookup);
+    set_long(shot + SHOT_TARGET, item->target);
+    set_word(shot + SHOT_HEADING, item->heading);
+    item->speed = word(car + CAR_SPEED);
+    if (item->race_mode & 0x8000u)
+        set_word(car + CAR_SPEED, (uint16_t)(item->speed - 3040u));
+    return true;
+}
+
+bool xtr_tick_planted_item(XtrEffectMemory memory, uint32_t address, uint16_t launch_kind, XtrPlantedItem *item)
+{
+    /* A consecutive Fire field only advances the stored clock. A
+     * later press removes the planted object and lays out a center
+     * contact plus the four diagonal offsets, in original order. */
+    static const int16_t x_offsets[] = {0, 22, 22, -22, -22};
+    static const int16_t z_offsets[] = {0, 22, -22, -22, 22};
+    uint8_t *car = span(memory, address, CAR_BYTES);
+    *item = (XtrPlantedItem){.previous = longword(car + CAR_TIMER), .field = longword(span(memory, FIELD, 4))};
+    set_long(car + CAR_TIMER, item->previous + 1u);
+    if (item->previous + 1u == item->field)
+        return true;
+    item->triggered = true;
+    item->slot = longword(car + CAR_LINKED_ITEM);
+    const uint32_t sprite = longword(span(memory, item->slot + SHOT_SPRITE, 4));
+    if (!xtr_release_primary_projectile(memory, item->slot, sprite, &item->release))
+        return false;
+    set_word(car + CAR_STATE, 0);
+    set_word(car + CAR_ITEM, 0);
+    for (unsigned i = 0; i < sizeof x_offsets / sizeof *x_offsets; ++i) {
+        const uint16_t x = (uint16_t)((item->release.position >> 16) + x_offsets[i]);
+        const uint16_t z = (uint16_t)((uint16_t)item->release.position + z_offsets[i]);
+        const uint32_t position = (uint32_t)x << 16 | z;
+        if (!xtr_park_projectile(memory, address, position, i ? 26 : 25, launch_kind,
+                                  &item->launch, &item->allocation))
+            return false;
+        if (item->launch.full) {
+            item->refused = true;
+            return true;
+        }
+        item->completed = item->launch;
+        ++item->placed;
+        if (!i) {
+            car[CAR_CUE] = 20;
+            *span(memory, GLOBAL_CUE, 1) = 20;
+        }
     }
     return true;
 }

@@ -21,6 +21,14 @@ typedef struct {
 
 /* Race's authored atan table gives a bearing from signed word deltas. */
 uint16_t xtr_bearing_from_delta(int32_t dx, int32_t dz, XtrAiReadAngle read, void *context);
+typedef struct {
+    int32_t offset;
+    uint32_t scaled_sample;
+    uint16_t shift, quadrant, leading_zeros;
+    bool add_angle;
+} XtrBearingLookup;
+uint16_t xtr_bearing_with_lookup(int32_t dx, int32_t dz, XtrAiReadAngle read,
+                                 void *context, XtrBearingLookup *lookup);
 
 /* Coordinates are the high words of the car position and the route target
  * in half-grid units. Headings use 720 steps per revolution. */

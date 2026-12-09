@@ -2,6 +2,7 @@
 #define XTR_RACE_ITEMS_H
 
 #include "race_projectile_pool.h"
+#include "race_ai.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,6 +44,28 @@ typedef struct {
 
 /* Launch or place one object. Kind 9 owns a sprite but no projectile slot. */
 bool xtr_fire_single_item(XtrEffectMemory memory, uint32_t car, unsigned item, XtrSingleItem *shot);
+
+typedef struct {
+    XtrProjectileLaunch launch;
+    XtrProjectileAllocation allocation;
+    XtrBearingLookup lookup;
+    uint32_t target, dx, dz, nearest_squared, last_x_squared;
+    uint16_t heading, speed, race_mode;
+    int32_t half_x, half_z;
+} XtrHomingItem;
+
+bool xtr_fire_homing_item(XtrEffectMemory memory, uint32_t car, XtrHomingItem *item);
+
+typedef struct {
+    XtrReleasedProjectile release;
+    XtrProjectileLaunch launch, completed;
+    XtrProjectileAllocation allocation;
+    uint32_t previous, field, slot;
+    unsigned placed;
+    bool triggered, refused;
+} XtrPlantedItem;
+
+bool xtr_tick_planted_item(XtrEffectMemory memory, uint32_t car, uint16_t launch_kind, XtrPlantedItem *item);
 
 typedef struct {
     XtrProjectileAllocation allocation;

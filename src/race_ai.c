@@ -16,7 +16,7 @@ static unsigned leading_zeros(uint32_t magnitude)
     return zeros + !(magnitude >> 31);
 }
 
-uint16_t xtr_bearing_from_delta(int32_t dx, int32_t dz, XtrAiReadAngle read, void *context)
+static uint16_t bearing(int32_t dx, int32_t dz, XtrAiReadAngle read, void *context, XtrBearingLookup *lookup)
 {
     if (dz == 0)
         return dx < 0 ? 540 : 180;
@@ -26,14 +26,30 @@ uint16_t xtr_bearing_from_delta(int32_t dx, int32_t dz, XtrAiReadAngle read, voi
     const int32_t slope = (dx * 4096) / dz;
     const bool add_angle = slope < 0;
     const uint32_t magnitude = add_angle ? (uint32_t)-slope : (uint32_t)slope;
-    const int32_t scale_entry = (int32_t)(4 * leading_zeros(magnitude)) - 4;
-    const unsigned shift = read(context, scale_entry) & 63u;
+    const unsigned zeros = leading_zeros(magnitude);
+    const int32_t scale_entry = (int32_t)(4 * zeros) - 4;
+    const uint16_t shift_word = read(context, scale_entry);
+    const unsigned shift = shift_word & 63u;
     const int index = shift < 32 ? signed_word((uint16_t)(magnitude >> shift)) : 0;
     const int offset = signed_word(read(context, scale_entry + 2));
     const uint32_t sample = read(context, offset + 2 * index);
-    const unsigned angle = (uint16_t)((sample * 360u) >> 8) >> 5;
+    const uint32_t scaled = (sample * 360u) >> 8;
+    const unsigned angle = (uint16_t)scaled >> 5;
     const unsigned base = (dx < 0 ? 360u : 0u) + (add_angle ? 0u : 360u);
+    if (lookup)
+        *lookup = (XtrBearingLookup){offset, scaled, shift_word, (uint16_t)base, (uint16_t)zeros, add_angle};
     return (uint16_t)(add_angle ? base + angle : base - angle);
+}
+
+uint16_t xtr_bearing_from_delta(int32_t dx, int32_t dz, XtrAiReadAngle read, void *context)
+{
+    return bearing(dx, dz, read, context, 0);
+}
+
+uint16_t xtr_bearing_with_lookup(int32_t dx, int32_t dz, XtrAiReadAngle read,
+                                 void *context, XtrBearingLookup *lookup)
+{
+    return bearing(dx, dz, read, context, lookup);
 }
 
 uint16_t xtr_ai_bearing(uint16_t car_x, uint16_t car_z, uint16_t target_x,

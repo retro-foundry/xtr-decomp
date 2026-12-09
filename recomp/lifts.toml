@@ -392,6 +392,18 @@ spans = [{start = 0x9156e6, end = 0x9157da}, {start = 0x9158f6, end = 0x9159dc},
 entries = [0x9156e6, 0x91576a, 0x9158f6, 0x91597a, 0x915ae6, 0x915b86, 0x915bc0, 0x915df8]
 
 [[lift]]
+name = "homing launch and planted-item detonation"
+source = "src/race_items.c"
+spans = [{start = 0x9159dc, end = 0x915ae6}, {start = 0x915e44, end = 0x91601c}]
+entries = [0x9159dc, 0x915e44]
+
+[[lift]]
+name = "projectile bearing lookup"
+source = "src/race_ai.c"
+spans = [{start = 0x918ac8, end = 0x918b6e}]
+entries = []
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

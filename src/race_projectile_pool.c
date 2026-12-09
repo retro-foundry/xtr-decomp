@@ -154,43 +154,59 @@ bool xtr_allocate_projectile(XtrEffectMemory memory, uint32_t car, uint32_t spri
     return true;
 }
 
-bool xtr_land_moving_projectile(XtrEffectMemory memory, uint32_t address, uint32_t sprite_address,
-                                uint16_t scan_counter, XtrProjectileLaunch *launch,
-                                XtrProjectileAllocation *allocation)
+bool xtr_release_primary_projectile(XtrEffectMemory memory, uint32_t address, uint32_t sprite_address,
+                                    XtrReleasedProjectile *released)
 {
-    /* $918892: retire the moving sprite before allocating the parked
-     * object. This can reuse either the sprite or an earlier hole. */
     uint8_t *slot = span(memory, address, XTR_PROJECTILE_BYTES);
+    xtr_retire_projectile(slot, span(memory, PROJECTILE_LAST, 2));
+    released->sprite = sprite_address;
     uint8_t *sprite = span(memory, sprite_address, XTR_EFFECT_OBJECT_BYTES);
     uint8_t *last = span(memory, PRIMARY_LAST, 2);
-    const uint32_t position = longword(sprite + SPRITE_X);
-    xtr_retire_projectile(slot, span(memory, PROJECTILE_LAST, 2));
-    set_long(span(memory, LAND_XZ, 4), position);
+    released->position = longword(sprite + SPRITE_X);
+    set_long(span(memory, LAND_XZ, 4), released->position);
     bool ignored_extend;
     if (!xtr_mark_primary_sprite_boundary(memory, &ignored_extend))
         return false;
     set_word(sprite + SPRITE_X, 0);
-    set_word(last, (uint16_t)(word(last) - 1u));
+    released->previous_last = word(last);
+    set_word(last, (uint16_t)(released->previous_last - 1u));
+    return true;
+}
 
-    const uint32_t car = longword(slot + SHOT_OWNER);
+bool xtr_park_projectile(XtrEffectMemory memory, uint32_t car, uint32_t position, uint16_t kind,
+                          uint16_t launch_kind, XtrProjectileLaunch *launch, XtrProjectileAllocation *allocation)
+{
     if (!xtr_launch_projectile_sprite(memory, car, false, launch))
         return false;
     if (launch->full)
         return true;
-    if (!xtr_allocate_projectile(memory, car, launch->sprite, scan_counter, launch->heading, allocation))
+    if (!xtr_allocate_projectile(memory, car, launch->sprite, launch_kind, launch->heading, allocation))
         return false;
 
-    sprite = span(memory, launch->sprite, XTR_EFFECT_OBJECT_BYTES);
-    slot = span(memory, allocation->slot, XTR_PROJECTILE_BYTES);
+    uint8_t *sprite = span(memory, launch->sprite, XTR_EFFECT_OBJECT_BYTES);
+    uint8_t *slot = span(memory, allocation->slot, XTR_PROJECTILE_BYTES);
     set_long(sprite + SPRITE_LINK, allocation->slot);
-    set_word(sprite + SPRITE_KIND, 25);
-    set_word(slot + SHOT_KIND, 25);
+    set_word(sprite + SPRITE_KIND, kind);
+    set_word(slot + SHOT_KIND, kind);
     set_word(slot + SHOT_LIFE, 8);
     set_word(slot + SHOT_DELAY, 0);
     set_long(sprite + SPRITE_X, position);
     set_word(sprite + SPRITE_HEIGHT, 0);
-    set_long(sprite + SPRITE_ART, 0x9078f8);
+    set_long(sprite + SPRITE_ART, kind == 25 ? 0x9078f8 : 0x908556);
     return true;
+}
+
+bool xtr_land_moving_projectile(XtrEffectMemory memory, uint32_t address, uint32_t sprite_address,
+                                uint16_t scan_counter, XtrProjectileLaunch *launch,
+                                XtrProjectileAllocation *allocation)
+{
+    /* $918892 releases the moving sprite before reserving its parked
+     * replacement. Either record can be reused by the allocator. */
+    const uint8_t *slot = span(memory, address, XTR_PROJECTILE_BYTES);
+    const uint32_t car = longword(slot + SHOT_OWNER);
+    XtrReleasedProjectile released;
+    if (!xtr_release_primary_projectile(memory, address, sprite_address, &released)) return false;
+    return xtr_park_projectile(memory, car, released.position, 25, scan_counter, launch, allocation);
 }
 
 static bool allocate_transient_sprite(XtrEffectMemory memory, XtrEffectSpawn *spawn)

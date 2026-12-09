@@ -137,6 +137,71 @@ inline bool fire_single_item(M68kState& cpu, XtrEffectMemory memory, unsigned it
     return true;
 }
 
+inline bool fire_homing_item(M68kState& cpu, XtrEffectMemory memory) {
+    XtrHomingItem item{};
+    if (!xtr_fire_homing_item(memory, cpu.a[4], &item)) return false;
+    effect_word(cpu.d[6], 3);
+    apply_projectile_launch(cpu, memory, item.launch);
+    cpu.pc = item_steering;
+    if (item.launch.full) return true;
+    apply_projectile_allocation(cpu, memory, item.allocation);
+    cpu.a[5] = cpu.d[5] = item.target;
+    const bool arena = (item.race_mode & 0x8000u) != 0;
+    if (arena) {
+        cpu.d[4] = item.nearest_squared;
+        cpu.d[2] = item.last_x_squared;
+        effect_word(cpu.d[6], 0xffff);
+    } else {
+        cpu.a[2] = 0x8e1efa;
+    }
+    effect_word(cpu.d[4], static_cast<u16>(item.half_x));
+    cpu.d[1] = item.launch.z;
+    cpu.d[3] = (item.dz << 16) | static_cast<u16>(item.half_z);
+    effect_word(cpu.d[2], static_cast<u16>(item.half_z));
+    cpu.x = (item.dz & 0x10000u) != 0;
+    if (!item.half_z) {
+        cpu.d[0] = (item.dx << 16) | item.heading;
+    } else if (!item.half_x) {
+        cpu.d[0] = item.heading;
+    } else {
+        const auto& lookup = item.lookup;
+        cpu.a[0] = memory.angles + static_cast<u32>(lookup.offset);
+        cpu.d[0] = (lookup.scaled_sample & 0xffff0000u) | item.heading;
+        cpu.d[1] = lookup.leading_zeros;
+        cpu.d[2] = lookup.shift;
+        effect_word(cpu.d[3], lookup.quadrant);
+        const auto sector = static_cast<u16>(lookup.scaled_sample) >> 5;
+        sem::add<16>(cpu, lookup.quadrant, lookup.add_angle ? sector : static_cast<u16>(0u - sector));
+    }
+    if (arena) sem::sub<16>(cpu, item.speed, 3040);
+    else sem::logic_flags16(cpu, item.race_mode);
+    return true;
+}
+
+inline bool tick_planted_item(M68kState& cpu, XtrEffectMemory memory) {
+    XtrPlantedItem item{};
+    if (!xtr_tick_planted_item(memory, cpu.a[4], static_cast<u16>(cpu.d[6]), &item))
+        return false;
+    cpu.pc = item_steering;
+    cpu.d[0] = sem::add<32>(cpu, item.previous, 1);
+    sem::cmp<32>(cpu, cpu.d[0], item.field);
+    if (!item.triggered) return true;
+    cpu.a[2] = item.slot;
+    cpu.a[1] = item.release.sprite;
+    cpu.x = item.release.previous_last == 0;
+    if (item.placed) {
+        apply_projectile_launch(cpu, memory, item.completed);
+        apply_projectile_allocation(cpu, memory, item.allocation);
+        if (item.placed > 1) {
+            const int z_offset = item.placed == 2 || item.placed == 5 ? 22 : -22;
+            sem::add<16>(cpu, static_cast<u16>(item.release.position), static_cast<u16>(z_offset));
+        }
+        sem::logic_flags<32>(cpu, item.placed == 1 ? 0x9078f8 : 0x908556);
+    }
+    if (item.refused) apply_projectile_launch(cpu, memory, item.launch);
+    return true;
+}
+
 inline bool start_timed_item(M68kState& cpu, XtrEffectMemory memory, unsigned item) {
     XtrTimedItem effect{};
     effect_word(cpu.d[6], static_cast<u16>(item));
