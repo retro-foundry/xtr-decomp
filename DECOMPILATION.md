@@ -1045,6 +1045,13 @@ of the shared course descriptor and the allocation footprint.
 
 ## Race startup
 
+`src/asset_files.c` now provides the file reads used by the game
+services and settings writes. It resolves ASCII case-insensitive
+asset members, selects the staged packed bytes when requested, and
+uses a size-matched saved record before falling back to the bundled
+defaults. The Windows and POSIX paths share the same C rules. Single
+Race still saves and reloads the lap record through a fresh launch.
+
 `src/course_service.c` now drives the authored course library's open,
 sound, tile relocation and close entry points. C builds the asset names,
 owns descriptor lifetime and errors, and keeps the original forward,

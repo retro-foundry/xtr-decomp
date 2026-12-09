@@ -22,7 +22,7 @@ if((XTR_BUILD_TESTS AND XTR_RACE_RULES_ORACLE_DIR) OR XTR_FRAGMENT_DIR
   add_subdirectory("${XTR_FRAMEWORK_DIR}" recomp EXCLUDE_FROM_ALL)
 endif()
 
-add_library(xtr_storage STATIC src/native_storage.c src/program_data.c src/asset_arena.c src/front_heap.c)
+add_library(xtr_storage STATIC src/native_storage.c src/program_data.c src/asset_arena.c src/front_heap.c src/asset_files.c)
 target_compile_features(xtr_storage PUBLIC c_std_11)
 target_include_directories(xtr_storage PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
@@ -60,6 +60,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_asset_arena_test tests/asset_arena.c)
   target_link_libraries(xtr_asset_arena_test PRIVATE xtr_storage)
   add_test(NAME xtr_asset_arena COMMAND xtr_asset_arena_test)
+  add_executable(xtr_asset_files_test tests/asset_files.c)
+  target_link_libraries(xtr_asset_files_test PRIVATE xtr_storage)
+  add_test(NAME xtr_asset_files COMMAND xtr_asset_files_test "asset-files-fixture")
   add_executable(xtr_race_pcm_test tests/race_audio.c)
   target_link_libraries(xtr_race_pcm_test PRIVATE xtr_storage xtr_race_rules)
   add_test(NAME xtr_race_pcm COMMAND xtr_race_pcm_test)

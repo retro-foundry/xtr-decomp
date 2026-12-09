@@ -1532,7 +1532,7 @@ private:
 
     struct CourseAssets {
         Frontend& front;
-        std::array<std::vector<u8>, 2> files;
+        std::array<xtr::AssetBytes, 2> files;
     };
 
     XtrCourseService course_service(CourseAssets& assets) {
@@ -2635,7 +2635,7 @@ private:
     XtrInputFrame input_{};
     XtrMenuPanels panels_{.result_page = XTR_POST_UNSUPPORTED};
     xtr::RaceAudio race_audio_;
-    std::vector<u8> theme_bytes_;
+    xtr::AssetBytes theme_bytes_;
     XtrMenuTheme theme_{};
     XtrMusic race_music_{};
     xtr::Palette race_palette_{};

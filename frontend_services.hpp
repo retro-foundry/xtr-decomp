@@ -3,19 +3,44 @@
 
 #include "native_callback.hpp"
 #include "front_heap.h"
+#include "asset_files.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <optional>
 #include <random>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace xtr {
+
+class AssetBytes {
+public:
+    AssetBytes() = default;
+    ~AssetBytes() { xtr_asset_file_destroy(&file_); }
+    AssetBytes(const AssetBytes&) = delete;
+    AssetBytes& operator=(const AssetBytes&) = delete;
+    AssetBytes(AssetBytes&& other) noexcept : file_(std::exchange(other.file_, {})) {}
+    AssetBytes& operator=(AssetBytes&& other) noexcept {
+        if (this != &other) {
+            xtr_asset_file_destroy(&file_);
+            file_ = std::exchange(other.file_, {});
+        }
+        return *this;
+    }
+    XtrAssetFile* storage() noexcept { return &file_; }
+    const std::uint8_t* data() const noexcept { return file_.bytes; }
+    std::size_t size() const noexcept { return file_.size; }
+    bool empty() const noexcept { return file_.size == 0; }
+
+private:
+    XtrAssetFile file_{};
+};
+
 class FrontendServices {
     using Word = abi::u32;
     using Byte = abi::u8;
@@ -29,8 +54,9 @@ public:
     FrontendServices(abi::CallbackIO& runtime, const std::filesystem::path& asset_root,
                      std::span<const abi::u16> entropy = {}, std::optional<Word> replay_entropy = {},
                      std::filesystem::path save_dir = {})
-        : runtime_(runtime), assets_(std::filesystem::canonical(asset_root)), save_dir_(std::move(save_dir)),
-          entropy_(entropy),
+        : runtime_(runtime), assets_(std::filesystem::canonical(asset_root)),
+          asset_root_(path_utf8(assets_)), packed_root_(path_utf8(assets_.parent_path() / "packed")),
+          save_root_(path_utf8(save_dir)), entropy_(entropy),
           random_(entropy.empty() ? (replay_entropy ? *replay_entropy : std::random_device{}()) : 0) {
         // The guest only uses the Exec token to address the two startup
         // allocation vectors. There is no OS or chipset mapped behind it.
@@ -110,42 +136,23 @@ public:
     }
 
     bool read_startup_setting(std::string_view name, Byte* dest, Word bytes) const {
-        auto path = member_path(assets_, std::filesystem::path(name));
-        if (!save_dir_.empty()) {
-            const auto save = save_dir_ / name;
-            std::error_code error;
-            if (std::filesystem::file_size(save, error) == bytes && !error) path = save;
-        }
-        if (!std::filesystem::exists(path)) return false;
-        const auto file = asset_bytes(path, name, false);
-        if (file.size() != bytes)
-            throw std::runtime_error("Invalid XTR startup settings size for " + path.string());
-        std::copy(file.begin(), file.end(), dest);
+        const auto directories = roots();
+        const std::string file(name);
+        const auto status = xtr_asset_read_setting(&directories, file.c_str(), dest, bytes);
+        if (status == XTR_FILE_ABSENT) return false;
+        check_file(status, name, 0x86db38);
         return true;
     }
 
     bool write_setup_file(const char* name, const Byte* bytes, Word size) const {
-        if (save_dir_.empty()) return true;
-        std::error_code error;
-        std::filesystem::create_directories(save_dir_, error);
-        if (!error) {
-            const auto temp = save_dir_ / (std::string(name) + ".tmp");
-            std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-            if (file) {
-                file.write(reinterpret_cast<const char*>(bytes), size);
-                file.close();
-                if (file) {
-                    std::filesystem::rename(temp, save_dir_ / name, error);
-                    if (!error) return true;
-                }
-            }
-        }
+        const auto directories = roots();
+        if (xtr_asset_write_setting(&directories, name, bytes, size) == XTR_FILE_OK) return true;
         std::fprintf(stderr, "Could not write XTR %s\n", name);
         return false;
     }
 
     void save_lap_times() const {
-        if (save_dir_.empty()) return;
+        if (save_root_.empty()) return;
         std::array<Byte, lap_times_size> bytes;
         for (Word n = 0; n < bytes.size(); ++n) bytes[n] = runtime_.memory().peek8(lap_times_memory + n);
         write_setup_file(".laptimes", bytes.data(), static_cast<Word>(bytes.size()));
@@ -194,11 +201,13 @@ public:
         return address ? name_at(address, true) : std::string{};
     }
 
-    std::vector<Byte> read_data_asset(std::string_view name, Word caller, bool optional = false) const {
-        const auto path = relative_asset_path(name, caller);
-        const auto member = member_path(assets_, path);
-        if (optional && !std::filesystem::exists(member)) return {};
-        return asset_bytes(member, name, true);
+    AssetBytes read_data_asset(std::string_view name, Word caller, bool optional = false) const {
+        const auto directories = roots();
+        const std::string path(name);
+        AssetBytes file;
+        const auto status = xtr_asset_file_read(&directories, path.c_str(), XTR_FILE_ASSET, file.storage());
+        if (!(optional && status == XTR_FILE_ABSENT)) check_file(status, name, caller);
+        return file;
     }
 
     void release_race_program(Cpu& cpu) {
@@ -295,82 +304,40 @@ private:
         return input;
     }
 
-    static std::filesystem::path member_path(const std::filesystem::path& root,
-                                             const std::filesystem::path& relative) {
-        auto path = root / relative;
-        if (std::filesystem::is_regular_file(path)) return path;
-        // Amiga asset lookup is case-insensitive. In particular the original
-        // loader appends .trk while some supplied members end in .Trk.
-        path = root;
-        for (const auto& component : relative) {
-            if (!std::filesystem::is_directory(path)) return root / relative;
-            auto candidate = path / component;
-            if (!std::filesystem::exists(candidate)) {
-                const auto wanted = fold(component.string());
-                for (const auto& item : std::filesystem::directory_iterator(path))
-                    if (fold(item.path().filename().string()) == wanted) {
-                        candidate = item.path();
-                        break;
-                    }
-            }
-            path = std::move(candidate);
-        }
-        return path;
+    static std::string path_utf8(const std::filesystem::path& path) {
+        const auto utf8 = path.generic_u8string();
+        return std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size());
     }
 
-    static std::filesystem::path relative_asset_path(std::string_view name, Word address) {
-        if (name.find_first_of(":\\") != std::string_view::npos)
-            throw Fatal{"unsupported FrontEnd file request", address};
-        const std::filesystem::path path(name);
-        if (path.is_absolute() || std::ranges::any_of(path, [](const auto& part) {
-                return part == ".." || part == ".";
-            }))
-            throw Fatal{"invalid relative FrontEnd asset path", address};
-        return path;
-    }
+    XtrAssetRoots roots() const noexcept { return {asset_root_.c_str(), packed_root_.c_str(), save_root_.c_str()}; }
 
-    static std::vector<Byte> asset_bytes(const std::filesystem::path& actual_path, std::string_view name,
-                                         bool unpacked) {
-        std::ifstream input(actual_path, std::ios::binary | std::ios::ate);
-        const auto size = input.tellg();
-        if (size <= 0 || size > 0x800000)
+    static void check_file(XtrFileStatus status, std::string_view name, Word location) {
+        switch (status) {
+        case XTR_FILE_OK: return;
+        case XTR_FILE_NO_MEMORY: throw std::bad_alloc{};
+        case XTR_FILE_INVALID_PATH: throw Fatal{"invalid relative FrontEnd asset path", location};
+        case XTR_FILE_COMPRESSED: throw std::runtime_error("Compressed FrontEnd asset not staged: " + std::string(name));
+        case XTR_FILE_PACKED_BACKDROP_MISSING:
+            throw std::runtime_error("Packed FrontEnd Backdrop is missing from the asset stage");
+        case XTR_FILE_ABSENT: case XTR_FILE_BAD_SIZE:
             throw std::runtime_error("Missing or invalid FrontEnd asset " + std::string(name));
-        input.seekg(0);
-        std::vector<Byte> bytes(static_cast<std::size_t>(size));
-        if (!input.read(reinterpret_cast<char*>(bytes.data()), size))
+        case XTR_FILE_IO: case XTR_FILE_CALLBACK_FAILED:
             throw std::runtime_error("Could not read FrontEnd asset " + std::string(name));
-        constexpr std::string_view compressed = "XPKZ";
-        if (unpacked && bytes.size() >= compressed.size() &&
-            std::equal(compressed.begin(), compressed.end(), bytes.begin()))
-            throw std::runtime_error("Compressed FrontEnd asset not staged: " + std::string(name));
-        return bytes;
+        }
     }
 
     void read_asset(Cpu& cpu, bool size_only) {
         const auto name = name_at(cpu.a[0]);
-        const auto path = relative_asset_path(name, cpu.a[0]);
-        const auto packed = cpu.d[1] == 1 ? member_path(assets_.parent_path() / "packed", path)
-                                         : std::filesystem::path{};
-        const bool has_packed_asset = cpu.d[1] == 1 && std::filesystem::is_regular_file(packed);
-        if (cpu.d[1] == 1 && name == "Gfx/Backdrop.raw" && !has_packed_asset)
-            throw std::runtime_error("Packed FrontEnd Backdrop is missing from the asset stage");
-        auto actual_path = has_packed_asset ? packed : member_path(assets_, path);
-        if (name == ".laptimes" && !save_dir_.empty()) {
-            std::error_code error;
-            const auto save = save_dir_ / ".laptimes";
-            if (std::filesystem::file_size(save, error) == lap_times_size && !error)
-                actual_path = save;
+        const auto directories = roots();
+        AssetBytes bytes;
+        const auto request = cpu.d[1] == 1 ? XTR_FILE_LEGACY_PACKED : XTR_FILE_LEGACY_RAW;
+        const auto status = xtr_asset_file_read(&directories, name.c_str(), request, bytes.storage());
+        if (status == XTR_FILE_ABSENT && size_only && name.starts_with("Worlds/") &&
+            name.find('/', 7) == std::string::npos) {
+            result(cpu, 0xffffffffu);
+            return;
         }
-        if (size_only && path.parent_path() == "Worlds") {
-            std::error_code error;
-            if (std::filesystem::status(actual_path, error).type() == std::filesystem::file_type::not_found) {
-                // A missing optional World preview returns a negative size.
-                // The original caller then draws its no-preview caption.
-                result(cpu, 0xffffffffu);
-                return;
-            }
-        }
-        const auto bytes = asset_bytes(actual_path, name, cpu.d[1] != 1);
+        check_file(status, name, cpu.a[0]);
         if (size_only) {
             result(cpu, static_cast<Word>(bytes.size()));
         } else {
@@ -445,7 +412,7 @@ private:
 
     abi::CallbackIO& runtime_;
     std::filesystem::path assets_;
-    std::filesystem::path save_dir_;
+    std::string asset_root_, packed_root_, save_root_;
     XtrFrontHeap heap_{};
     std::span<const abi::u16> entropy_;
     std::size_t entropy_read_ = 0;
