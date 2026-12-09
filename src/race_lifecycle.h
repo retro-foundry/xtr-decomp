@@ -1,0 +1,32 @@
+#ifndef XTR_RACE_LIFECYCLE_H
+#define XTR_RACE_LIFECYCLE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { XTR_RACE_LEGACY_PLANES = 6, XTR_RACE_LEGACY_PLANE_BYTES = 0x640 };
+
+typedef struct {
+    void *context;
+    bool (*prepare_course)(void *);
+    void (*enter_display)(void *);
+    uint32_t (*reserve_workspace)(void *, uint32_t bytes);
+    void (*arm_display)(void *);
+    void (*stop_sound)(void *);
+    void (*release_workspace)(void *);
+    void (*release_heap)(void *);
+    void (*leave_display)(void *);
+} XtrRaceLifecycle;
+
+bool xtr_race_enter(const XtrRaceLifecycle *race);
+void xtr_race_leave(const XtrRaceLifecycle *race);
+void xtr_race_legacy_plane_addresses(uint32_t base, uint32_t addresses[XTR_RACE_LEGACY_PLANES]);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

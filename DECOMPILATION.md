@@ -491,6 +491,13 @@ strides, resets the car draw state and swaps draw banks in C. The SDL
 palette still comes directly from the course. The scratch display-list
 builder used by the remaining translated callbacks is unchanged.
 
+The native Race entry now prepares the course, claims display state,
+and reserves the initial workspace in C. On return, C retires the
+sound state, releases the workspace and drains the Race heap. It keeps
+the original continuation for the still-translated field loop.
+If the course tiles cannot be loaded, the SDL port returns to the
+original menu error without waiting for a race frame.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,

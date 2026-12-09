@@ -310,3 +310,18 @@ name = "Race allocation registry, marker checks and release"
 source = "src/race_heap.c"
 spans = [{start = 0x8ddd7e, end = 0x8ddff4}]
 entries = [0x8ddd7e, 0x8dde60, 0x8ddefe]
+
+[[lift]]
+name = "Race entry, course preparation, display ownership and final cleanup"
+source = "src/race_lifecycle.c"
+spans = [
+    {start = 0x8dce40, end = 0x8dce46},
+    {start = 0x8dd8b6, end = 0x8dd8d6},
+    {start = 0x8dd9b8, end = 0x8dd9e6},
+    {start = 0x90fb24, end = 0x90fb8c},
+    {start = 0x90fba8, end = 0x90fcec},
+    {start = 0x90fcfa, end = 0x90fd08},
+    {start = 0x91e88e, end = 0x91e9c8},
+    {start = 0x91fc54, end = 0x91fcf0},
+]
+entries = [0x8dce40, 0x8dd8b6, 0x90fb24, 0x90fb6c, 0x91fc54]
