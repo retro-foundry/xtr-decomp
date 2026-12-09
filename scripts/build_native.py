@@ -139,6 +139,7 @@ def build_native(args):
              'xtr_race_ground_test', 'xtr_race_wall_test', 'xtr_race_car_contact_test',
              'xtr_race_car_impulse_test', 'xtr_race_random_test',
              'xtr_race_ai_test', 'xtr_race_ai_route_test', 'xtr_race_driver_input_test', 'xtr_race_drivers_test',
+             'xtr_race_vehicle_contact_test',
              'xtr_race_view_pose_test', 'xtr_race_backdrop_test',
              'xtr_race_projection_test', 'xtr_race_raster_test',
              'xtr_race_scene_test', 'xtr_race_sprite_test', 'xtr_race_sprite_view_test',

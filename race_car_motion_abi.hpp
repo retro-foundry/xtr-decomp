@@ -1,13 +1,12 @@
 #pragma once
 
 #include "race_car_motion.h"
+#include "race_vehicle_contact.h"
 #include "race_projectile_abi.hpp"
 
 namespace xtr {
 constexpr u32 car_motion_dispatch = 0x91633e, car_flight = 0x916360, car_land_bounce = 0x916398;
 constexpr u32 car_spin = 0x91666e, car_reset_mode = 0x916700, car_traction = 0x916704;
-constexpr u32 car_motion_propose = 0x916e5e, car_contact_dispatch = 0x916eb6;
-constexpr u32 car_motion_commit = 0x916ecc, car_wall_sweep = 0x913a62;
 constexpr u32 car_frame_start = 0x915224, car_driver_start = 0x915244, car_driver_end = 0x91703a;
 constexpr u32 car_frame_end = 0x917100, car_roster = 0x8e16da, car_bytes = 0xe2;
 
@@ -84,7 +83,7 @@ inline void update_car_flight(CallbackFrame& cpu, XtrEffectMemory memory) {
         effect_word(cpu.d[4], flight.speed);
         effect_word(cpu.d[5], flight.heading);
         sem::logic_flags16(cpu, flight.step == XTR_FLIGHT_BOUNCE ? 0xffff : flight.heading);
-        cpu.pc = car_motion_propose;
+        cpu.pc = XTR_VEHICLE_PROPOSE;
         break;
     case XTR_FLIGHT_LANDED: case XTR_FLIGHT_SETTLED:
         effect_word(cpu.d[4], flight.step == XTR_FLIGHT_LANDED ? flight.height : 0);
@@ -107,15 +106,4 @@ inline void reset_car_motion_mode(CallbackFrame& cpu, XtrEffectMemory memory) {
     cpu.pc = car_traction;
 }
 
-inline void dispatch_car_contact(CallbackFrame& cpu, XtrEffectMemory memory) {
-    const auto ticks = xtr_car_contact_window(memory, cpu.a[4]);
-    sem::logic_flags16(cpu, ticks);
-    if (!ticks) {
-        set_quiet_wreck_mode(cpu, memory);
-        cpu.pc = car_motion_commit;
-    } else {
-        cpu.a[6] = 0;
-        cpu.pc = car_wall_sweep;
-    }
-}
 }

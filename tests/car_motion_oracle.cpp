@@ -5,6 +5,7 @@
 #include "race_driver_notice_abi.hpp"
 #include "race_extra_view_abi.hpp"
 #include "race_items_abi.hpp"
+#include "race_vehicle_contact.h"
 #include "amiga_recomp/fragment_68020.hpp"
 
 #include <algorithm>
@@ -126,7 +127,7 @@ void check_dispatch(Fixture& original, Fixture& native) {
 
 void check_flight(Fixture& original, Fixture& native) {
     struct FlightCase { u16 height, velocity, phase; bool direct; u32 route; };
-    constexpr u32 traction = xtr::car_traction, airborne = xtr::car_motion_propose, landed = xtr::car_reset_mode;
+    constexpr u32 traction = xtr::car_traction, airborne = XTR_VEHICLE_PROPOSE, landed = xtr::car_reset_mode;
     constexpr std::array cases{
         FlightCase{0, 0, 0, false, traction}, FlightCase{474, 37, 0, false, traction},
         FlightCase{475, 37, 0, false, airborne}, FlightCase{900, 18, 0, false, airborne},
@@ -190,18 +191,31 @@ void check_spin_and_contact(Fixture& original, Fixture& native) {
             }
     for (const u16 window : {0, 1, 250, 0xffff})
         for (unsigned sample = 0; sample < 16; ++sample) {
-            auto expected = original.initialize(xtr::car_contact_dispatch, sample);
-            auto actual = native.initialize(xtr::car_contact_dispatch, sample);
+            auto expected = original.initialize(XTR_VEHICLE_CONTACT, sample);
+            auto actual = native.initialize(XTR_VEHICLE_CONTACT, sample);
             original.ram.write16(car + 0xcc, window);
             native.ram.write16(car + 0xcc, window);
-            original.run_to(expected, {xtr::car_motion_commit, xtr::car_wall_sweep});
-            xtr::dispatch_car_contact(actual, native.memory);
-            if (actual.pc == xtr::car_wall_sweep) {
-                native.runtime.push32(actual, xtr::car_motion_commit);
+            original.run_to(expected, {XTR_VEHICLE_ACCEPT, XTR_VEHICLE_SWEEP});
+            XtrCallbackState frame{};
+            for (unsigned i = 0; i < 8; ++i) {
+                frame.d[i] = actual.d[i];
+                frame.a[i] = actual.a[i];
+            }
+            frame.pc = actual.pc;
+            xtr_callback_set_flags(&frame, actual.ccr());
+            const XtrVehicleContact vehicle{native.memory, &frame, nullptr, nullptr};
+            xtr_vehicle_contact_step(&vehicle);
+            for (unsigned i = 0; i < 8; ++i) {
+                actual.d[i] = frame.d[i];
+                actual.a[i] = frame.a[i];
+            }
+            actual.pc = frame.pc;
+            actual.set_ccr(xtr_callback_flags(&frame));
+            if (actual.pc == XTR_VEHICLE_SWEEP) {
                 check(original.ram.read32(expected.a[7]) == native.ram.read32(actual.a[7]), "Wall return differs");
             }
-            compare(original, native, expected, actual, xtr::car_contact_dispatch, routes++);
-            quiet += actual.pc == xtr::car_motion_commit && native.ram.read16(car + 4) == 19;
+            compare(original, native, expected, actual, XTR_VEHICLE_CONTACT, routes++);
+            quiet += actual.pc == XTR_VEHICLE_ACCEPT && native.ram.read16(car + 4) == 19;
         }
     check(ends && quiet == 16, "Motion fixtures missed a spin end or quiet return");
     std::printf("%u spins (%u exits) and %u collision handoffs (%u quiet recoveries) matched\n", spins, ends, routes, quiet);

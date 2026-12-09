@@ -9,11 +9,8 @@
 #include "race_steering.h"
 #include "race_throttle.h"
 #include "race_surface.h"
-#include "race_motion.h"
 #include "race_ground.h"
-#include "race_wall.h"
-#include "race_car_contact.h"
-#include "race_car_impulse.h"
+#include "race_vehicle_contact.h"
 #include "race_random.h"
 #include "race_ai.h"
 #include "race_drivers.h"
@@ -242,13 +239,13 @@ public:
     unsigned race_frames() const noexcept { return race_frames_; }
     void report_race_probes() const {
         if (trace_contacts_) {
-            std::printf("%u blocking wall contacts\n", wall_contacts_);
-            std::printf("%u wall rebounds, %u stops or resets\n", wall_rebounds_, wall_stops_);
-            std::printf("%u car-to-car contact dispatches\n", car_contacts_);
-            std::printf("%u car-to-car speed transfers\n", car_impacts_);
+            std::printf("%u blocking wall contacts\n", vehicle_contacts_.wall_contacts);
+            std::printf("%u wall rebounds, %u stops or resets\n", vehicle_contacts_.wall_rebounds, vehicle_contacts_.wall_stops);
+            std::printf("%u car-to-car contact dispatches\n", vehicle_contacts_.car_contacts);
+            std::printf("%u car-to-car speed transfers\n", vehicle_contacts_.car_impacts);
             std::printf("%u airborne bounces, %u reflections, %u crashes\n",
-                        air_bounces_, air_reflections_, air_crashes_);
-            std::printf("%u close car crashes, %u contact spins\n", close_crashes_, contact_spins_);
+                        vehicle_contacts_.air_bounces, vehicle_contacts_.air_reflections, vehicle_contacts_.air_crashes);
+            std::printf("%u close car crashes, %u contact spins\n", vehicle_contacts_.close_crashes, vehicle_contacts_.contact_spins);
             std::printf("%u prop value, %u solid, %u fade, %u spin, %u push dispatches\n",
                         track_contacts_[XTR_TRACK_VALUE], track_contacts_[XTR_TRACK_SOLID], track_contacts_[XTR_TRACK_FADE],
                         track_contacts_[XTR_TRACK_SPIN], track_contacts_[XTR_TRACK_PUSH]);
@@ -4137,11 +4134,6 @@ private:
         cpu_.pc = 0x9168ea;
     }
 
-    XtrRaceDirection race_direction(u32 table, u16 heading) {
-        const auto index = 2 * static_cast<std::int16_t>(heading);
-        return {runtime_.read16(table + index), runtime_.read16(table + 0x168 + index)};
-    }
-
     void apply_ground_effect() {
         const auto car = cpu_.a[4];
         const auto surface = runtime_.read16(cpu_.a[1] + 4);
@@ -4198,281 +4190,6 @@ private:
             throw FatalError{"invalid XTR pickup journal", 0x916c24};
     }
 
-    void begin_wall_sweep() {
-        const auto car = cpu_.a[4];
-        const XtrRacePosition proposed{cpu_.d[0], cpu_.d[1]};
-        const XtrRacePosition previous{runtime_.read32(car + 0x6c), runtime_.read32(car + 0x70)};
-        const auto sweep = xtr_wall_sweep(runtime_.read32(0x8e1faa), proposed, previous);
-        runtime_.push32(cpu_, proposed.z);
-        runtime_.push32(cpu_, proposed.x);
-        const auto word = [&](unsigned reg, u16 value) {
-            cpu_.d[reg] = (cpu_.d[reg] & 0xffff0000u) | value;
-        };
-        word(2, sweep.proposed.x);
-        word(3, sweep.proposed.z);
-        word(4, sweep.previous.x);
-        word(5, sweep.previous.z);
-        cpu_.a[1] = 0x8e1524;
-        cpu_.a[2] = sweep.first_cell;
-        cpu_.a[3] = runtime_.read32(0x8e1fb2);
-        for (unsigned i = 0; i < sweep.pending_words; ++i)
-            runtime_.write32(cpu_.a[1] + 4 * i, sweep.pending[i]);
-        cpu_.pc = 0x913b28;
-    }
-
-    void next_wall_record() {
-        const auto id = runtime_.read8(cpu_.a[2]);
-        ++cpu_.a[2];
-        if (id == 0xff) {
-            // End of this cell's indices. Zero ends the pending-cell list.
-            cpu_.a[2] = runtime_.read32(cpu_.a[1]);
-            cpu_.a[1] += 4;
-            cpu_.pc = cpu_.a[2] ? 0x913b28 : 0x913cde;
-            return;
-        }
-        cpu_.d[0] = id * 2u;
-        cpu_.a[5] = cpu_.a[3] + id * 16u;
-        sem::logic_flags16(cpu_, cpu_.d[0]);
-        cpu_.x = 0;
-        cpu_.pc = 0x913b3a;
-    }
-
-    void finish_wall_sweep() {
-        cpu_.d[0] = runtime_.pop32(cpu_);
-        cpu_.d[1] = runtime_.pop32(cpu_);
-        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | (runtime_.read16(cpu_.a[4] + 0x7c) >> 1);
-        cpu_.a[1] = 0x8e16da;
-        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | sem::sub<16>(cpu_, runtime_.read16(0x8e1422), 1);
-        cpu_.pc = 0x913cf6; // Resume at the first peer in the original car list.
-    }
-
-    void test_wall_contact() {
-        const auto wall = cpu_.a[5];
-        const XtrWall segment{{runtime_.read16(wall), runtime_.read16(wall + 2)},
-                              {runtime_.read16(wall + 4), runtime_.read16(wall + 6)},
-                              runtime_.read16(wall + 0x0a), runtime_.read16(wall + 0x0c)};
-        const auto result = xtr_wall_contact({static_cast<u16>(cpu_.d[2]), static_cast<u16>(cpu_.d[3])},
-                                             {static_cast<u16>(cpu_.d[4]), static_cast<u16>(cpu_.d[5])}, segment);
-        if (!result.hit) {
-            cpu_.pc = 0x913b28; // Advance the same wall list, including its terminator.
-            return;
-        }
-        if (trace_contacts_ && !runtime_.read8(wall + 0x0e)) ++wall_contacts_;
-        cpu_.d[0] = result.wall_fraction;
-        cpu_.d[1] = result.denominator;
-        cpu_.d[6] = result.wall_fraction_product;
-        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | result.x_from_wall;
-        cpu_.x = result.extend;
-        cpu_.pc = 0x913c26;
-    }
-
-    void respond_to_wall_contact() {
-        const auto wall = cpu_.a[5];
-        const auto car = cpu_.a[4];
-        const auto first = runtime_.read8(wall + 0x0e);
-        cpu_.d[0] = (cpu_.d[0] & 0xffffff00u) | first;
-        sem::logic_flags<8>(cpu_, first);
-        if (first) {
-            const auto checkpoint = runtime_.read16(car + 0xae);
-            const auto end = runtime_.read8(wall + 0x0f);
-            const auto gate = xtr_wall_gate(static_cast<u8>(checkpoint), first, end);
-            cpu_.d[6] = (cpu_.d[6] & 0xffff0000u) | checkpoint;
-            sem::cmp<8>(cpu_, checkpoint, first);
-            if (gate != XTR_WALL_GATE_BEFORE) {
-                cpu_.d[1] = (cpu_.d[1] & 0xffffff00u) | end;
-                sem::cmp<8>(cpu_, checkpoint, end);
-                if (gate == XTR_WALL_GATE_ADVANCE) {
-                    runtime_.write8(car + 0xaf, end);
-                    sem::logic_flags<8>(cpu_, end);
-                }
-            }
-            cpu_.pc = 0x913b28;
-            return;
-        }
-
-        // The sweep saved the proposed X/Z below its caller's return.
-        // On a physical hit discard both longs before retrying or exiting.
-        cpu_.a[7] += 8;
-        const auto response = xtr_wall_response(cpu_.a[6]);
-        if (response != XTR_WALL_REBOUND) {
-            if (trace_contacts_) ++wall_stops_;
-            if (response == XTR_WALL_RESET) call(0x9151f0);
-            cpu_.pc = 0x915210; // Original restoration of the last accepted position.
-            return;
-        }
-        if (trace_contacts_) ++wall_rebounds_;
-
-        const auto rebound = xtr_wall_rebound(runtime_.read16(car + 0x64), runtime_.read16(car + 0xc8));
-        const auto heading = runtime_.read16(car + 0x5a);
-        const auto normal = runtime_.read16(wall + 8);
-        const auto move = xtr_race_retry_motion({runtime_.read32(car + 0x6c), runtime_.read32(car + 0x70)},
-                                               race_direction(cpu_.a[0], heading),
-                                               race_direction(cpu_.a[0], normal), rebound.speed, rebound.residual);
-        runtime_.write16(car + 0xc8, rebound.contact_counter);
-        runtime_.write16(car + 0x64, rebound.speed);
-        runtime_.write16(car + 0x66, rebound.residual);
-        runtime_.write16(car + 0x68, normal);
-        runtime_.write8(car + 0xb4, 3);
-        cpu_.a[6] = 0xfffffffeu;
-        cpu_.d[0] = move.position.x;
-        cpu_.d[1] = move.position.z;
-        cpu_.d[2] = move.vector.z;
-        cpu_.d[3] = move.vector.x;
-        cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | (rebound.residual ? move.last_step : 0);
-        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | (rebound.residual ? normal : heading);
-        cpu_.x = move.z_carry;
-        cpu_.pc = 0x913a62; // Sweep the new path once, with the retry context set.
-    }
-
-    void test_car_contact() {
-        const auto car = cpu_.a[4], other = cpu_.a[1];
-        cpu_.pc = 0x9141a4; // Advance the peer cursor if there is no contact.
-        if (car == other) return;
-        const auto contact = xtr_car_contact({cpu_.d[0], cpu_.d[1]},
-                                             {runtime_.read32(other + 0x6c), runtime_.read32(other + 0x70)},
-                                             static_cast<u16>(cpu_.d[4]), runtime_.read16(other + 0x7c));
-        if (!contact.overlap) return;
-
-        cpu_.d[5] = contact.distance_squared;
-        cpu_.d[2] = contact.z_squared;
-        cpu_.d[3] = contact.radius_squared;
-        const auto height = xtr_car_height_contact(
-            runtime_.read16(car + 0x78), runtime_.read16(car + 0x80),
-            runtime_.read16(other + 0x78), runtime_.read16(other + 4),
-            runtime_.read16(other + 8), contact.extend);
-        if (height.changed_difference)
-            cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | height.difference;
-        cpu_.x = height.extend;
-        if (trace_contacts_ && height.action != XTR_CARS_PASS) ++car_contacts_;
-        switch (height.action) {
-        case XTR_CARS_PASS: break;
-        case XTR_CARS_SAME_LEVEL: cpu_.pc = 0x913fac; break;
-        case XTR_CARS_SELF_HIGHER: cpu_.pc = 0x913e94; break;
-        case XTR_CARS_HOLD_POSITION: cpu_.pc = 0x915210; break;
-        case XTR_CARS_OTHER_DESCENDING: cpu_.pc = 0x913db4; break;
-        case XTR_CARS_OTHER_RISING: cpu_.pc = 0x913d98; break;
-        }
-    }
-
-    void apply_airborne_car_contact(bool self_higher, bool falling) {
-        const auto lower = cpu_.a[self_higher ? 1 : 4];
-        const auto upper = cpu_.a[self_higher ? 4 : 1];
-        const auto old_lower = runtime_.read16(lower + 8);
-        const auto old_upper = runtime_.read16(upper + 8);
-        const auto impact = xtr_car_air_impact(old_lower, old_upper, runtime_.read16(lower + 4),
-                                              runtime_.read16(lower + 0x2c), falling);
-        runtime_.write16(lower + 8, impact.lower_vertical);
-        if (impact.response != XTR_AIR_CRASH_LOWER) {
-            if (trace_contacts_) {
-                if (impact.response == XTR_AIR_BOUNCE) ++air_bounces_;
-                else ++air_reflections_;
-            }
-            runtime_.write16(upper + 8, impact.upper_vertical);
-            runtime_.write8(lower + 0xb4, 3);
-            runtime_.write8(upper + 0xb4, 3);
-            cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | impact.transferred;
-            cpu_.x = impact.extend;
-            sem::logic_flags<8>(cpu_, 3);
-            cpu_.pc = 0x915210;
-            return;
-        }
-
-        if (trace_contacts_) ++air_crashes_;
-        runtime_.write16(lower + 4, 20);
-        for (u32 offset : {6, 0x78, 0x0a, 0x64, 0x66, 0x6a})
-            runtime_.write16(lower + offset, 0);
-        runtime_.write8(upper + 0xb4, 12);
-        runtime_.write8(0x9202b0, 12);
-        runtime_.write8(lower + 0xb4, 4);
-        const auto sound_stop = runtime_.read8(lower + 0xb5);
-        runtime_.write8(lower + 0xb5, sound_stop | 1);
-        sem::logic_flags<8>(cpu_, 4);
-        cpu_.z = !(sound_stop & 1);
-        cpu_.pc = self_higher ? 0x913f36 : 0x913e20; // Preserve the two collision continuations.
-    }
-
-    void test_higher_car_contact() {
-        const auto contact = xtr_car_higher_contact(static_cast<u16>(cpu_.d[2]),
-                                                    runtime_.read16(cpu_.a[1] + 0x80),
-                                                    runtime_.read16(cpu_.a[4] + 8));
-        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | contact.difference;
-        cpu_.x = contact.extend;
-        switch (contact.action) {
-        case XTR_CARS_PASS: cpu_.pc = 0x9141a4; break;
-        case XTR_CARS_SAME_LEVEL: cpu_.pc = 0x913fac; break;
-        default: apply_airborne_car_contact(true, contact.action == XTR_CARS_OTHER_DESCENDING); break;
-        }
-    }
-
-    void exchange_car_impulse() {
-        const auto self = cpu_.a[4], other = cpu_.a[1];
-        const auto read_impact_car = [&](u32 car) -> XtrImpactCar {
-            return {runtime_.read16(car + 0x64), runtime_.read16(car + 0x5a), runtime_.read16(car + 0xc8)};
-        };
-        const auto a = read_impact_car(self);
-        const auto b = read_impact_car(other);
-        const auto relative = xtr_car_relative_heading(a.heading, b.heading);
-        const auto cosine = runtime_.read16(0x8e2d7c + 0x168 + 2 * static_cast<std::int16_t>(relative));
-        const auto impact = xtr_car_impact(a, b, cosine);
-        if (trace_contacts_) ++car_impacts_;
-
-        const auto apply_impact = [&](u32 car, const XtrImpactChange& update) {
-            if (!update.speed) runtime_.write32(car + 0x3c, 0);
-            runtime_.write16(car + 0x64, update.speed);
-            runtime_.write16(car + 0x66, update.residual);
-            runtime_.write16(car + 0x68, update.residual_heading);
-            runtime_.write16(car + 0xc8, update.contact_counter);
-            runtime_.write8(car + 0xb4, 3);
-        };
-        apply_impact(self, impact.self);
-        apply_impact(other, impact.other);
-        const auto word = [&](unsigned reg, u16 value) {
-            cpu_.d[reg] = (cpu_.d[reg] & 0xffff0000u) | value;
-        };
-        word(2, impact.other.speed);
-        cpu_.d[3] = 14;
-        word(4, impact.self.braked_half);
-        word(5, impact.other.braked_half);
-        word(6, impact.self.residual);
-        sem::logic_flags<8>(cpu_, 3);
-        cpu_.x = a.contact_counter < 2;
-        cpu_.pc = 0x915210;
-    }
-
-    void begin_level_car_contact() {
-        const auto self = cpu_.a[4], other = cpu_.a[1];
-        const auto position = [&](u32 car) -> XtrRacePosition {
-            return {runtime_.read32(car + 0x6c), runtime_.read32(car + 0x70)};
-        };
-        const auto contact = xtr_car_level_contact(position(self), position(other), cpu_.a[6],
-                                                   runtime_.read16(self + 0x2c), runtime_.read16(other + 0x2c));
-        cpu_.d[2] = contact.separation;
-        cpu_.x = contact.extend;
-        sem::logic_flags32(cpu_, contact.separation);
-        if (contact.action == XTR_LEVEL_CLOSE_CRASH) {
-            if (trace_contacts_) ++close_crashes_;
-            cpu_.pc = 0x91505e; // Existing crash object allocation and finishing state.
-            return;
-        }
-        if (contact.action == XTR_LEVEL_HOLD) {
-            cpu_.pc = 0x915210;
-            return;
-        }
-        cpu_.a[6] = 0xffffffffu;
-        if (contact.action == XTR_LEVEL_SPIN_SELF || contact.action == XTR_LEVEL_SPIN_OTHER) {
-            if (trace_contacts_) ++contact_spins_;
-            const auto car = contact.action == XTR_LEVEL_SPIN_SELF ? self : other;
-            runtime_.write16(car + 4, 11);
-            cpu_.d[0] = 480;
-            call(0x91cd50);
-            cpu_.d[0] = xtr_car_spin_start(cpu_.d[0]);
-            runtime_.write32(car + 6, cpu_.d[0]);
-            sem::logic_flags32(cpu_, cpu_.d[0]);
-            cpu_.x = 0; // The bounded draw plus $b400 cannot carry.
-        }
-        cpu_.pc = 0x914038;
-    }
-
     void draw_race_random() {
         const auto range = static_cast<u16>(cpu_.d[0]);
         auto seed = runtime_.read32(0x91cd88);
@@ -4495,53 +4212,6 @@ private:
         cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | slots;
         sem::logic_flags16(cpu_, effect);
         cpu_.x = 1;
-    }
-
-    void propose_race_position() {
-        const auto car = cpu_.a[4];
-        constexpr u32 vector_table = 0x8e2d7c;
-        const auto speed = static_cast<u16>(cpu_.d[4]);
-        const auto residual = runtime_.read16(car + 0x66);
-        const auto heading = static_cast<u16>(cpu_.d[5]);
-        const auto rear_force_heading = residual ? runtime_.read16(car + 0x68) : 0;
-        const auto travel = race_direction(vector_table, heading);
-        const auto recoil = residual ? race_direction(vector_table, rear_force_heading) : XtrRaceDirection{};
-        const auto result = xtr_race_motion({cpu_.d[0], cpu_.d[1]}, travel, recoil, speed, residual);
-
-        runtime_.write16(car + 0x64, speed);
-        if (residual) {
-            runtime_.write16(car + 0x66, result.residual);
-            cpu_.d[4] = result.last_step; // MULU cleared the upper word.
-            cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | rear_force_heading;
-        } else {
-            cpu_.d[4] &= 0xffff0000u; // Original residual read was zero.
-        }
-        cpu_.a[0] = vector_table;
-        cpu_.d[0] = result.position.x;
-        cpu_.d[1] = result.position.z;
-        cpu_.d[2] = result.vector.z;
-        cpu_.d[3] = result.vector.x;
-        cpu_.x = result.z_carry;
-        cpu_.pc = xtr::car_contact_dispatch;
-    }
-
-    void commit_race_position() {
-        const auto car = cpu_.a[4];
-        const XtrRacePosition position{cpu_.d[0], cpu_.d[1]};
-        const auto heading = runtime_.read16(car + 0x8a);
-        const auto rear = xtr_race_rear_point(position, race_direction(cpu_.a[0], heading));
-        runtime_.write32(car + 0x6c, position.x);
-        runtime_.write32(car + 0x70, position.z);
-        runtime_.write32(car + 0x8e, rear.position.x);
-        runtime_.write32(car + 0x92, rear.position.z);
-        cpu_.d[0] = rear.position.x;
-        cpu_.d[1] = rear.position.z;
-        cpu_.d[2] = rear.vector.z;
-        cpu_.d[3] = rear.vector.x;
-        cpu_.d[5] = (cpu_.d[5] & 0xffff0000u) | heading;
-        sem::logic_flags32(cpu_, rear.position.z);
-        cpu_.x = rear.z_carry;
-        cpu_.pc = 0x916ef6;
     }
 
     bool native() {
@@ -4851,14 +4521,6 @@ private:
                 throw FatalError{"invalid XTR wreck effect list", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case 0x9151f0:
-            xtr::set_quiet_wreck_mode(cpu_, race_effect_memory());
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x915210:
-            xtr::clear_car_collision_motion(cpu_, race_effect_memory());
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
         case 0x917c66: case 0x917cf6:
             if (!xtr::launch_projectile_sprite(cpu_, race_effect_memory(), cpu_.pc == 0x917cf6))
                 throw FatalError{"invalid XTR primary sprite list", cpu_.pc};
@@ -5077,10 +4739,6 @@ private:
             return true;
         case xtr::car_spin: xtr::update_car_spin(cpu_, race_effect_memory()); return true;
         case xtr::car_reset_mode: xtr::reset_car_motion_mode(cpu_, race_effect_memory()); return true;
-        case xtr::car_contact_dispatch:
-            xtr::dispatch_car_contact(cpu_, race_effect_memory());
-            if (cpu_.pc == xtr::car_wall_sweep) push_data32(runtime_, cpu_, xtr::car_motion_commit);
-            return true;
         case 0x916704: follow_race_surface(); return true;
         case 0x9168ea:
             if (!xtr::emit_surface_spray(cpu_, race_effect_memory()))
@@ -5095,30 +4753,23 @@ private:
             return true;
         case 0x91cfae: snapshot_race_view(); return true;
         case 0x90fd08: render_race_viewports(); return true;
-        case 0x913a62: begin_wall_sweep(); return true;
-        case 0x913b28: next_wall_record(); return true;
-        case 0x913b3a: test_wall_contact(); return true;
-        case 0x913c26: respond_to_wall_contact(); return true;
-        case 0x913cde: finish_wall_sweep(); return true;
-        case 0x913cf6: test_car_contact(); return true;
-        case 0x9141a4: {
-            const auto next = xtr_next_car_peer(cpu_.a[1], static_cast<u16>(cpu_.d[7]));
-            cpu_.a[1] = next.car;
-            cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | next.counter;
-            cpu_.pc = next.has_peer ? 0x913cf6 : 0x9141ae;
+        case XTR_VEHICLE_PROPOSE: case XTR_VEHICLE_CONTACT: case XTR_VEHICLE_ACCEPT:
+        case XTR_VEHICLE_SWEEP: case XTR_WALL_NEXT: case XTR_WALL_TEST:
+        case XTR_WALL_HIT: case XTR_WALL_END: case XTR_PEER_TEST: case XTR_PEER_NEXT:
+        case XTR_PEER_RISING: case XTR_PEER_FALLING: case XTR_PEER_HIGHER:
+        case XTR_PEER_LEVEL: case XTR_PEER_IMPULSE: case XTR_VEHICLE_QUIET: case XTR_VEHICLE_RESTORE: {
+            const XtrVehicleContact vehicle{
+                race_effect_memory(), &cpu_,
+                [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); },
+                trace_contacts_ ? &vehicle_contacts_ : nullptr,
+            };
+            xtr_vehicle_contact_step(&vehicle);
             return true;
         }
+        case 0x91cd50: draw_race_random(); break;
         case 0x914a16:
             cpu_.a[0] = race_effect_memory().vectors;
             break;
-        case 0x913d98: apply_airborne_car_contact(false, false); return true;
-        case 0x913db4: apply_airborne_car_contact(false, true); return true;
-        case 0x913e94: test_higher_car_contact(); return true;
-        case 0x913fac: begin_level_car_contact(); return true;
-        case 0x914038: exchange_car_impulse(); return true;
-        case 0x91cd50: draw_race_random(); break;
-        case 0x916e5e: propose_race_position(); return true;
-        case 0x916ecc: commit_race_position(); return true;
         case 0x91758a: update_race_progress(); return true;
         case 0x917a04: publish_race_standings(); return true;
         case 0x91923e: export_race_results(); return true;
@@ -5591,18 +5242,9 @@ private:
     xtr::RacePixels race_frame_{};
     std::size_t race_frame_size_ = 0;
     unsigned race_frames_ = 0;
-    unsigned wall_contacts_ = 0;
-    unsigned wall_rebounds_ = 0;
-    unsigned wall_stops_ = 0;
     std::array<unsigned, XTR_TRACK_RESPONSE_COUNT> track_contacts_{};
     unsigned track_glances_ = 0, track_underside_crashes_ = 0;
-    unsigned car_contacts_ = 0;
-    unsigned car_impacts_ = 0;
-    unsigned air_bounces_ = 0;
-    unsigned air_reflections_ = 0;
-    unsigned air_crashes_ = 0;
-    unsigned close_crashes_ = 0;
-    unsigned contact_spins_ = 0;
+    XtrVehicleContactStats vehicle_contacts_{};
     bool trace_contacts_ = false;
     XtrRaceDriverStats driver_stats_{};
     bool trace_ai_ = false;
