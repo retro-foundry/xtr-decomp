@@ -520,6 +520,11 @@ rotation order and repeated-entry overwrite behavior. The initial
 nibble tables are still built for the legacy display-list consumers,
 but the live palette updates do not use them.
 
+Trackside prototypes now update their horizontal oscillation and
+vertical cycles in C. The original sprite frame delays and indices
+advance in the same order. Temporary race effects still enter the
+remaining translated effects dispatcher.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,

@@ -326,6 +326,12 @@ spans = [{start = 0x91968e, end = 0x91974c}, {start = 0x91dbf6, end = 0x91dcee}]
 entries = [0x91dbf6]
 
 [[lift]]
+name = "course prototype motion and trackside sprite clocks"
+source = "src/race_object_motion.c"
+spans = [{start = 0x918122, end = 0x918204}]
+entries = []
+
+[[lift]]
 name = "race simulation field scheduler, publication cadence and notice timing"
 source = "src/race_field.c"
 spans = [{start = 0x91d144, end = 0x91d260}, {start = 0x91d428, end = 0x91d43c},

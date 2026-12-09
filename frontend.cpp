@@ -26,6 +26,7 @@
 #include "race_lifecycle.h"
 #include "race_field.h"
 #include "race_palette.h"
+#include "race_object_motion.h"
 #include "race_raster.h"
 #include "race_scene.h"
 #include "race_sprite.h"
@@ -533,6 +534,25 @@ public:
             out.write(rgb, sizeof rgb);
         }
         if (!out) throw std::runtime_error("Could not write XTR palette witness " + path.string());
+    }
+
+    void save_race_object_witnesses(const fs::path& output, unsigned field) {
+        const auto course = runtime_.read32(0x8e1fa2);
+        const auto count = runtime_.read16(course + 0xc0);
+        const auto name = std::to_string(field) + ".bin";
+        std::ofstream prototypes(output / ("prototypes-" + name), std::ios::binary);
+        std::ofstream shapes(output / ("shapes-" + name), std::ios::binary);
+        if (count) {
+            const auto bytes = count * XTR_COURSE_PROTOTYPE_BYTES;
+            prototypes.write(reinterpret_cast<const char*>(track_memory(runtime_.read32(course + 0xc6), bytes)), bytes);
+        }
+        for (unsigned i = 0; i < 6; ++i) {
+            const auto sprite = runtime_.read32(course + 0xfa + 4u * i);
+            if (!sprite) break;
+            shapes.write(reinterpret_cast<const char*>(track_memory(sprite, XTR_COURSE_SHAPE_HEADER_BYTES)),
+                         XTR_COURSE_SHAPE_HEADER_BYTES);
+        }
+        if (!prototypes || !shapes) throw std::runtime_error("Could not write XTR course object witnesses for " + name);
     }
 
 private:
@@ -1980,6 +2000,34 @@ private:
         cpu_.a[6] = 0xdff000;
     }
 
+    void animate_course_objects() {
+        const auto last = runtime_.read16(0x902348);
+        cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | last;
+        if (last & 0x8000u) return; // No prototypes means no course shapes to tick.
+        if (last >= 6) throw FatalError{"invalid XTR course prototype count", 0x902348};
+        const auto prototypes = runtime_.read32(0x90234a);
+        for (unsigned i = 0; i <= last; ++i) {
+            const auto object = prototypes + XTR_COURSE_PROTOTYPE_BYTES * i;
+            const auto tick = xtr_tick_course_prototype(track_memory(object, XTR_COURSE_PROTOTYPE_BYTES), cpu_.x);
+            cpu_.d[0] = (tick.height_register_reset ? 0u : cpu_.d[0] & 0xffff0000u) | tick.height;
+            if (tick.secondary_written) cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | tick.secondary_word;
+            cpu_.x = tick.carry;
+        }
+
+        cpu_.a[0] = runtime_.read32(0x90234e);
+        for (unsigned i = 0; i < 6; ++i) {
+            cpu_.d[7] = (cpu_.d[7] & 0xffff0000u) | (5u - i);
+            const auto shape = cpu_.a[1] = runtime_.read32(cpu_.a[0]);
+            cpu_.a[0] += 4;
+            if (!shape) return;
+            const auto tick = xtr_tick_course_shape(track_memory(shape, XTR_COURSE_SHAPE_HEADER_BYTES));
+            if (tick.action != XTR_SHAPE_WAIT)
+                cpu_.d[0] = (tick.action == XTR_SHAPE_WRAP ? 0u : cpu_.d[0] & 0xffff0000u) | tick.frame;
+            cpu_.x = tick.carry;
+        }
+        cpu_.d[7] |= 0xffffu;
+    }
+
     void update_race_simulation() {
         const auto paused = runtime_.read16(0x8e151c);
         const bool playing = paused != 1;
@@ -2011,7 +2059,8 @@ private:
             if (static_cast<std::int16_t>(draw) < 3)
                 runtime_.write32(0x8e14c6, sem::add<32>(cpu_, runtime_.read32(0x8e14c6), 1));
             draw_race_effect_slot();
-            race_phase(0x918122, 0x91d210); // Moving objects.
+            animate_course_objects();
+            race_phase(0x918204, 0x91d210); // Active effects follow the course models.
             poll_live_race_controls();
             cpu_.d[6] = runtime_.read32(0x912c26);
             sem::logic_flags32(cpu_, cpu_.d[6]);
@@ -4705,6 +4754,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                 if (capture_fields) {
                     frontend.save_race_field_witness(output / ("field-" + std::to_string(field) + ".bin"));
                     frontend.save_race_palette_witness(output / ("palette-" + std::to_string(field) + ".rgb"));
+                    frontend.save_race_object_witnesses(output, field);
                 }
                 frontend.save_race_frame(output / ("road-" + std::to_string(field) + ".idx"));
                 frontend.save_race_telemetry(output / ("race-" + std::to_string(field) + ".json"));
