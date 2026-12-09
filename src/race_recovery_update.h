@@ -15,9 +15,9 @@ enum {
 };
 
 typedef bool (*XtrRecoveryEffect)(XtrCallbackState *, XtrEffectMemory);
-/* Shared item and particle handlers can update the same continuation frame. */
+/* Shared item and burst handlers can update the same continuation frame. */
 typedef struct {
-    XtrRecoveryEffect clear_item, burst, trail;
+    XtrRecoveryEffect clear_item, burst;
 } XtrRecoveryEffects;
 
 bool xtr_car_recovery_step(XtrCallbackState *frame, XtrEffectMemory memory, const XtrRecoveryEffects *effects);

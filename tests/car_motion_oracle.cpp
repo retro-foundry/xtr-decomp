@@ -1,4 +1,5 @@
 #include "blocks.hpp"
+#include "native_frame_oracle.hpp"
 #include "program_image.hpp"
 #include "race_car_motion_abi.hpp"
 #include "race_recovery_update.h"
@@ -79,26 +80,6 @@ struct Fixture {
     }
 };
 
-XtrCallbackState to_native_frame(const M68kState& state) {
-    XtrCallbackState frame{};
-    for (unsigned i = 0; i < 8; ++i) {
-        frame.d[i] = state.d[i];
-        frame.a[i] = state.a[i];
-    }
-    frame.pc = state.pc;
-    xtr_callback_set_flags(&frame, state.ccr());
-    return frame;
-}
-
-void from_native_frame(M68kState& state, const XtrCallbackState& frame) {
-    for (unsigned i = 0; i < 8; ++i) {
-        state.d[i] = frame.d[i];
-        state.a[i] = frame.a[i];
-    }
-    state.pc = frame.pc;
-    state.set_ccr(xtr_callback_flags(&frame));
-}
-
 template <bool (*Effect)(M68kState&, XtrEffectMemory)>
 bool recovery_effect(XtrCallbackState* frame, XtrEffectMemory memory) {
     M68kState state{};
@@ -116,7 +97,6 @@ void step_recovery(M68kState& state, XtrEffectMemory memory) {
     static constexpr XtrRecoveryEffects effects{
         recovery_effect<xtr::clear_recovery_item>,
         recovery_effect<recovery_burst>,
-        recovery_effect<xtr::emit_car_trail>,
     };
     auto frame = to_native_frame(state);
     check(xtr_car_recovery_step(&frame, memory, &effects), "Native recovery rejected an authored state");

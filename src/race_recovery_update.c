@@ -1,5 +1,6 @@
 #include "race_recovery_update.h"
 #include "race_car_recovery.h"
+#include "race_driving.h"
 #include "race_ram.h"
 
 enum { LAND_BOUNCE = 0x916398 };
@@ -50,7 +51,7 @@ static bool hazard_tick(XtrCallbackState *f, XtrEffectMemory m, const XtrRecover
         if (!effects->burst(f, m)) return false;
     } else if (tick.effect == XTR_HAZARD_TRAIL) {
         compare(f, 16, tick.next, 0xffd8);
-        if (!effects->trail(f, m)) return false;
+        if (!xtr_drive_emit_trail(f, m)) return false;
     }
     compare(f, 16, tick.next, 0xff9c);
     if (tick.depart) {

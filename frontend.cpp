@@ -2,14 +2,10 @@
 #include "frontend_art.hpp"
 #include "frontend_init_contract.hpp"
 #include "frontend_services.hpp"
-#include "launch_input.h"
 #include "race_clock.h"
 #include "track_picker.h"
 #include "lap_record.h"
-#include "race_steering.h"
-#include "race_throttle.h"
-#include "race_surface.h"
-#include "race_ground.h"
+#include "race_driving.h"
 #include "race_vehicle_contact.h"
 #include "race_random.h"
 #include "race_ai.h"
@@ -3092,20 +3088,6 @@ private:
         }
     }
 
-    void tick_launch_boost() {
-        const auto car = cpu_.a[4];
-        const auto old_ticks = runtime_.read16(car + 8);
-        XtrLaunchInput input{runtime_.read16(car + 4), 0, old_ticks};
-        const bool active = xtr_launch_boost_tick(&input);
-        sem::sub<16>(cpu_, old_ticks, 1);
-        runtime_.write16(car + 8, input.timer);
-        if (!active) {
-            runtime_.write16(car + 4, input.mode);
-            sem::logic_flags16(cpu_, input.mode);
-        }
-        cpu_.pc = 0x916704;
-    }
-
     void tick_race_clock() {
         XtrRaceClock clock{runtime_.read32(0x8e14ca), runtime_.read16(0x8e14ac),
                            runtime_.read16(0x8e14aa), runtime_.read16(0x8e14a8),
@@ -4022,174 +4004,6 @@ private:
         cpu_.pc = pop_data32(runtime_, cpu_);
     }
 
-    void turn_car(bool left) {
-        const auto car = cpu_.a[4];
-        XtrTurn turn{runtime_.read16(car + 0x52), runtime_.read16(car + 0x64),
-                     runtime_.read16(car + 0x4c), runtime_.read16(car + 0x4e),
-                     runtime_.read16(car + 2) != 0};
-        const auto boundary = xtr_apply_turn(&turn, left, cpu_.x);
-        runtime_.write16(car + 0x52, turn.rate);
-        runtime_.write16(0x8e150e, boundary.reversing ? 0xffff : 0);
-        if (boundary.steering)
-            runtime_.write16(0x8e1508, 1);
-        auto word = [&](unsigned reg, u16 value) { cpu_.d[reg] = (cpu_.d[reg] & 0xffff0000u) | value; };
-        if (boundary.load_d0) word(0, boundary.d0);
-        if (boundary.load_d1) word(1, boundary.d1);
-        if (boundary.load_d2_d4) {
-            word(2, boundary.d2);
-            word(4, boundary.d4);
-        }
-        // This continuation immediately loads the effect word into D3,
-        // replacing N/Z/V/C before any branch while retaining X.
-        cpu_.x = boundary.extend;
-        cpu_.pc = 0x915646;
-    }
-
-    void tick_throttle(bool accelerate, u32 next) {
-        const auto car = cpu_.a[4];
-        const auto shift = runtime_.read16(0x8e1408);
-        XtrThrottle throttle{runtime_.read16(car + 0x64), runtime_.read32(car + 0x3c),
-                             runtime_.read32(0x8e14b6), runtime_.read16(car + 0x46),
-                             shift, runtime_.read16(car + 2) != 0, runtime_.read16(car + 4) == 10};
-        const auto old_reverse_after = throttle.reverse_after;
-        if (!accelerate && throttle.speed == 0) cpu_.d[1] = old_reverse_after;
-        const auto curve = xtr_throttle_curve_index(&throttle, accelerate);
-        u16 step = 0;
-        if (curve >= 0) {
-            const auto bank = runtime_.read16(car + 0x40);
-            cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | bank;
-            cpu_.a[0] = runtime_.read32(0x900f34 + 4 * static_cast<std::int16_t>(bank));
-            step = runtime_.read16(cpu_.a[0] + 2 * curve);
-            runtime_.write16(0x8e150c, 0);
-        }
-        const auto result = xtr_throttle_tick(&throttle, accelerate, next != 0x915646, step, cpu_.x);
-        runtime_.write16(car + 0x64, throttle.speed);
-        if (throttle.reverse_after != old_reverse_after)
-            runtime_.write32(car + 0x3c, throttle.reverse_after);
-        cpu_.d[0] = result.d0_is_deadline ? throttle.reverse_after :
-            (cpu_.d[0] & 0xffff0000u) | result.d0;
-        if (result.ai_derate) cpu_.d[1] = (cpu_.d[1] & 0xffff0000u) | shift;
-        // Steering and effect dispatch both replace N/Z/V/C before use.
-        cpu_.x = result.extend;
-        cpu_.pc = next;
-    }
-
-    void integrate_steering() {
-        const auto car = cpu_.a[4];
-        XtrHeading heading{runtime_.read32(car + 0x5c), runtime_.read16(car + 0x64),
-                           runtime_.read16(car + 0x52), runtime_.read16(car + 0x50),
-                           runtime_.read16(0x8e1508) != 0};
-        const auto before = heading.rate;
-        const auto update = xtr_integrate_heading(&heading);
-        if (before) {
-            runtime_.write32(car + 0x5c, heading.heading);
-            cpu_.d[5] = heading.heading;
-            if (heading.steered) {
-                runtime_.write16(car + 0x64, heading.speed);
-                cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | update.drag;
-            } else {
-                runtime_.write16(car + 0x52, heading.rate);
-            }
-        }
-        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | static_cast<u16>(0u - update.rotation);
-        cpu_.pc = xtr::car_motion_dispatch; // Shared with forced-motion item processing.
-    }
-
-    void follow_race_surface() {
-        const auto car = cpu_.a[4];
-        const auto offset = xtr_surface_tile_offset(cpu_.d[0], cpu_.d[1]);
-        const auto material = runtime_.read8(runtime_.read32(0x8e1fae) + offset);
-        const auto surface = 0x901bf8u + 8u * material;
-        const bool coasting = runtime_.read16(0x8e150c) != 0;
-        const auto speed = xtr_surface_speed(runtime_.read16(car + 0x64), runtime_.read16(surface + 2), coasting);
-        if (speed.set_reverse_deadline)
-            runtime_.write32(car + 0x3c, runtime_.read32(0x8e14b6) + 9u);
-        const bool motion_hint = static_cast<std::int16_t>(speed.magnitude) > 640 &&
-                                 (runtime_.read16(0x8e14c4) & 2u);
-        runtime_.write16(car + 0x78, motion_hint ? 2 : 0);
-
-        const XtrTravel body{runtime_.read32(car + 0x5c), runtime_.read32(car + 0x56),
-                             static_cast<u16>(speed.scaled_speed), runtime_.read16(car + 0x3a),
-                             runtime_.read16(car + 0x48), runtime_.read16(surface),
-                             coasting, runtime_.read16(0x8e150e) != 0};
-        const auto travel = xtr_surface_travel(&body);
-        if (travel.heading_changed) {
-            runtime_.write32(car + 0x56, travel.travel);
-            cpu_.d[3] = travel.angle_step;
-        }
-        runtime_.write16(car + 0x5a, static_cast<u16>(travel.direction));
-        runtime_.write16(car + 0x8a, static_cast<u16>((body.heading >> 8) & 0xffff) >> 2);
-        runtime_.write16(car + 0x6a, travel.slip);
-
-        // Continue into the surface effects with their speed,
-        // material record, direction, and carry/extend state intact.
-        cpu_.a[1] = surface;
-        cpu_.d[2] = travel.heading_changed ? static_cast<u32>(travel.initial_left) : material;
-        cpu_.d[4] = speed.scaled_speed;
-        cpu_.d[5] = travel.direction;
-        cpu_.d[6] = (travel.unrestricted_step & 0xffff0000u) | travel.slip;
-        cpu_.d[7] = travel.speed_adjustment;
-        sem::logic_flags16(cpu_, travel.slip);
-        cpu_.x = travel.extend;
-        cpu_.pc = 0x9168ea;
-    }
-
-    void apply_ground_effect() {
-        const auto car = cpu_.a[4];
-        const auto surface = runtime_.read16(cpu_.a[1] + 4);
-        const auto previous = runtime_.read16(car + 0x34);
-        runtime_.write16(car + 0x36, previous);
-        runtime_.write16(car + 0x34, surface);
-        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | surface;
-        sem::logic_flags16(cpu_, surface);
-        cpu_.pc = 0x916e5e;
-        if (!surface) return;
-        if (surface > 14) throw FatalError{"invalid XTR surface effect", 0x916b24};
-        cpu_.a[2] = runtime_.read32(0x9170ba + 4u * surface);
-        if (surface == 3) {
-            collect_item_from_surface();
-            return;
-        }
-
-        const XtrGroundCar before{previous, runtime_.read16(car + 4), static_cast<u16>(cpu_.d[4]),
-                                  runtime_.read16(car + 0x66), runtime_.read16(car + 0x6a),
-                                  runtime_.read16(car + 0x78), runtime_.read16(car + 6),
-                                  runtime_.read16(car + 0x0e), runtime_.read16(car + 0x52),
-                                  runtime_.read32(car + 8), runtime_.read32(car + 0x56),
-                                  runtime_.read8(car + 0xb4), runtime_.read8(car + 0xb5)};
-        auto after = before;
-        const auto result = xtr_ground_effect(&after, surface, runtime_.read16(0x8e14c4));
-        if (result == XTR_GROUND_UNLIFTED) throw FatalError{"unhandled XTR surface effect", 0x916b24};
-        auto word = [&](u32 offset, u16 old_value, u16 value) {
-            if (old_value != value) runtime_.write16(car + offset, value);
-        };
-        word(4, before.mode, after.mode);
-        word(6, before.height, after.height);
-        word(0x0e, before.animation_tag, after.animation_tag);
-        word(0x66, before.residual, after.residual);
-        word(0x6a, before.slip, after.slip);
-        word(0x78, before.motion_hint, after.motion_hint);
-        if (before.vertical_state != after.vertical_state)
-            runtime_.write32(car + 8, after.vertical_state);
-        if (before.travel != after.travel)
-            runtime_.write32(car + 0x56, after.travel);
-        if (before.cue != after.cue)
-            runtime_.write8(car + 0xb4, after.cue);
-        if (before.sound_stop != after.sound_stop)
-            runtime_.write8(car + 0xb5, after.sound_stop);
-        if (result == XTR_GROUND_STOPPED) {
-            runtime_.write16(car + 0x64, 0);
-            cpu_.d[4] = 0;
-        } else {
-            cpu_.d[4] = (cpu_.d[4] & 0xffff0000u) | after.speed;
-        }
-    }
-
-    void collect_item_from_surface() {
-        if (!xtr::collect_surface_pickup(cpu_, race_effect_memory()))
-            throw FatalError{"invalid XTR pickup journal", 0x916c24};
-    }
-
     void draw_race_random() {
         const auto range = static_cast<u16>(cpu_.d[0]);
         auto seed = runtime_.read32(0x91cd88);
@@ -4512,7 +4326,7 @@ private:
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x914f88:
-            if (!xtr::emit_car_trail(cpu_, race_effect_memory()))
+            if (!xtr_drive_emit_trail(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR car trail list", cpu_.pc};
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
@@ -4542,11 +4356,11 @@ private:
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         case 0x915646: case 0x916246:
-            if (!xtr::tick_race_item(cpu_, race_effect_memory(), cpu_.pc == 0x916246))
+            if (!xtr_drive_select_item(&cpu_, race_effect_memory(), cpu_.pc == 0x916246))
                 throw FatalError{"invalid XTR item selection", cpu_.pc};
             return true;
         case 0x9161be:
-            if (!xtr::redraw_race_item(cpu_, race_effect_memory()))
+            if (!xtr_drive_redraw_item(&cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR redraw item", cpu_.pc};
             return true;
         case 0x915c3e: case 0x915d36: case 0x9157da: case 0x916162: {
@@ -4644,9 +4458,6 @@ private:
         case 0x91601c: xtr::start_item_jump(cpu_, race_effect_memory()); return true;
         case 0x9160f0: xtr::tick_item_jump(cpu_, race_effect_memory()); return true;
         case 0x91603e: xtr::start_held_marker(cpu_, race_effect_memory()); return true;
-        case 0x9166e8:
-            tick_launch_boost();
-            return true;
         case xtr::car_frame_start:
             switch (xtr::begin_car_frame(cpu_, race_effect_memory())) {
             case xtr::CarFrameStatus::error: throw FatalError{"invalid XTR car roster", cpu_.pc};
@@ -4701,15 +4512,6 @@ private:
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         }
-        case 0x9152a4: tick_throttle(true, 0x915646); return true;
-        case 0x915304: tick_throttle(false, 0x915646); return true;
-        case 0x91548a: tick_throttle(true, 0x915362); return true;
-        case 0x9154ea: tick_throttle(true, 0x9153fa); return true;
-        case 0x91554a: tick_throttle(false, 0x915362); return true;
-        case 0x9155a8: tick_throttle(false, 0x9153fa); return true;
-        case 0x915362: turn_car(true); return true;
-        case 0x9153fa: turn_car(false); return true;
-        case 0x9162d8: integrate_steering(); return true;
         case xtr::car_motion_dispatch:
             if (!xtr::dispatch_car_motion(cpu_, race_effect_memory()))
                 throw FatalError{"invalid XTR car motion phase", cpu_.pc};
@@ -4725,9 +4527,6 @@ private:
                 [](XtrCallbackState* frame, XtrEffectMemory memory) {
                     return xtr::spawn_projectile_effect(*static_cast<CallbackFrame*>(frame), memory, 0x914eb0);
                 },
-                [](XtrCallbackState* frame, XtrEffectMemory memory) {
-                    return xtr::emit_car_trail(*static_cast<CallbackFrame*>(frame), memory);
-                },
             };
             if (!xtr_car_recovery_step(&cpu_, race_effect_memory(), &effects))
                 throw FatalError{"invalid XTR return-to-track state", cpu_.pc};
@@ -4740,14 +4539,18 @@ private:
             return true;
         case xtr::car_spin: xtr::update_car_spin(cpu_, race_effect_memory()); return true;
         case xtr::car_reset_mode: xtr::reset_car_motion_mode(cpu_, race_effect_memory()); return true;
-        case 0x916704: follow_race_surface(); return true;
-        case 0x9168ea:
-            if (!xtr::emit_surface_spray(cpu_, race_effect_memory()))
-                throw FatalError{"invalid XTR surface particle bank", cpu_.pc};
-            cpu_.pc = 0x916b24;
-            return true;
-        case 0x916b24: apply_ground_effect(); return true;
-        case 0x916c24: collect_item_from_surface(); return true;
+        case XTR_DRIVE_ACCELERATE: case XTR_DRIVE_BRAKE: case XTR_DRIVE_STEER_LEFT: case XTR_DRIVE_STEER_RIGHT:
+        case XTR_DRIVE_ACCELERATE_LEFT: case XTR_DRIVE_ACCELERATE_RIGHT:
+        case XTR_DRIVE_BRAKE_LEFT: case XTR_DRIVE_BRAKE_RIGHT:
+        case XTR_DRIVE_HEADING: case XTR_DRIVE_BOOST: case XTR_DRIVE_SURFACE:
+        case XTR_DRIVE_SPRAY: case XTR_DRIVE_GROUND: case XTR_DRIVE_PICKUP:
+            switch (xtr_drive_car_step(&cpu_, race_effect_memory())) {
+            case XTR_DRIVING_OK: return true;
+            case XTR_DRIVING_BAD_SPRAY: throw FatalError{"invalid XTR surface particle bank", XTR_DRIVE_SPRAY};
+            case XTR_DRIVING_BAD_PICKUP: throw FatalError{"invalid XTR pickup journal", XTR_DRIVE_PICKUP};
+            case XTR_DRIVING_BAD_MATERIAL: throw FatalError{"invalid XTR surface effect", XTR_DRIVE_GROUND};
+            default: throw FatalError{"invalid XTR driving entry", cpu_.pc};
+            }
         case 0x913548:
             xtr_race_drivers_update(race_effect_memory(), cpu_.d[6], trace_ai_ ? &driver_stats_ : nullptr);
             cpu_.pc = pop_data32(runtime_, cpu_);

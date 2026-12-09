@@ -1,4 +1,6 @@
 #include "blocks.hpp"
+#include "native_frame_oracle.hpp"
+#include "race_driving.h"
 #include "program_image.hpp"
 #include "race_effects.h"
 #include "race_projectile_abi.hpp"
@@ -76,7 +78,7 @@ struct Fixture {
         case 0x918b6e:
             return xtr::mark_primary_sprite_boundary(cpu, memory);
         case 0x914f88:
-            return xtr::emit_car_trail(cpu, memory);
+            return run_native_frame(cpu, [&](auto* frame) { return xtr_drive_emit_trail(frame, memory); });
         case 0x91505e:
             return xtr::trigger_car_wreck(cpu, memory);
         case 0x9151f0:
@@ -442,7 +444,9 @@ void check_surface_spray(Fixture& original, Fixture& native) {
                     auto actual = expect;
                     for (unsigned i = 0; i < 256 && expect.pc != end; ++i) original.runtime.step_block(expect);
                     check(expect.pc == end, "Original surface spray did not return to the ground effect");
-                    check(xtr::emit_surface_spray(actual, native.memory), "Native surface spray rejected an authored layout");
+                    check(run_native_frame(actual, [&](auto* frame) {
+                              return xtr_drive_car_step(frame, native.memory);
+                          }) == XTR_DRIVING_OK && actual.pc == end, "Native surface spray did not reach the ground effect");
                     compare_pool_state(original, native, entry, sample++, expect, actual);
                     const bool emitted = original.ram.read16(trail) == static_cast<u16>(previous + 1u);
                     check(emitted == (c.emits && bank_state && bank_state < 3), "Fixture missed its intended spray gate");

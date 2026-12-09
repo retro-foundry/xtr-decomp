@@ -1,4 +1,6 @@
 #include "blocks.hpp"
+#include "native_frame_oracle.hpp"
+#include "race_driving.h"
 #include "program_image.hpp"
 #include "race_items_abi.hpp"
 #include "race_item_contact_abi.hpp"
@@ -96,9 +98,10 @@ struct Fixture {
 
     bool run_native(u32 entry, M68kState& cpu) {
         switch (entry) {
-        case 0x915646: return xtr::tick_race_item(cpu, memory, false);
-        case 0x916246: return xtr::tick_race_item(cpu, memory, true);
-        case 0x9161be: return xtr::redraw_race_item(cpu, memory);
+        case 0x915646: case 0x916246:
+            return run_native_frame(cpu, [&](auto* frame) { return xtr_drive_select_item(frame, memory, entry == 0x916246); });
+        case 0x9161be:
+            return run_native_frame(cpu, [&](auto* frame) { return xtr_drive_redraw_item(frame, memory); });
         case 0x915c3e: return xtr::fire_item_volley(cpu, memory, 7);
         case 0x915d36: return xtr::fire_item_volley(cpu, memory, 16);
         case 0x9157da: return xtr::fire_item_volley(cpu, memory, 19);
@@ -677,7 +680,8 @@ unsigned compare_surface_pickup(Fixture& original, Fixture& native, PickupFixtur
         original.runtime.step_block(expect);
     }
     XtrSurfacePickup pickup{};
-    check(xtr::collect_surface_pickup(actual, native.memory, &pickup), "Native rejected a valid pickup journal");
+    check(run_native_frame(actual, [&](auto* frame) { return xtr_drive_collect_pickup(frame, native.memory, &pickup); }),
+          "Native rejected a valid pickup journal");
     check(expect.pc == pickup_end && actual.pc == expect.pc && expect.ccr() == actual.ccr(),
           "Surface pickup continuation or flags mismatch");
     if (pickup.step != expected_step || pickup.restored != (calls ? input.count : 0)) {
