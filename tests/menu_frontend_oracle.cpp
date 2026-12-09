@@ -1,6 +1,6 @@
 #include "blocks.hpp"
-#include "menu_competition_abi.hpp"
-#include "menu_frontend_abi.hpp"
+#include "menu_flow.h"
+#include "native_frame_oracle.hpp"
 #include "program_image.hpp"
 #include "setup_options_abi.hpp"
 
@@ -116,14 +116,14 @@ void verify_competition_choices(Fixture& original, Fixture& native) {
                 }
                 auto a = original.initialize(entry, count);
                 auto b = native.initialize(entry, count);
-                original.run(a, [](u32 pc) { return pc == stop || pc == xtr::menu_open_entry; });
-                if (xtr::apply_competition_choice(b, native.memory, option)) {
+                original.run(a, [](u32 pc) { return pc == stop || pc == XTR_MENU_OPEN_ENTRY; });
+                if (run_native_frame(b, [&](auto* f) { return xtr_competition_choice_frame(f, native.memory, option); })) {
                     check(menu_return != 0, "Unexpected competition submenu");
                     native.runtime.push32(b, menu_return);
-                    b.pc = xtr::menu_open_entry;
+                    b.pc = XTR_MENU_OPEN_ENTRY;
                 } else b.pc = native.runtime.pop32(b);
                 compare_cpu(a, b, count++);
-                if (a.pc == xtr::menu_open_entry)
+                if (a.pc == XTR_MENU_OPEN_ENTRY)
                     compare_ram(original, native, a.a[7], 4);
                 compare_ram(original, native, 0x876a76, 8);
                 compare_ram(original, native, 0x876894, 2);
@@ -148,7 +148,7 @@ void verify_opponents(Fixture& original, Fixture& native) {
                     auto a = original.initialize(entry, count);
                     auto b = native.initialize(entry, count);
                     original.run(a, [](u32 pc) { return pc == stop; });
-                    xtr::adjust_single_opponents(b, native.memory);
+                    run_native_frame(b, [&](auto* f) { xtr_single_opponents_frame(f, native.memory); return true; });
                     b.pc = native.runtime.pop32(b);
                     compare_cpu(a, b, count++);
                     compare_ram(original, native, 0x876a7c, 2);
@@ -192,7 +192,6 @@ void verify_menu_keys(Fixture& original, Fixture& native) {
 }
 
 void verify_competition_flow(Fixture& original, Fixture& native) {
-    using xtr::run_competition;
     unsigned count = 0;
     const auto seed = [&](u16 mode, u16 step, u8 opened, u8 finished, u8 release, u8 cancel, u8 repeat) {
         for (auto* f : {&original, &native}) {
@@ -224,51 +223,51 @@ void verify_competition_flow(Fixture& original, Fixture& native) {
     for (u16 mode = 1; mode <= 4; ++mode)
         for (u8 opened : {0, 0xff}) {
             seed(mode, 0xcdef, opened, 0xfb, 0x64, 0x35, 0x20);
-            auto a = original.initialize(xtr::competition_open, count);
-            auto b = native.initialize(xtr::competition_open, count);
+            auto a = original.initialize(XTR_COMPETITION_OPEN, count);
+            auto b = native.initialize(XTR_COMPETITION_OPEN, count);
             original.run(a, [](u32 pc) { return pc == stop || pc == 0x86d266; });
-            check(run_competition(native.runtime, b, native.memory), "C competition open failed");
+            check(run_native_frame(b, [&](auto* f) { return xtr_menu_competition_frame(f, native.memory); }), "C competition open failed");
             verify(a, b);
             if (!opened) {
                 a.pc = original.runtime.pop32(a);
                 b.pc = native.runtime.pop32(b);
                 const u32 init = original.ram.peek32(0x87392a + 4u * (mode - 1));
                 original.run(a, [init](u32 pc) { return pc == init; });
-                check(run_competition(native.runtime, b, native.memory), "C competition initializer failed");
+                check(run_native_frame(b, [&](auto* f) { return xtr_menu_competition_frame(f, native.memory); }), "C competition initializer failed");
                 verify(a, b);
 
                 a.pc = original.runtime.pop32(a);
                 b.pc = native.runtime.pop32(b);
                 original.run(a, [](u32 pc) { return pc == stop; });
-                check(run_competition(native.runtime, b, native.memory), "C competition open did not return");
+                check(run_native_frame(b, [&](auto* f) { return xtr_menu_competition_frame(f, native.memory); }), "C competition open did not return");
                 verify(a, b);
             }
         }
-    for (u32 entry : {xtr::competition_step, xtr::competition_grid_return, xtr::competition_close})
+    for (u32 entry : {XTR_COMPETITION_STEP, XTR_COMPETITION_GRID_RETURN, XTR_COMPETITION_CLOSE})
         for (u16 step : {0, 1, 2, 3, 0xffff})
             for (unsigned flags = 0; flags < 16; ++flags) {
                 seed(1, step, 0x88, flags & 1 ? 0x80 : 0, flags & 2 ? 0x80 : 0,
                      flags & 4 ? 0x80 : 0, flags & 8 ? 0x80 : 0);
                 auto a = original.initialize(entry, count);
                 auto b = native.initialize(entry, count);
-                const u32 callback = step < 4 ? original.ram.peek32(0x878500 + 4u * step) : xtr::driver_start_grid_entry;
+                const u32 callback = step < 4 ? original.ram.peek32(0x878500 + 4u * step) : XTR_DRIVER_START_GRID_ENTRY;
                 original.run(a, [callback](u32 pc) { return pc == stop || pc == callback; });
-                check(run_competition(native.runtime, b, native.memory), "C competition phase failed");
+                check(run_native_frame(b, [&](auto* f) { return xtr_menu_competition_frame(f, native.memory); }), "C competition phase failed");
                 verify(a, b);
             }
-    for (u32 entry : {xtr::competition_begin_script, xtr::competition_drivers, xtr::competition_course_picker,
-                       xtr::competition_preview, xtr::competition_advance, xtr::competition_step_return})
+    for (u32 entry : {XTR_COMPETITION_BEGIN_SCRIPT, XTR_COMPETITION_DRIVERS, XTR_COMPETITION_COURSE_PICKER,
+                       XTR_COMPETITION_PREVIEW, XTR_COMPETITION_ADVANCE, XTR_COMPETITION_STEP_RETURN})
         for (u16 mode = 1; mode <= 4; ++mode) {
             seed(mode, 0xffff, 0x80, 0, 0, 0, 0);
             auto a = original.initialize(entry, count);
             auto b = native.initialize(entry, count);
-            if (entry == xtr::competition_begin_script) a.a[0] = b.a[0] = XTR_DRIVER_SETTINGS;
-            if (entry == xtr::competition_course_picker) {
+            if (entry == XTR_COMPETITION_BEGIN_SCRIPT) a.a[0] = b.a[0] = XTR_DRIVER_SETTINGS;
+            if (entry == XTR_COMPETITION_COURSE_PICKER) {
                 original.runtime.push32(a, 0x818000);
                 native.runtime.push32(b, 0x818000);
             }
             original.run(a, [](u32 pc) { return pc == stop; });
-            check(run_competition(native.runtime, b, native.memory), "C competition script failed");
+            check(run_native_frame(b, [&](auto* f) { return xtr_menu_competition_frame(f, native.memory); }), "C competition script failed");
             verify(a, b);
         }
     std::printf("%u competition phases and continuations matched\n", count);
@@ -290,21 +289,21 @@ void verify_dispatch(Fixture& original, Fixture& native) {
                             f->ram.write32(0x87689a + 8 * i, init + 2 * i);
                         }
                     }
-                    auto expected = original.initialize(xtr::menu_dispatch_entry, sample);
-                    auto actual = native.initialize(xtr::menu_dispatch_entry, sample);
+                    auto expected = original.initialize(XTR_MENU_DISPATCH_ENTRY, sample);
+                    auto actual = native.initialize(XTR_MENU_DISPATCH_ENTRY, sample);
                     original.runtime.step_block(expected); // Do not match the initial dispatch PC.
                     const auto boundary = [](u32 pc) {
-                        return pc == stop || pc == xtr::menu_dispatch_entry || pc == callback || (pc >= init && pc < init + 12);
+                        return pc == stop || pc == XTR_MENU_DISPATCH_ENTRY || pc == callback || (pc >= init && pc < init + 12);
                     };
                     original.run(expected, boundary);
-                    xtr::dispatch_menu(native.runtime, actual, native.memory);
+                    run_native_frame(actual, [&](auto* f) { xtr_dispatch_menu(f, native.memory); return true; });
                     compare_cpu(expected, actual, sample);
-                    while (expected.pc != xtr::menu_dispatch_entry && expected.pc != stop) {
+                    while (expected.pc != XTR_MENU_DISPATCH_ENTRY && expected.pc != stop) {
                         compare_ram(original, native, expected.a[7], 4);
                         expected.pc = original.runtime.pop32(expected);
                         actual.pc = native.runtime.pop32(actual);
                         original.run(expected, boundary);
-                        xtr::dispatch_menu(native.runtime, actual, native.memory);
+                        run_native_frame(actual, [&](auto* f) { xtr_dispatch_menu(f, native.memory); return true; });
                         compare_cpu(expected, actual, sample);
                     }
                     compare_ram(original, native, active, 6);
@@ -315,7 +314,7 @@ void verify_dispatch(Fixture& original, Fixture& native) {
 }
 
 void verify_fire(Fixture& original, Fixture& native) {
-    constexpr std::array<u32, 3> entries{xtr::title_fire_entry, xtr::results_fire_entry, xtr::award_fire_entry};
+    constexpr std::array<u32, 3> entries{XTR_TITLE_FIRE_ENTRY, XTR_RESULTS_FIRE_ENTRY, XTR_AWARD_FIRE_ENTRY};
     constexpr std::array<u32, 3> latches{held, 0x877a52, 0x8784e1};
     constexpr std::array<u32, 3> confirms{0x8773f2, 0x877a51, 0x8784e0};
     unsigned sample = 0;
@@ -334,7 +333,7 @@ void verify_fire(Fixture& original, Fixture& native) {
                         auto expected = original.initialize(entries[context], sample);
                         auto actual = native.initialize(entries[context], sample);
                         original.run(expected, [](u32 pc) { return pc == stop; });
-                        xtr::poll_menu_fire(actual, native.memory, static_cast<XtrMenuFireContext>(context));
+                        run_native_frame(actual, [&](auto* f) { xtr_menu_fire_frame(f, native.memory, static_cast<XtrMenuFireContext>(context)); return true; });
                         actual.pc = native.runtime.pop32(actual);
                         compare_cpu(expected, actual, sample);
                         compare_ram(original, native, latches[context], 1);
@@ -356,14 +355,14 @@ void verify_navigation(Fixture& original, Fixture& native) {
                     f->ram.write8(held, latch);
                     f->ram.write16(cooldown, wait);
                 }
-                auto expected = original.initialize(xtr::menu_input_entry, polls);
-                auto actual = native.initialize(xtr::menu_input_entry, polls);
+                auto expected = original.initialize(XTR_MENU_INPUT_ENTRY, polls);
+                auto actual = native.initialize(XTR_MENU_INPUT_ENTRY, polls);
                 original.run(expected, [&](u32 pc) {
                     for (const auto addr : targets)
                         if (pc == addr) return true;
                     return false;
                 });
-                const auto action = xtr::poll_menu(actual, native.memory);
+                const auto action = run_native_frame(actual, [&](auto* f) { return xtr_menu_input_frame(f, native.memory); });
                 actual.pc = targets[action];
                 if (action == XTR_MENU_IDLE) native.runtime.pop32(actual);
                 else native.runtime.push32(actual, returns[action]);
@@ -372,12 +371,12 @@ void verify_navigation(Fixture& original, Fixture& native) {
                 compare_ram(original, native, held, 1);
                 ++polls;
             }
-    for (const u32 entry : {xtr::menu_open_entry, xtr::menu_up_entry, xtr::menu_down_entry})
+    for (const u32 entry : {XTR_MENU_OPEN_ENTRY, XTR_MENU_UP_ENTRY, XTR_MENU_DOWN_ENTRY})
         for (unsigned count = 1; count <= 8; ++count)
             for (unsigned selected = 0; selected < count; ++selected)
                 for (unsigned pattern = 0; pattern < 8; ++pattern) {
-                    const bool open = entry == xtr::menu_open_entry;
-                    const bool down = entry == xtr::menu_down_entry;
+                    const bool open = entry == XTR_MENU_OPEN_ENTRY;
+                    const bool down = entry == XTR_MENU_DOWN_ENTRY;
                     for (auto* f : {&original, &native}) {
                         f->ram.write32(0x876a72, menu);
                         f->ram.write32(menu, labels);
@@ -394,7 +393,7 @@ void verify_navigation(Fixture& original, Fixture& native) {
                     auto actual = native.initialize(entry, moves);
                     const u32 exit = open ? 0x86e4ce : down ? 0x86e576 : 0x86e524;
                     original.run(expected, [&](u32 pc) { return pc == exit; });
-                    check(xtr::place_menu_cursor(actual, native.memory, open, down), "Native cursor rejected authored-style menu");
+                    check(run_native_frame(actual, [&](auto* f) { return xtr_menu_cursor_frame(f, native.memory, open, down); }), "Native cursor rejected authored-style menu");
                     actual.pc = exit;
                     compare_cpu(expected, actual, moves++);
                     compare_ram(original, native, menu, 0x1a);

@@ -921,6 +921,14 @@ services. The original preview oracle tests the C callbacks directly,
 including both input lanes and the failure/retry paths. The settled
 layout panel matched all 25,600 pixels at each of 15 original samples.
 
+`src/menu_flow.c` runs the live FrontEnd dispatcher, menu and driver
+input handoffs, the mode-selection script, and the starting grid
+dispatch. It replaces the C++ callback adapters for those paths. The
+original-code checks exercise the C stack, registers and flags in
+56 dispatcher passes and 280 competition continuations, plus
+4,680 driver polls and 2,000 grid initializations. Two-, three- and
+four-player local starts checked each viewport and car independently.
+
 `src/single_opponents.c` replaces the course-name scan at `$885f62`.
 Single Race uses the first matching Cup round's computer driver presets.
 Unlisted courses and linked sessions use the original default table.

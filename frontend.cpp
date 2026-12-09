@@ -42,10 +42,8 @@
 #include "control_editor.h"
 #include "race_display.hpp"
 #include "race_display_config.h"
-#include "menu_frontend_abi.hpp"
+#include "menu_flow.h"
 #include "menu_text_abi.hpp"
-#include "menu_driver_abi.hpp"
-#include "menu_competition_abi.hpp"
 #include "course_menu.h"
 #include "menu_panels.h"
 #include "season_flow.h"
@@ -80,7 +78,7 @@ using namespace xtr::abi;
 namespace fs = std::filesystem;
 
 class Frontend {
-    static constexpr u32 dispatcher = xtr::menu_dispatch_entry;
+    static constexpr u32 dispatcher = XTR_MENU_DISPATCH_ENTRY;
     static constexpr u32 native_return = 0xfffffff0;
     static constexpr u32 menu_shutdown = 0x86c30c, menu_stack_top = 0x9f1e00;
     static constexpr xtr::ProgramImage::Pool race_low{0xf158, 0x3000};
@@ -744,7 +742,7 @@ private:
         if (runtime_.read8(0x8773f2)) xtr_finish_title_screen(menu_memory());
         else {
             tick_title_credits();
-            xtr::poll_menu_fire(cpu_, menu_memory(), XTR_MENU_TITLE_FIRE);
+            xtr_menu_fire_frame(&cpu_, menu_memory(), XTR_MENU_TITLE_FIRE);
         }
     }
 
@@ -761,8 +759,8 @@ private:
     }
 
     void dispatch_menu_input() {
-        const auto action = xtr::poll_menu(cpu_, menu_memory());
-        constexpr std::array<u32, 6> handlers{0, xtr::menu_up_entry, xtr::menu_down_entry,
+        const auto action = xtr_menu_input_frame(&cpu_, menu_memory());
+        constexpr std::array<u32, 6> handlers{0, XTR_MENU_UP_ENTRY, XTR_MENU_DOWN_ENTRY,
                                              0x86e586, 0x86e57c, 0x86e590};
         constexpr std::array<u32, 6> returns{0, 0x86e344, 0x86e35a, 0x86e370, 0x86e386, 0x86e3aa};
         if (action == XTR_MENU_IDLE) {
@@ -978,7 +976,7 @@ private:
             control_editor_ = {};
             update_control_selection();
             cpu_.a[0] = control_menu;
-            call(xtr::menu_open_entry);
+            call(XTR_MENU_OPEN_ENTRY);
             break;
         case 0x871b90: xtr_editor_player(&control_editor_, step); update_control_selection(); break;
         case 0x871bee:
@@ -996,7 +994,7 @@ private:
             if (!step) {
                 art_.clear_control_icon();
                 cpu_.a[0] = 0x876b84;
-                call(xtr::menu_open_entry);
+                call(XTR_MENU_OPEN_ENTRY);
             }
             break;
         }
@@ -1044,7 +1042,7 @@ private:
     bool tick_boundary() const noexcept {
         // The driver and preview callbacks originally wait in tight loops
         // while a physical VBlank interrupt refreshes their control words.
-        return exited() || cpu_.pc == dispatcher || xtr::driver_menu_yield(cpu_.pc) || cpu_.pc == XTR_COURSE_PREVIEW_WAIT ||
+        return exited() || cpu_.pc == dispatcher || xtr_driver_menu_yield(cpu_.pc) || cpu_.pc == XTR_COURSE_PREVIEW_WAIT ||
                xtr_menu_panel_waiting(cpu_.pc) ||
                cpu_.pc == 0x8742b2 || // Race launch error acknowledgement.
                (race_started_ && cpu_.pc == xtr::frontend_race_start_stop);
@@ -1997,8 +1995,8 @@ private:
         case 0x86e272: open_main_menu(); break;
         case 0x86f5b2: open_title_screen(); break;
         case 0x86f674: update_title_screen(); break;
-        case dispatcher: case xtr::menu_after_callback: case xtr::menu_finish_pass:
-            xtr::dispatch_menu(runtime_, cpu_, menu_memory());
+        case dispatcher: case XTR_MENU_AFTER_CALLBACK: case XTR_MENU_FINISH_PASS:
+            xtr_dispatch_menu(&cpu_, menu_memory());
             return true;
         case 0x86e2de: // Finish the active menu pass without a physical display reset.
             runtime_.write32(0x876418, 0xa918);
@@ -2014,7 +2012,7 @@ private:
                 cpu_.pc = 0x86e2de;
             } else {
                 push_data32(runtime_, cpu_, 0x86e318);
-                cpu_.pc = xtr::menu_input_entry;
+                cpu_.pc = XTR_MENU_INPUT_ENTRY;
             }
             return true;
         }
@@ -2030,7 +2028,7 @@ private:
             xtr_process_menu_raw_key(menu_memory(), raw);
             break;
         }
-        case xtr::menu_input_entry: dispatch_menu_input(); return true;
+        case XTR_MENU_INPUT_ENTRY: dispatch_menu_input(); return true;
         case 0x86e344: case 0x86e35a: case 0x86e370: case 0x86e386: case 0x86e3aa:
             xtr_menu_start_input_cooldown(menu_memory());
             sem::logic_flags16(cpu_, 10);
@@ -2038,29 +2036,29 @@ private:
         case 0x86e31c:
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case xtr::menu_open_entry: case xtr::menu_up_entry: case xtr::menu_down_entry: {
-            const bool open = cpu_.pc == xtr::menu_open_entry;
-            if (!xtr::place_menu_cursor(cpu_, menu_memory(), open, cpu_.pc == xtr::menu_down_entry))
+        case XTR_MENU_OPEN_ENTRY: case XTR_MENU_UP_ENTRY: case XTR_MENU_DOWN_ENTRY: {
+            const bool open = cpu_.pc == XTR_MENU_OPEN_ENTRY;
+            if (!xtr_menu_cursor_frame(&cpu_, menu_memory(), open, cpu_.pc == XTR_MENU_DOWN_ENTRY))
                 throw FatalError{"invalid FrontEnd menu cursor", cpu_.a[0]};
             if (open) {
                 art_.clear_text();
                 sem::logic_flags32(cpu_, 0);
             }
-            cpu_.pc = xtr::menu_draw_entry;
+            cpu_.pc = XTR_MENU_DRAW_ENTRY;
             return true;
         }
         case 0x86e57c: case 0x86e586: case 0x86e590: case 0x86e598:
             activate_menu_option();
             return true;
         case 0x86e5dc:
-            cpu_.pc = xtr::menu_draw_entry;
+            cpu_.pc = XTR_MENU_DRAW_ENTRY;
             return true;
         case 0x86e612: case 0x86e62a: case 0x86e642: case 0x86ebde:
             sem::cmp16(cpu_, runtime_.read16(0x876a76), 0);
             if (cpu_.z) {
                 cpu_.a[0] = cpu_.pc == 0x86e612 ? 0x876ac8 : cpu_.pc == 0x86e62a ? 0x876b10 :
                             cpu_.pc == 0x86e642 ? 0x876b84 : 0x876a80;
-                call(xtr::menu_open_entry);
+                call(XTR_MENU_OPEN_ENTRY);
             }
             break;
         case 0x86ebc2:
@@ -2068,7 +2066,7 @@ private:
             if (cpu_.z) {
                 call(0x86d96a);
                 cpu_.a[0] = 0x876b84;
-                call(xtr::menu_open_entry);
+                call(XTR_MENU_OPEN_ENTRY);
             }
             break;
         case 0x86e65a:
@@ -2100,7 +2098,7 @@ private:
             xtr::read_setup_caption(cpu_, menu_memory(), static_cast<XtrSetupOption>(
                 std::find(xtr::setup_captions.begin(), xtr::setup_captions.end(), cpu_.pc) - xtr::setup_captions.begin()));
             break;
-        case xtr::menu_draw_entry: draw_menu_rows(); break;
+        case XTR_MENU_DRAW_ENTRY: draw_menu_rows(); break;
         case xtr::menu_measure_text: measure_menu_text(); break;
         case xtr::menu_center_rows: center_menu_rows(); break;
         case xtr::menu_print_text: print_menu_text(); break;
@@ -2116,20 +2114,20 @@ private:
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
         }
-        case xtr::title_fire_entry: case xtr::results_fire_entry: case xtr::award_fire_entry:
-            xtr::poll_menu_fire(cpu_, menu_memory(), cpu_.pc == xtr::title_fire_entry ? XTR_MENU_TITLE_FIRE :
-                cpu_.pc == xtr::award_fire_entry ? XTR_MENU_AWARD_FIRE : XTR_MENU_RESULTS_FIRE);
+        case XTR_TITLE_FIRE_ENTRY: case XTR_RESULTS_FIRE_ENTRY: case XTR_AWARD_FIRE_ENTRY:
+            xtr_menu_fire_frame(&cpu_, menu_memory(), cpu_.pc == XTR_TITLE_FIRE_ENTRY ? XTR_MENU_TITLE_FIRE :
+                cpu_.pc == XTR_AWARD_FIRE_ENTRY ? XTR_MENU_AWARD_FIRE : XTR_MENU_RESULTS_FIRE);
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case xtr::competition_open: case xtr::competition_after_music: case xtr::competition_opened:
-        case xtr::competition_close: case xtr::competition_step: case xtr::competition_step_return:
-        case xtr::competition_grid_return: case xtr::competition_begin_script: case xtr::competition_drivers:
-        case xtr::competition_open_script: case xtr::competition_select_course:
-        case xtr::competition_course_picker: case xtr::competition_preview: case xtr::competition_advance:
-            if (!xtr::run_competition(runtime_, cpu_, menu_memory()))
+        case XTR_COMPETITION_OPEN: case XTR_COMPETITION_AFTER_MUSIC: case XTR_COMPETITION_OPENED:
+        case XTR_COMPETITION_CLOSE: case XTR_COMPETITION_STEP: case XTR_COMPETITION_STEP_RETURN:
+        case XTR_COMPETITION_GRID_RETURN: case XTR_COMPETITION_BEGIN_SCRIPT: case XTR_COMPETITION_DRIVERS:
+        case XTR_COMPETITION_OPEN_SCRIPT: case XTR_COMPETITION_SELECT_COURSE:
+        case XTR_COMPETITION_COURSE_PICKER: case XTR_COMPETITION_PREVIEW: case XTR_COMPETITION_ADVANCE:
+            if (!xtr_menu_competition_frame(&cpu_, menu_memory()))
                 throw FatalError{"invalid competition sequence", cpu_.pc};
             return true;
-        case xtr::driver_open_entry:
+        case XTR_DRIVER_OPEN_ENTRY:
             call(0x86c65a);
             art_.background(xtr::FrontendArt::Scene::Driver);
             call(0x86c674);
@@ -2138,24 +2136,24 @@ private:
             sem::logic_flags32(cpu_, 0xd66c);
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case xtr::driver_leave_entry:
+        case XTR_DRIVER_LEAVE_ENTRY:
             xtr_leave_driver_menu(menu_memory());
             sem::logic_flags32(cpu_, 0);
             call(0x86c65a);
             call(0x86c674);
             cpu_.pc = pop_data32(runtime_, cpu_);
             return true;
-        case xtr::driver_poll_entry:
-            if (!xtr::poll_driver_menu(runtime_, cpu_, menu_memory()))
+        case XTR_DRIVER_POLL_ENTRY:
+            if (!xtr_driver_input_frame(&cpu_, menu_memory()))
                 throw FatalError{"invalid original driver selection", XTR_DRIVER_SELECTED};
             break;
-        case xtr::driver_computer_entry:
-            xtr::finish_computer_driver_list(cpu_, xtr_fill_computer_drivers(menu_memory()));
+        case XTR_DRIVER_COMPUTER_ENTRY:
+            xtr_finish_computer_driver_list(&cpu_, xtr_fill_computer_drivers(menu_memory()));
             break;
-        case xtr::driver_modal_entry:
+        case XTR_DRIVER_MODAL_ENTRY:
         case 0x8701de: case 0x8701f0: case 0x870202: case 0x870212: case 0x870218:
         case 0x87022a: case 0x870230: case 0x870232: case 0x870244: case 0x87024a: case 0x87025e:
-            if (!xtr::run_driver_menu(runtime_, cpu_, menu_memory()))
+            if (!xtr_driver_menu_frame(&cpu_, menu_memory()))
                 throw FatalError{"invalid original driver selection", XTR_DRIVER_SELECTED};
             return true;
         case XTR_COURSE_PREVIEW_BEGIN: case XTR_COURSE_PREVIEW_WAIT:
@@ -2439,7 +2437,7 @@ private:
         }
         case 0x86e68e: case 0x86e6a4: case 0x86e6b8: case 0x86e6cc: {
             const u16 players = cpu_.pc == 0x86e68e ? 1 : cpu_.pc == 0x86e6a4 ? 2 : cpu_.pc == 0x86e6b8 ? 3 : 4;
-            if (xtr::select_player_count(cpu_, menu_memory(), players) == XTR_PLAYERS_OPEN_MODES)
+            if (xtr_player_count_frame(&cpu_, menu_memory(), players) == XTR_PLAYERS_OPEN_MODES)
                 call(0x86e486);
             break;
         }
@@ -2468,7 +2466,7 @@ private:
             sem::cmp16(cpu_, runtime_.read16(XTR_MENU_OPTION_STEP), 0);
             if (const auto catalogue = xtr_competition_catalogue(menu_memory(), mode)) {
                 cpu_.a[0] = catalogue;
-                call(xtr::menu_open_entry);
+                call(XTR_MENU_OPEN_ENTRY);
                 xtr_commit_competition_mode(menu_memory(), mode);
                 cpu_.a[0] = XTR_DRIVER_SETTINGS;
                 sem::logic_flags16(cpu_, mode);
@@ -2488,11 +2486,11 @@ private:
                                 cpu_.pc == 0x86ef20 ? XTR_PICK_FUEL_INJECTION :
                                 cpu_.pc == 0x86ef48 ? XTR_PICK_TURBO_NUTTER :
                                 cpu_.pc == 0x86ef88 ? XTR_PICK_SINGLE_OPPONENTS : XTR_PICK_BACK;
-            if (xtr::apply_competition_choice(cpu_, menu_memory(), option)) call(xtr::menu_open_entry);
+            if (xtr_competition_choice_frame(&cpu_, menu_memory(), option)) call(XTR_MENU_OPEN_ENTRY);
             break;
         }
         case 0x86efb0:
-            xtr::adjust_single_opponents(cpu_, menu_memory());
+            xtr_single_opponents_frame(&cpu_, menu_memory());
             break;
         case 0x86f008: {
             u8 digit;
@@ -2527,11 +2525,11 @@ private:
             xtr_seed_course_picker(menu_memory());
             sem::logic_flags32(cpu_, runtime_.read32(0x878556));
             break;
-        case xtr::driver_start_grid_entry:
-            if (!xtr::start_driver_grid(runtime_, cpu_, menu_memory()))
+        case XTR_DRIVER_START_GRID_ENTRY:
+            if (!xtr_start_driver_grid(&cpu_, menu_memory()))
                 throw FatalError{"invalid XTR race roster selection", XTR_DRIVER_SELECTED};
             return true;
-        case xtr::driver_start_grid_return: cpu_.pc = pop_data32(runtime_, cpu_); return true;
+        case XTR_DRIVER_START_GRID_RETURN: cpu_.pc = pop_data32(runtime_, cpu_); return true;
         case 0x8729b2: case 0x8730ea: case 0x873284:
         case 0x8734e0: case 0x8736e2: case 0x873b4c: case 0x873c08: case 0x873c68: case 0x873ce0:
         case 0x87156a: case 0x87156e: case 0x871462: case 0x871526: case 0x87157e: case 0x8716ca:

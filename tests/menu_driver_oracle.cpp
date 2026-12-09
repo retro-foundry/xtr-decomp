@@ -1,6 +1,7 @@
 #include "blocks.hpp"
 #include "control_editor.h"
-#include "menu_driver_abi.hpp"
+#include "menu_flow.h"
+#include "native_frame_oracle.hpp"
 #include "menu_race.h"
 #include "program_image.hpp"
 
@@ -203,10 +204,10 @@ void verify_polls(Fixture& original, Fixture& native) {
                                 f->ram.write8(XTR_DRIVER_TAKEN + 7, 1);
                             }
                         }
-                        auto a = original.start(xtr::driver_poll_entry, sample);
-                        auto b = native.start(xtr::driver_poll_entry, sample);
+                        auto a = original.start(XTR_DRIVER_POLL_ENTRY, sample);
+                        auto b = native.start(XTR_DRIVER_POLL_ENTRY, sample);
                         original.run_original(a, [](u32 pc) { return pc == stop; });
-                        check(xtr::poll_driver_menu(native.runtime, b, native.memory), "Driver poll rejected a valid fixture");
+                        check(run_native_frame(b, [&](auto* f) { return xtr_driver_input_frame(f, native.memory); }), "Driver poll rejected a valid fixture");
                         b.pc = native.runtime.pop32(b);
                         compare(original, native, a, b, sample++);
                     }
@@ -224,18 +225,18 @@ void verify_modal(Fixture& original, Fixture& native) {
                         f->ram.write8(XTR_DRIVER_DONE, already_done ? 0xff : 0);
                         f->ram.write32(controls, pressed ? 16 : 0);
                     }
-                    auto a = original.start(xtr::driver_modal_entry, sample);
-                    auto b = native.start(xtr::driver_modal_entry, sample);
+                    auto a = original.start(XTR_DRIVER_MODAL_ENTRY, sample);
+                    auto b = native.start(XTR_DRIVER_MODAL_ENTRY, sample);
                     const auto boundary = [](u32 pc) {
-                        return xtr::driver_menu_yield(pc) || pc == stop ||
-                               pc == send_drivers || pc == receive_drivers || pc == xtr::driver_leave_entry;
+                        return xtr_driver_menu_yield(pc) || pc == stop ||
+                               pc == send_drivers || pc == receive_drivers || pc == XTR_DRIVER_LEAVE_ENTRY;
                     };
                     bool presented = false, cleaned = false;
                     const bool expect_cleanup = already_done || pressed || (role == 1 && link_result);
                     for (unsigned step = 0; step < 10; ++step) {
                         original.run_original(a, boundary);
                         do {
-                            check(xtr::run_driver_menu(native.runtime, b, native.memory), "Driver modal rejected the fixture");
+                            check(run_native_frame(b, [&](auto* f) { return xtr_driver_menu_frame(f, native.memory); }), "Driver modal rejected the fixture");
                         } while (!boundary(b.pc));
                         compare(original, native, a, b, sample);
                         if (a.pc == send_drivers || a.pc == receive_drivers) {
@@ -245,7 +246,7 @@ void verify_modal(Fixture& original, Fixture& native) {
                             }
                             a.pc = original.runtime.pop32(a);
                             b.pc = native.runtime.pop32(b);
-                        } else if (a.pc == xtr::driver_leave_entry) {
+                        } else if (a.pc == XTR_DRIVER_LEAVE_ENTRY) {
                             original.run_original(a, [](u32 pc) { return pc == free_screen; });
                             xtr_leave_driver_menu(native.memory);
                             sem::logic_flags32(b, 0);
@@ -256,12 +257,12 @@ void verify_modal(Fixture& original, Fixture& native) {
                             b.pc = native.runtime.pop32(b);
                             if (a.pc != stop) {
                                 original.run_original(a, [](u32 pc) { return pc == stop; });
-                                check(xtr::run_driver_menu(native.runtime, b, native.memory), "Driver modal did not return");
+                                check(run_native_frame(b, [&](auto* f) { return xtr_driver_menu_frame(f, native.memory); }), "Driver modal did not return");
                             }
                             compare(original, native, a, b, sample);
                             cleaned = true;
                             break;
-                        } else if (xtr::driver_menu_yield(a.pc)) {
+                        } else if (xtr_driver_menu_yield(a.pc)) {
                             if (presented) break;
                             presented = true;
                         }
@@ -299,11 +300,11 @@ void verify_start_grid(Fixture& original, Fixture& native) {
                             for (unsigned i = 0; i < XTR_DRIVER_COUNT * 2u; ++i)
                                 ram.write8(XTR_DRIVER_GRID + i, 0xdd);
                         }
-                        auto a = original.start(xtr::driver_start_grid_entry, cases);
-                        auto b = native.start(xtr::driver_start_grid_entry, cases);
+                        auto a = original.start(XTR_DRIVER_START_GRID_ENTRY, cases);
+                        auto b = native.start(XTR_DRIVER_START_GRID_ENTRY, cases);
                         const u32 target = mode_entry[mode - 1];
                         original.run_original(a, [target](u32 pc) { return pc == target; });
-                        check(xtr::start_driver_grid(native.runtime, b, native.memory), "C rejected an original grid fixture");
+                        check(run_native_frame(b, [&](auto* f) { return xtr_start_driver_grid(f, native.memory); }), "C rejected an original grid fixture");
                         compare(original, native, a, b, cases);
                         const auto same = [&](u32 address, unsigned bytes) {
                             for (unsigned i = 0; i < bytes; ++i) {
@@ -378,7 +379,7 @@ void verify_player_count(Fixture& original, Fixture& native) {
                     auto a = original.start(entries[count - 1], cases);
                     auto b = native.start(entries[count - 1], cases);
                     original.run_original(a, [](u32 pc) { return pc == stop || pc == 0x86e486; });
-                    const auto action = xtr::select_player_count(b, native.memory, count);
+                    const auto action = run_native_frame(b, [&](auto* f) { return xtr_player_count_frame(f, native.memory, count); });
                     if (action == XTR_PLAYERS_OPEN_MODES) {
                         native.runtime.push32(b, 0x86e73c);
                         b.pc = 0x86e486;

@@ -2,7 +2,7 @@
 #include "cup_flow.h"
 #include "cup_grid.h"
 #include "menu_race.h"
-#include "menu_ram.h"
+#include "menu_callback.h"
 #include "season_flow.h"
 #include "single_opponents.h"
 
@@ -17,19 +17,6 @@ enum {
     PREVIEW = 0x870708, GARAGE = 0x87156a, RESULTS = 0x8729b2, AWARD = 0x8734e0,
     ELIMINATION = 0x873b4c, BONUS_INTRO = 0x873c68, RUN_RACE = 0x8740d6, REVERSE_GRID = 0x886402,
 };
-
-static void visit(XtrCallbackState *f, XtrMenuMemory m, uint32_t screen, uint32_t resume)
-{
-    f->a[7] -= 4;
-    xtr_menu_write32(m, f->a[7], resume);
-    f->pc = screen;
-}
-
-static void leave(XtrCallbackState *f, XtrMenuMemory m)
-{
-    f->pc = xtr_menu_read32(m, f->a[7]);
-    f->a[7] += 4;
-}
 
 static uint32_t driver_record(uint16_t seat)
 {
@@ -144,7 +131,7 @@ static void cue_cup_round(XtrCallbackState *f, XtrMenuMemory m)
     xtr_callback_word(&f->d[0], xtr_menu_read16(m, PREFERENCES + 0x64));
     xtr_callback_word(&f->d[1], xtr_menu_read16(m, ROUND));
     xtr_callback_word(&f->d[2], xtr_menu_read16(m, PREFERENCES + 2));
-    visit(f, m, 0x8861f8, 0x873a50);
+    xtr_menu_call_then(f, m, 0x8861f8, 0x873a50);
 }
 
 static void advance_cup(XtrCallbackState *f, XtrMenuMemory m)
@@ -153,7 +140,7 @@ static void advance_cup(XtrCallbackState *f, XtrMenuMemory m)
     const bool another = xtr_cup_advance(&cursor);
     xtr_menu_write16(m, ROUNDS_LEFT, cursor.remaining);
     if (!another) {
-        visit(f, m, AWARD, 0x873b4a);
+        xtr_menu_call_then(f, m, AWARD, 0x873b4a);
     } else {
         xtr_menu_write32(m, COURSE, cursor.course);
         xtr_menu_write16(m, ROUND, cursor.round);
@@ -171,8 +158,8 @@ static void cup_intro(XtrCallbackState *f, XtrMenuMemory m)
     if (kind == 1 && preset && !unrestricted)
         for (uint16_t i = 0; i < XTR_CUP_FIELD_SIZE; ++i) roster[i] = driver_score(m, driver_record(i));
     switch (xtr_cup_intro(kind, preset, unrestricted, roster)) {
-    case XTR_CUP_PREVIEW: visit(f, m, PREVIEW, 0x873a9c); break;
-    case XTR_CUP_BONUS_INTRO: visit(f, m, BONUS_INTRO, 0x873a98); break;
+    case XTR_CUP_PREVIEW: xtr_menu_call_then(f, m, PREVIEW, 0x873a9c); break;
+    case XTR_CUP_BONUS_INTRO: xtr_menu_call_then(f, m, BONUS_INTRO, 0x873a98); break;
     case XTR_CUP_SKIP_COURSE: advance_cup(f, m); break;
     }
 }
@@ -180,11 +167,11 @@ static void cup_intro(XtrCallbackState *f, XtrMenuMemory m)
 static void set_cup_grid(XtrCallbackState *f, XtrMenuMemory m)
 {
     if (xtr_menu_read8(m, OPENING_GRID)) {
-        visit(f, m, RUN_RACE, 0x873ad6);
+        xtr_menu_call_then(f, m, RUN_RACE, 0x873ad6);
     } else {
         /* The original menu seed routine keeps A0. */
         for (unsigned i = 0; i < 3; ++i) xtr_callback_word(&f->d[i], xtr_menu_read16(m, f->a[0] + 0xa + 2 * i));
-        visit(f, m, REVERSE_GRID, 0x873ad2);
+        xtr_menu_call_then(f, m, REVERSE_GRID, 0x873ad2);
     }
 }
 
@@ -198,7 +185,7 @@ static void finish_cup_round(XtrCallbackState *f, XtrMenuMemory m)
         for (unsigned i = 0; i < XTR_CUP_QUALIFYING_PLACES; ++i)
             humans[i] = xtr_menu_read16(m, driver_record(xtr_menu_read16(m, GRID + 2 * i))) != 0;
     if (xtr_cup_qualified(kind, unrestricted, humans)) advance_cup(f, m);
-    else visit(f, m, ELIMINATION, 0x873b28);
+    else xtr_menu_call_then(f, m, ELIMINATION, 0x873b28);
 }
 
 static XtrCourseName course_name(XtrMenuMemory m, uint32_t entry)
@@ -255,14 +242,14 @@ static void season_after_round(XtrCallbackState *f, XtrMenuMemory m, bool bonus,
 {
     const XtrSeasonAfterRound next = xtr_consume_season_round(m, bonus, skipped);
     if (next.progress == XTR_SEASON_END) {
-        if (bonus) leave(f, m);
+        if (bonus) xtr_menu_return(f, m);
         else {
             xtr_menu_write8(m, XTR_SEASON_FINAL_STANDINGS, 0xff);
-            visit(f, m, RESULTS, 0x873e2c);
+            xtr_menu_call_then(f, m, RESULTS, 0x873e2c);
         }
     } else if (next.garage) {
         /* Counters do not advance through the garage's field loop. */
-        visit(f, m, GARAGE, next.progress == XTR_SEASON_NEXT_CUP ? 0x873dde : 0x873dba);
+        xtr_menu_call_then(f, m, GARAGE, next.progress == XTR_SEASON_NEXT_CUP ? 0x873dde : 0x873dba);
     } else {
         xtr_advance_season(m, next.progress);
         f->pc = bonus ? 0x873ea2 : 0x873d38;
@@ -275,17 +262,17 @@ static void season_course(XtrCallbackState *f, XtrMenuMemory m, bool bonus)
                               xtr_menu_read16(m, XTR_SEASON_LEG), xtr_menu_read16(m, ROUND));
     const bool is_bonus = xtr_menu_read16(m, xtr_menu_read32(m, COURSE) + 0x20) == 1;
     if (is_bonus != bonus) season_after_round(f, m, bonus, true);
-    else visit(f, m, PREVIEW, bonus ? 0x873ed0 : 0x873d66);
+    else xtr_menu_call_then(f, m, PREVIEW, bonus ? 0x873ed0 : 0x873d66);
 }
 
 static void season_after_preview(XtrCallbackState *f, XtrMenuMemory m, bool bonus)
 {
-    if (xtr_menu_read8(m, CANCELLED)) leave(f, m);
+    if (xtr_menu_read8(m, CANCELLED)) xtr_menu_return(f, m);
     else if (!bonus && !xtr_menu_read8(m, OPENING_GRID)) {
         for (unsigned i = 0; i < 3; ++i) f->d[i] = xtr_menu_read16(m, PREFERENCES + 0xa + 2 * i);
-        visit(f, m, REVERSE_GRID, 0x873d90);
+        xtr_menu_call_then(f, m, REVERSE_GRID, 0x873d90);
     } else {
-        visit(f, m, RUN_RACE, bonus ? 0x873ede : 0x873d94);
+        xtr_menu_call_then(f, m, RUN_RACE, bonus ? 0x873ede : 0x873d94);
     }
 }
 
@@ -294,41 +281,41 @@ XtrCompetitionFault xtr_run_competition(XtrCallbackState *f, XtrMenuMemory m,
 {
     XtrCompetitionFault fault;
     switch (f->pc) {
-    case 0x8861f8: assign_cup_opponents(f, m, trace); leave(f, m); break;
+    case 0x8861f8: assign_cup_opponents(f, m, trace); xtr_menu_return(f, m); break;
     case REVERSE_GRID:
         if (!reverse_grid(f, m, trace)) return (XtrCompetitionFault){"invalid XTR competition grid size", REVERSE_GRID};
-        leave(f, m);
+        xtr_menu_return(f, m);
         break;
-    case 0x87309a: rank_points(m, trace); leave(f, m); break;
-    case 0x873042: score_round(f, m); leave(f, m); break;
-    case 0x87394a: load_cup(f, m); leave(f, m); break;
+    case 0x87309a: rank_points(m, trace); xtr_menu_return(f, m); break;
+    case 0x873042: score_round(f, m); xtr_menu_return(f, m); break;
+    case 0x87394a: load_cup(f, m); xtr_menu_return(f, m); break;
     case 0x873a2a:
         xtr_menu_write8(m, OPENING_GRID, 0xff);
         xtr_menu_write16(m, ROUND, 0);
         cue_cup_round(f, m);
         break;
     case 0x873a50: cup_intro(f, m); break;
-    case 0x873a98: visit(f, m, PREVIEW, 0x873a9c); break;
+    case 0x873a98: xtr_menu_call_then(f, m, PREVIEW, 0x873a9c); break;
     case 0x873a9c:
         switch (xtr_cup_after_preview(xtr_menu_read8(m, CANCELLED) != 0, xtr_menu_read8(m, PREFERENCES + 0x4a) != 0)) {
-        case XTR_CUP_CANCEL: leave(f, m); break;
+        case XTR_CUP_CANCEL: xtr_menu_return(f, m); break;
         case XTR_CUP_START: f->a[0] = PREFERENCES; set_cup_grid(f, m); break;
-        case XTR_CUP_RESEED: f->a[0] = PREFERENCES; visit(f, m, 0x86d278, 0x873ab8); break;
+        case XTR_CUP_RESEED: f->a[0] = PREFERENCES; xtr_menu_call_then(f, m, 0x86d278, 0x873ab8); break;
         }
         break;
     case 0x873ab8: set_cup_grid(f, m); break;
-    case 0x873ad2: visit(f, m, RUN_RACE, 0x873ad6); break;
+    case 0x873ad2: xtr_menu_call_then(f, m, RUN_RACE, 0x873ad6); break;
     case 0x873ad6:
         xtr_menu_write8(m, OPENING_GRID, 0);
-        if (xtr_menu_read8(m, CANCELLED)) leave(f, m);
-        else visit(f, m, RESULTS, 0x873ae8);
+        if (xtr_menu_read8(m, CANCELLED)) xtr_menu_return(f, m);
+        else xtr_menu_call_then(f, m, RESULTS, 0x873ae8);
         break;
     case 0x873ae8: finish_cup_round(f, m); break;
-    case 0x873b28: case 0x873b4a: leave(f, m); break;
+    case 0x873b28: case 0x873b4a: xtr_menu_return(f, m); break;
     case 0x885f62:
         fault = assign_single_opponents(f, m);
         if (fault.reason) return fault;
-        leave(f, m);
+        xtr_menu_return(f, m);
         break;
     case 0x873f54:
         f->a[0] = PREFERENCES;
@@ -337,35 +324,35 @@ XtrCompetitionFault xtr_run_competition(XtrCallbackState *f, XtrMenuMemory m,
         f->d[2] = (f->d[2] & 0xffffff00u) | xtr_menu_read8(m, PREFERENCES + 0x4a);
         fault = assign_single_opponents(f, m);
         if (fault.reason) return fault;
-        visit(f, m, RUN_RACE, 0x873f70);
+        xtr_menu_call_then(f, m, RUN_RACE, 0x873f70);
         break;
-    case 0x873f92: visit(f, m, RUN_RACE, 0x873f96); break;
+    case 0x873f92: xtr_menu_call_then(f, m, RUN_RACE, 0x873f96); break;
     case 0x873f70: case 0x873f96:
-        if (xtr_menu_read8(m, CANCELLED)) leave(f, m);
-        else visit(f, m, RESULTS, f->pc == 0x873f96 ? 0x873fa2 : 0x873f7c);
+        if (xtr_menu_read8(m, CANCELLED)) xtr_menu_return(f, m);
+        else xtr_menu_call_then(f, m, RESULTS, f->pc == 0x873f96 ? 0x873fa2 : 0x873f7c);
         break;
     case 0x873f7c: case 0x873fa2:
         /* Keep the Results confirmation from becoming a picker press. */
         *awaiting_confirm_release |= (xtr_menu_read32(m, 0x878b32) & 16u) != 0;
         f->a[1] = xtr_reopen_course_picker(m, f->pc == 0x873fa2);
         xtr_callback_test(f, 32, f->a[1]);
-        leave(f, m);
+        xtr_menu_return(f, m);
         break;
-    case 0x873984: load_season(f, m); leave(f, m); break;
+    case 0x873984: load_season(f, m); xtr_menu_return(f, m); break;
     case 0x8862fa:
         xtr_season_tune_opponents(m, (uint16_t)f->d[0], (uint16_t)f->d[1], (uint16_t)f->d[2]);
-        leave(f, m);
+        xtr_menu_return(f, m);
         break;
     case 0x873d1c:
         xtr_begin_season(m, false);
         /* fall through */
     case 0x873d38: season_course(f, m, false); break;
     case 0x873d66: season_after_preview(f, m, false); break;
-    case 0x873d90: visit(f, m, RUN_RACE, 0x873d94); break;
+    case 0x873d90: xtr_menu_call_then(f, m, RUN_RACE, 0x873d94); break;
     case 0x873d94:
         xtr_menu_write8(m, OPENING_GRID, 0);
-        if (xtr_menu_read8(m, CANCELLED)) leave(f, m);
-        else visit(f, m, RESULTS, 0x873da8);
+        if (xtr_menu_read8(m, CANCELLED)) xtr_menu_return(f, m);
+        else xtr_menu_call_then(f, m, RESULTS, 0x873da8);
         break;
     case 0x873da8: season_after_round(f, m, false, false); break;
     case 0x873dba: case 0x873dde:
@@ -374,24 +361,24 @@ XtrCompetitionFault xtr_run_competition(XtrCallbackState *f, XtrMenuMemory m,
         break;
     case 0x873e2c:
         if (!xtr_menu_read8(m, PREFERENCES + 0x68)) rank_points(m, trace);
-        if (xtr_season_eligible_award(m)) visit(f, m, AWARD, 0x873e56);
-        else leave(f, m);
+        if (xtr_season_eligible_award(m)) xtr_menu_call_then(f, m, AWARD, 0x873e56);
+        else xtr_menu_return(f, m);
         break;
     case 0x873e56:
-        if (xtr_season_eligible_bonus(m)) visit(f, m, BONUS_INTRO, 0x873e84);
-        else leave(f, m);
+        if (xtr_season_eligible_bonus(m)) xtr_menu_call_then(f, m, BONUS_INTRO, 0x873e84);
+        else xtr_menu_return(f, m);
         break;
-    case 0x873e84: visit(f, m, GARAGE, 0x873e88); break;
-    case 0x873e88: visit(f, m, 0x873e8e, 0x873e8c); break;
-    case 0x873e8c: leave(f, m); break;
+    case 0x873e84: xtr_menu_call_then(f, m, GARAGE, 0x873e88); break;
+    case 0x873e88: xtr_menu_call_then(f, m, 0x873e8e, 0x873e8c); break;
+    case 0x873e8c: xtr_menu_return(f, m); break;
     case 0x873e8e:
         xtr_begin_season(m, true);
         /* fall through */
     case 0x873ea2: season_course(f, m, true); break;
     case 0x873ed0: season_after_preview(f, m, true); break;
     case 0x873ede:
-        if (xtr_menu_read8(m, CANCELLED)) leave(f, m);
-        else visit(f, m, RESULTS, 0x873eea);
+        if (xtr_menu_read8(m, CANCELLED)) xtr_menu_return(f, m);
+        else xtr_menu_call_then(f, m, RESULTS, 0x873eea);
         break;
     case 0x873eea: season_after_round(f, m, true, false); break;
     default: return (XtrCompetitionFault){"unknown XTR competition entry", f->pc};
