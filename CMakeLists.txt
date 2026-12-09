@@ -37,7 +37,7 @@ target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/sr
 add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c
     src/menu_race.c src/menu_frontend.c src/menu_text.c src/menu_driver.c src/menu_preview.c
     src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_startup.c src/track_chunks.c
-    src/tracker.c src/setup_options.c src/control_editor.c)
+    src/tracker.c src/setup_options.c src/control_editor.c src/post_race.c)
 target_compile_features(xtr_menu_rules PUBLIC c_std_11)
 target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(XTR_BUILD_TESTS)
