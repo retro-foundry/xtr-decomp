@@ -331,6 +331,31 @@ void xtr_asset_file_destroy(XtrAssetFile *file)
     *file = (XtrAssetFile){0};
 }
 
+XtrFileStatus xtr_asset_read_exact(const char *root, const char *name, bool fold_names, uint8_t *bytes, size_t size)
+{
+    if (!valid_relative(name)) return XTR_FILE_INVALID_PATH;
+    if (!root || !*root) return XTR_FILE_ABSENT;
+    char *path;
+    FileInfo info;
+    XtrFileStatus status;
+    if (fold_names) {
+        status = find_member(root, name, &path, &info);
+    } else {
+        path = join(root, name, strlen(name));
+        if (!path) return XTR_FILE_NO_MEMORY;
+        status = path_info(path, &info);
+    }
+    if (status != XTR_FILE_OK) { free(path); return status; }
+    if (info.kind != FILE_REGULAR) { free(path); return XTR_FILE_ABSENT; }
+    if (info.size != size) { free(path); return XTR_FILE_BAD_SIZE; }
+    FILE *file = open_file(path, false);
+    free(path);
+    if (!file) return XTR_FILE_IO;
+    const bool complete = fread(bytes, 1, size, file) == size && fgetc(file) == EOF && !ferror(file);
+    const int closed = fclose(file);
+    return complete && !closed ? XTR_FILE_OK : XTR_FILE_IO;
+}
+
 XtrFileStatus xtr_asset_read_setting(const XtrAssetRoots *roots, const char *name, uint8_t *bytes, size_t size)
 {
     if (!valid_relative(name)) return XTR_FILE_INVALID_PATH;

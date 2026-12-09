@@ -1,5 +1,5 @@
 #include "native_callback.hpp"
-#include "frontend_art.hpp"
+#include "art_io.hpp"
 #include "frontend_init_contract.hpp"
 #include "frontend_services.hpp"
 #include "race_match_control.h"
@@ -93,7 +93,7 @@ public:
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
              bool deterministic_replay, fs::path save_dir = {})
         : runtime_(ram_),
-          art_(art), art_path_(art) {
+          art_(xtr::open_frontend_art(art)), art_path_(art) {
         trace_contacts_ = deterministic_replay &&
             (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"));
         trace_ai_ = deterministic_replay && std::getenv("XTR_TEST_AI_TRACE");
@@ -137,7 +137,7 @@ public:
     }
 
     void tick(const XtrInputFrame& input) {
-        const auto scene = art_.scene();
+        const auto scene = xtr_frontend_art_scene(art_.get());
         const XtrFrontendField field{
             menu_memory(), &cpu_, &input_, &control_editor_, &awaiting_menu_confirm_release_,
             &race_started_, xtr::frontend_race_start_stop,
@@ -146,8 +146,7 @@ public:
             [](void* context) { static_cast<Frontend*>(context)->step(); },
             [](void* context) { static_cast<Frontend*>(context)->shutdown(); },
         };
-        if (!xtr_frontend_tick(&field, &input, scene == xtr::FrontendArt::Scene::TrackPicker ||
-                                              scene == xtr::FrontendArt::Scene::TrackPreview))
+        if (!xtr_frontend_tick(&field, &input, scene == XTR_SCENE_PICKER || scene == XTR_SCENE_PREVIEW))
             throw FatalError{"FrontEnd did not reach the next tick boundary", cpu_.pc};
     }
 
@@ -166,7 +165,7 @@ public:
             return;
         }
         XtrDriverGrid grid{};
-        if (art_.scene() == xtr::FrontendArt::Scene::Driver) {
+        if (xtr_frontend_art_scene(art_.get()) == XTR_SCENE_DRIVER) {
             const auto first = runtime_.read16(0x877aea);
             grid.count = runtime_.read16(0x877aec);
             if (first % 2 || grid.count > XTR_DRIVER_PADS || first / 2 + grid.count > XTR_DRIVER_COUNT)
@@ -177,7 +176,7 @@ public:
                 grid.players[i] = {driver, runtime_.read8(0x877b0c + first + i) != 0};
             }
         }
-        art_.compose(screen, grid);
+        xtr_frontend_art_compose(art_.get(), screen.data(), &grid);
     }
     u32 callback() { return runtime_.read32(0x876890); }
     u32 menu() { return runtime_.read32(0x876a72); }
@@ -333,11 +332,12 @@ public:
                     "\"launch_mode\":%d,\"launch_latch\":%d,\"launch_timer\":%d,"
                     "\"best_lap\":%d,\"course_record\":%u,\"cup_place\":%u,\"menu_state\":%u",
                     field, cpu_.pc, unsigned(race_started_), race_frames_, course.c_str(),
-                    unsigned(art_.scene() == xtr::FrontendArt::Scene::TrackPreview && ram_.peek32(0x87862a)),
+                    unsigned(xtr_frontend_art_scene(art_.get()) == XTR_SCENE_PREVIEW && ram_.peek32(0x87862a)),
                     position(player + 0x6c), position(player + 0x70), race_word(player + 0x8a),
                     race_word(player + 0xa2), race_word(player + 0xaa), race_word(player + 0xb2),
                     race_word(0x90ecc4), race_word(0x90ecc6), race_word(player + 4),
-                    race_word(player + 6), race_word(player + 8), race_word(player + 0x9c), best_record, art_.cup_place(),
+                    race_word(player + 6), race_word(player + 8), race_word(player + 0x9c), best_record,
+                    xtr_frontend_art_cup_place(art_.get()),
                     unsigned(ram_.peek16(0x876894)));
         if (trace_items_)
             std::printf(",\"item\":%d,\"item_state\":%d,\"item_timer\":%d,\"speed\":%d,\"item_effects\":%d",
@@ -393,7 +393,7 @@ public:
     }
 
     void save_track_witness(const fs::path& path) {
-        if (art_.scene() != xtr::FrontendArt::Scene::TrackPreview) return;
+        if (xtr_frontend_art_scene(art_.get()) != XTR_SCENE_PREVIEW) return;
         const auto track = runtime_.read32(0x87862a); // preferences + $38
         if (!track) return;
         const auto size = u32(runtime_.read16(track)) * runtime_.read16(track + 2);
@@ -711,7 +711,7 @@ private:
     }
 
     void open_title_screen() {
-        art_.background(xtr::FrontendArt::Scene::Title);
+        xtr_frontend_art_background(art_.get(), XTR_SCENE_TITLE);
         call(0x86c674);
         request_menu_theme();
         xtr_begin_title_screen(menu_memory());
@@ -726,7 +726,7 @@ private:
     }
 
     void open_main_menu() {
-        art_.background(xtr::FrontendArt::Scene::Menu);
+        xtr_frontend_art_background(art_.get(), XTR_SCENE_MENU);
         call(0x86c674);
         request_menu_theme();
         restart_menu_theme();
@@ -759,7 +759,7 @@ private:
         cpu_.a[0] = option.callback;
         if (option.menu == 0x876a80 && !option.adjustment) {
             // Already a direct SDL button draw. It consumes only row and style.
-            if (!art_.buttons(option.selected, 2))
+            if (!xtr_frontend_art_buttons(art_.get(), option.selected, 2))
                 throw FatalError{"unsupported selected FrontEnd button", option.menu};
         }
         cpu_.d[0] = option.callback;
@@ -779,9 +779,9 @@ private:
 
     void print_menu_text() {
         const auto glyph = [](void* context, u8 ch, u16 column, u16 row, u32 style) {
-            return static_cast<xtr::FrontendArt*>(context)->glyph(ch, column, row, style);
+            return xtr_frontend_art_glyph(static_cast<XtrFrontendArt*>(context), ch, column, row, style);
         };
-        if (!xtr::print_menu_text(cpu_, menu_memory(), glyph, &art_))
+        if (!xtr::print_menu_text(cpu_, menu_memory(), glyph, art_.get()))
             throw FatalError{"unsupported FrontEnd text layout", cpu_.a[0]};
     }
 
@@ -802,17 +802,19 @@ private:
         return {menu_memory(), this,
             [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); },
             [](void* context, bool picker) {
-                static_cast<Frontend*>(context)->art_.background(
-                    picker ? xtr::FrontendArt::Scene::TrackPicker : xtr::FrontendArt::Scene::TrackPreview);
+                xtr_frontend_art_background(static_cast<Frontend*>(context)->art_.get(),
+                    picker ? XTR_SCENE_PICKER : XTR_SCENE_PREVIEW);
             },
             [](void* context, bool layout, u32 filename) {
                 auto& front = *static_cast<Frontend*>(context);
                 const auto asset = front.services_->track_resource_name(filename);
-                return layout ? front.art_.preview_layout(asset) : front.art_.preview_world(asset);
+                bool ready = false;
+                xtr::require_art(xtr_frontend_art_preview(front.art_.get(), asset.c_str(), layout, &ready), front.art_path_);
+                return ready;
             },
             paint_preview_line,
             [](void* context, unsigned ch, unsigned col, unsigned row, unsigned style) {
-                return static_cast<Frontend*>(context)->art_.glyph(ch, col, row, style);
+                return xtr_frontend_art_glyph(static_cast<Frontend*>(context)->art_.get(), ch, col, row, style);
             },
         };
     }
@@ -824,7 +826,7 @@ private:
     }
 
     void draw_menu_rows() {
-        if (menu() == control_menu) art_.clear_text();
+        if (menu() == control_menu) xtr_frontend_art_clear_text(art_.get());
         const auto memory = menu_memory();
         const auto low_word = [&](unsigned d, u16 value) {
             cpu_.d[d] = (cpu_.d[d] & 0xffff0000u) | value;
@@ -895,7 +897,7 @@ private:
         constexpr u32 main_menu = 0x876a80;
         sem::cmp<32>(cpu_, menu(), main_menu);
         if (cpu_.z) {
-            if (!art_.buttons(runtime_.read16(main_menu + 0x16), 1))
+            if (!xtr_frontend_art_buttons(art_.get(), runtime_.read16(main_menu + 0x16), 1))
                 throw FatalError{"unsupported FrontEnd button", main_menu};
             sem::logic_flags32(cpu_, 1);
         }
@@ -918,7 +920,7 @@ private:
     void draw_control_bindings() {
         static constexpr u32 labels[] = {0x878041, 0x87804d, 0x878054, 0x878060, 0x87806d};
         const auto* record = controller_map() + XTR_CONTROL_BYTES * control_editor_.player;
-        art_.control_icon(xtr_editor_icon(record));
+        xtr::require_art(xtr_frontend_art_control_icon(art_.get(), xtr_editor_icon(record)), art_path_);
         for (unsigned i = 0; i < XTR_CONTROL_ACTIONS; ++i)
             print_preview_line({labels[i], 0, static_cast<u16>(9 + i), 3});
 
@@ -932,7 +934,7 @@ private:
                 }
                 if (key >= XTR_CONTROL_KEYS) continue;
                 const auto name = runtime_.read8(0x878184 + key);
-                if (name < 0x80) art_.glyph(name, 13, row, 4);
+                if (name < 0x80) xtr_frontend_art_glyph(art_.get(), name, 13, row, 4);
                 else if (name != 0xff) print_preview_line({runtime_.read32(0x8781f4 + 4u * (254u - name)), 13, row, 4});
             }
         } else {
@@ -971,7 +973,7 @@ private:
             break;
         case 0x871e02:
             if (!step) {
-                art_.clear_control_icon();
+                xtr_frontend_art_clear_icon(art_.get());
                 cpu_.a[0] = 0x876b84;
                 call(XTR_MENU_OPEN_ENTRY);
             }
@@ -994,7 +996,7 @@ private:
         const auto countdown = runtime_.read16(XTR_MENU_CREDIT_DELAY);
         sem::logic_flags16(cpu_, countdown);
         if (countdown) return;
-        art_.clear_text();
+        xtr_frontend_art_clear_text(art_.get());
         runtime_.write32(0x876418, 0xb298);
         sem::logic_flags32(cpu_, 0xb298);
         const auto memory = menu_memory();
@@ -1524,22 +1526,12 @@ private:
         return {menu_memory(), this,
             [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); },
             [](void* context, XtrMenuPanelArt layer, unsigned variant) {
-                auto& art = static_cast<Frontend*>(context)->art_;
-                switch (layer) {
-                case XTR_PANEL_MENU_BACKGROUND: art.background(xtr::FrontendArt::Scene::Menu); break;
-                case XTR_PANEL_CLEAR_TEXT: art.clear_text(); break;
-                case XTR_PANEL_SPONSOR: art.sponsor(); break;
-                case XTR_PANEL_LAP_RECORD: art.lap_record(); break;
-                case XTR_PANEL_CUP_AWARD: art.cup_award(); break;
-                case XTR_PANEL_GAME_OVER: art.game_over(); break;
-                case XTR_PANEL_BONUS: art.bonus(); break;
-                case XTR_PANEL_AWARD_PLACE: art.award_place(variant); break;
-                case XTR_PANEL_GARAGE_DRIVER: art.season_driver(variant); break;
-                }
+                auto& front = *static_cast<Frontend*>(context);
+                xtr::require_art(xtr_frontend_art_panel(front.art_.get(), layer, variant), front.art_path_);
             },
             paint_preview_line,
             [](void* context, unsigned ch, unsigned col, unsigned row, unsigned style) {
-                return static_cast<Frontend*>(context)->art_.glyph(ch, col, row, style);
+                return xtr_frontend_art_glyph(static_cast<Frontend*>(context)->art_.get(), ch, col, row, style);
             },
             [](void* context) { static_cast<Frontend*>(context)->services_->save_lap_times(); },
         };
@@ -1762,7 +1754,7 @@ private:
             if (!xtr_menu_cursor_frame(&cpu_, menu_memory(), open, cpu_.pc == XTR_MENU_DOWN_ENTRY))
                 throw FatalError{"invalid FrontEnd menu cursor", cpu_.a[0]};
             if (open) {
-                art_.clear_text();
+                xtr_frontend_art_clear_text(art_.get());
                 sem::logic_flags32(cpu_, 0);
             }
             cpu_.pc = XTR_MENU_DRAW_ENTRY;
@@ -1850,7 +1842,7 @@ private:
             return true;
         case XTR_DRIVER_OPEN_ENTRY:
             call(0x86c65a);
-            art_.background(xtr::FrontendArt::Scene::Driver);
+            xtr_frontend_art_background(art_.get(), XTR_SCENE_DRIVER);
             call(0x86c674);
             if (!xtr_driver_setup(menu_memory()))
                 throw FatalError{"invalid original driver setup", XTR_DRIVER_LOCAL_COUNT};
@@ -2424,25 +2416,24 @@ private:
             sem::logic_flags<8>(cpu_, 0xff);
             break;
         case xtr::FrontendServices::racing_library - 0x4e: {
-            using Scene = xtr::FrontendArt::Scene;
-            if (cpu_.a[0] == XTR_BOOT_MENU_ART) art_.background(Scene::Menu);
+            if (cpu_.a[0] == XTR_BOOT_MENU_ART) xtr_frontend_art_background(art_.get(), XTR_SCENE_MENU);
             else throw FatalError{"unknown native FrontEnd background source", cpu_.a[0]};
             break;
         }
         case 0x87b5ce: { // Standalone glyph writes used by a few original callers.
             const auto font = runtime_.read32(0x876630);
             const auto style = runtime_.read32(0x87b5ca) - font;
-            if (style % 0xa00 || !art_.glyph(static_cast<u8>(cpu_.d[0]),
+            if (style % 0xa00 || !xtr_frontend_art_glyph(art_.get(), static_cast<u8>(cpu_.d[0]),
                     static_cast<u16>(cpu_.d[1]), static_cast<u16>(cpu_.d[2]), style / 0xa00))
                 throw FatalError{"unsupported native FrontEnd glyph", cpu_.pc};
             break;
         }
         case 0x87b6e2:
-            art_.clear_text();
+            xtr_frontend_art_clear_text(art_.get());
             sem::logic_flags32(cpu_, 0);
             break;
         case 0x86f118:
-            if (!art_.buttons(static_cast<u16>(cpu_.d[0]), static_cast<u16>(cpu_.d[1])))
+            if (!xtr_frontend_art_buttons(art_.get(), static_cast<u16>(cpu_.d[0]), static_cast<u16>(cpu_.d[1])))
                 throw FatalError{"unsupported native FrontEnd button", cpu_.pc};
             break;
         case xtr::FrontendServices::exec_base - 0x27c: // No guest instruction cache.
@@ -2460,7 +2451,7 @@ private:
 
     HostStorage ram_;
     CallbackIO runtime_;
-    xtr::FrontendArt art_;
+    xtr::FrontendArtOwner art_;
     fs::path art_path_;
     CallbackFrame cpu_{};
     std::unique_ptr<xtr::FrontendServices> services_;

@@ -1,6 +1,7 @@
 #pragma once
 
-#include "frontend_art.hpp"
+#include "art_io.hpp"
+#include "race_art_files.h"
 #include "race_present.h"
 #include "race_view.hpp"
 
@@ -11,13 +12,7 @@ using RacePixels = std::array<abi::u8, XTR_CHUNKY_PIXELS>;
 class LiveRaceDisplay {
 public:
     explicit LiveRaceDisplay(const std::filesystem::path& art) {
-        std::span<std::uint8_t> hud(art_.hud), lights(art_.lights), items(art_.items);
-        load_exact_file(art / "race-hud.idx", hud);
-        load_exact_file(art / "race-countdown.idx", lights);
-        load_exact_file(art / "race-items.idx", items);
-        std::array<std::uint8_t, XTR_LIGHT_COLOURS * 3> rgb;
-        load_exact_file(art / "race-countdown.rgb", rgb);
-        xtr_race_present_light_palette(&art_, rgb.data());
+        require_art(xtr_race_art_load(art_path_utf8(art).c_str(), &art_), art);
     }
 
     static std::size_t capture(const abi::HostStorage& ram, RacePixels& pixels) {

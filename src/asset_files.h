@@ -22,6 +22,8 @@ typedef enum { XTR_FILE_ASSET, XTR_FILE_LEGACY_RAW, XTR_FILE_LEGACY_PACKED } Xtr
 XtrFileStatus xtr_asset_file_read(const XtrAssetRoots *roots, const char *name, XtrFileRequest request,
                                   XtrAssetFile *file);
 void xtr_asset_file_destroy(XtrAssetFile *file);
+/* Raw staged data, with neither save overrides nor compressed-file detection. */
+XtrFileStatus xtr_asset_read_exact(const char *root, const char *name, bool fold_names, uint8_t *bytes, size_t size);
 XtrFileStatus xtr_asset_read_setting(const XtrAssetRoots *roots, const char *name, uint8_t *bytes, size_t size);
 XtrFileStatus xtr_asset_write_setting(const XtrAssetRoots *roots, const char *name,
                                       const uint8_t *bytes, size_t size);

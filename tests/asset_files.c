@@ -187,6 +187,11 @@ int main(int argc, char **argv)
     CHECK(contains(file, raw, sizeof raw));
     xtr_asset_file_destroy(&file);
     CHECK(xtr_asset_file_read(&roots, "Gfx/Packed.raw", XTR_FILE_ASSET, &file) == XTR_FILE_COMPRESSED);
+    uint8_t exact[sizeof xpk];
+    CHECK(xtr_asset_read_exact(assets, "gfx/packed.RAW", true, exact, sizeof exact) == XTR_FILE_OK);
+    CHECK(!memcmp(exact, xpk, sizeof exact));
+    CHECK(xtr_asset_read_exact(assets, "Gfx/Packed.raw", false, exact, sizeof exact - 1) == XTR_FILE_BAD_SIZE);
+    CHECK(xtr_asset_read_exact(assets, "Tracks/Directory.trk", false, exact, sizeof exact) == XTR_FILE_ABSENT);
     CHECK(xtr_asset_file_read(&roots, "Worlds/Does_Not_Exist.256", XTR_FILE_ASSET, &file) == XTR_FILE_ABSENT);
     CHECK(xtr_asset_file_read(&roots, "Tracks/Directory.trk", XTR_FILE_ASSET, &file) == XTR_FILE_BAD_SIZE);
     const char *invalid[] = {"", "/Tracks/Circuit_1.Trk", "Tracks/../entry", "Tracks/./entry", "C:etc", "Tracks\\entry"};

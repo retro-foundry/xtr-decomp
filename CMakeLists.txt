@@ -36,7 +36,7 @@ add_library(xtr_race_rules STATIC
     src/race_display_scratch.c src/race_display_config.c
     src/race_car_contact.c src/race_car_impulse.c src/race_vehicle_contact.c src/race_random.c src/race_ai.c
     src/race_ai_route.c src/race_driver_input.c src/race_drivers.c src/race_view_pose.c src/race_backdrop.c
-    src/chunky_frame.c src/race_present.c
+    src/chunky_frame.c src/race_present.c src/race_art_files.c
     src/race_projection.c src/race_raster.c src/race_render_live.c src/race_scene.c src/race_sprite.c
     src/race_sprite_view.c src/race_sprite_art.c src/race_standings.c src/race_checkpoints.c
     src/race_results.c src/race_progress.c src/race_export.c src/race_setup.c src/race_startup.c
@@ -45,13 +45,15 @@ add_library(xtr_race_rules STATIC
     src/race_items.c src/race_weapon_step.c src/race_item_contact.c src/race_hit_step.c src/race_arena.c src/race_track_contact.c)
 target_compile_features(xtr_race_rules PUBLIC c_std_11)
 target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(xtr_race_rules PRIVATE xtr_storage)
 add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c src/competition_flow.c
     src/menu_race.c src/menu_frontend.c src/menu_flow.c src/menu_text.c src/menu_art.c src/menu_present.c src/menu_driver.c src/driver_art.c
-    src/menu_preview.c src/course_menu.c
+    src/menu_preview.c src/course_menu.c src/frontend_art.c
     src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_startup.c src/frontend_field.c src/track_chunks.c src/course_service.c
     src/tracker.c src/setup_options.c src/control_editor.c src/post_race.c src/menu_panels.c)
 target_compile_features(xtr_menu_rules PUBLIC c_std_11)
 target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(xtr_menu_rules PRIVATE xtr_storage)
 if(XTR_BUILD_TESTS)
   enable_testing()
   add_executable(xtr_program_data_test tests/program_data.c)
@@ -79,6 +81,9 @@ if(XTR_BUILD_TESTS)
   add_executable(xtr_menu_present_test tests/menu_present.c)
   target_link_libraries(xtr_menu_present_test PRIVATE xtr_menu_rules)
   add_test(NAME xtr_menu_present COMMAND xtr_menu_present_test)
+  add_executable(xtr_frontend_art_test tests/frontend_art.c)
+  target_link_libraries(xtr_frontend_art_test PRIVATE xtr_menu_rules xtr_race_rules)
+  add_test(NAME xtr_frontend_art COMMAND xtr_frontend_art_test "${CMAKE_CURRENT_SOURCE_DIR}/data/art")
   add_executable(xtr_tracker_test tests/tracker.c)
   target_link_libraries(xtr_tracker_test PRIVATE xtr_menu_rules)
   add_test(NAME xtr_tracker COMMAND xtr_tracker_test "${CMAKE_CURRENT_SOURCE_DIR}/data/assets")
