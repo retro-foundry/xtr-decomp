@@ -3,39 +3,14 @@
 
 #include "native_callback.hpp"
 #include "frontend_services.h"
-#include "front_music.h"
 #include <filesystem>
 #include <optional>
 #include <random>
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 
 namespace xtr {
-
-class AssetBytes {
-public:
-    AssetBytes() = default;
-    ~AssetBytes() { xtr_asset_file_destroy(&file_); }
-    AssetBytes(const AssetBytes&) = delete;
-    AssetBytes& operator=(const AssetBytes&) = delete;
-    AssetBytes(AssetBytes&& other) noexcept : file_(std::exchange(other.file_, {})) {}
-    AssetBytes& operator=(AssetBytes&& other) noexcept {
-        if (this != &other) {
-            xtr_asset_file_destroy(&file_);
-            file_ = std::exchange(other.file_, {});
-        }
-        return *this;
-    }
-    XtrAssetFile* storage() noexcept { return &file_; }
-    const std::uint8_t* data() const noexcept { return file_.bytes; }
-    std::size_t size() const noexcept { return file_.size; }
-    bool empty() const noexcept { return file_.size == 0; }
-
-private:
-    XtrAssetFile file_{};
-};
 
 // Temporary C++ path/error adapter, shared with original-execution probes.
 class FrontendServices {
@@ -85,59 +60,9 @@ public:
     unsigned calls() const noexcept { return instance_.calls; }
     bool matched_entropy() const noexcept { return instance_.entropy_read == instance_.entropy_count; }
 
-    abi::u16 frontend_entropy() {
-        abi::u16 word;
-        require(xtr_front_service_entropy(&instance_, &word));
-        return word;
-    }
-
-    bool read_startup_setting(const char* name, Byte* dest, Word bytes) const {
-        const auto status = xtr_front_service_read_setting(&instance_, name, dest, bytes);
-        if (status == XTR_FILE_ABSENT) return false;
-        check_file(status, name, 0x86db38);
-        return true;
-    }
-
-    bool write_setup_file(const char* name, const Byte* bytes, Word size) const {
-        return xtr_front_service_write_setting(&instance_, name, bytes, size);
-    }
-
-    void save_lap_times() const { xtr_front_service_save_lap_times(&instance_); }
-
     XtrFrontHeap& native_heap() noexcept { return instance_.heap; }
-    XtrAssetRoots asset_roots() const noexcept { return instance_.roots; }
-    void require_boot_asset(XtrFileStatus status, const char* name, Word caller) const {
-        if (status != XTR_FILE_OK) check_file(status, name, caller);
-    }
-
     XtrFrontServices& native_services() noexcept { return instance_; }
     static void require_service(const XtrFrontServiceFault& fault) { require(fault); }
-
-    std::string track_resource_name(Word address) {
-        if (!address) return {};
-        char name[XTR_FRONT_ASSET_NAME];
-        if (const char* error = xtr_front_asset_name(service_memory(), address, true, name))
-            throw Fatal{error, address};
-        return name;
-    }
-
-    AssetBytes read_data_asset(const char* name, Word caller, bool optional = false) const {
-        AssetBytes file;
-        const auto status = xtr_asset_file_read(&instance_.roots, name, XTR_FILE_ASSET, file.storage());
-        if (!(optional && status == XTR_FILE_ABSENT)) check_file(status, name, caller);
-        return file;
-    }
-
-#ifndef XTR_REFERENCE_CALLBACKS
-    void race_module(Cpu& cpu, bool release, void* context, void (*call)(void*, Word)) {
-        const XtrFrontMusicHost host{instance_.roots, &runtime_.memory().native_data(),
-                                    &instance_.heap, &instance_.calls, context, call};
-        const auto fault = release ? xtr_front_music_release(&cpu, &host) : xtr_front_music_load(&cpu, &host);
-        require(xtr_front_service_heap_fault(fault.heap, fault.address));
-        if (fault.reason) throw Fatal{fault.reason, fault.address};
-        check_file(fault.file, fault.path, fault.address);
-    }
-#endif
 
 private:
     XtrMenuMemory service_memory() {
