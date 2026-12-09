@@ -34,6 +34,20 @@ static bool check_grid(void)
 
 int main(void)
 {
+    const XtrRaceBufferLayout short_view = xtr_race_buffer_layout(false, false),
+                              wide_view = xtr_race_buffer_layout(true, false),
+                              chunky_view = xtr_race_buffer_layout(true, true);
+    if (short_view.count != 7 || short_view.swap_draw_banks || short_view.allocate[3].slot != 9 ||
+        short_view.allocate[4].bytes != 0x5010 || short_view.allocate[4].prefix != 16 ||
+        short_view.clear_bytes[5] != 0x5000 || short_view.clear_bytes[9] != 0x2800 ||
+        wide_view.count != 10 || wide_view.swap_draw_banks || wide_view.allocate[3].slot != 3 ||
+        wide_view.allocate[6].slot != 9 || wide_view.allocate[7].bytes != 0x14010 ||
+        !wide_view.allocate[7].fast || wide_view.clear_bytes[0] != 0xa000 ||
+        wide_view.clear_bytes[9] != 0x5000 || wide_view.clear_bytes[7] != 0 ||
+        !chunky_view.swap_draw_banks || chunky_view.clear_bytes[0] != 0x14000 ||
+        chunky_view.clear_bytes[3] != 0x14000 || chunky_view.clear_bytes[9] != 0)
+        return EXIT_FAILURE;
+
     const XtrStartingRoster roster = {
         .home = 2, .visitors = 1, .local = 1, .visiting_view = true, .link_active = true, .arena = true,
     };

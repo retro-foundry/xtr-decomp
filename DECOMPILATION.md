@@ -471,6 +471,12 @@ buffers in C. Road Circuit and Season pickup activation and expiry
 still pass, along with original first frames, both Season starts and
 the CU Land 2 pause sweep.
 
+The framebuffer workset now uses a C allocation and clear plan. It
+preserves the original bank order, both pool choices and the
+per-buffer metadata prefix. The host clears the byte buffers directly.
+The shared Race heap registry is still used by this adapter and
+the remaining translated callers.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,

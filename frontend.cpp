@@ -437,6 +437,18 @@ public:
         const auto track = runtime_.read32(0x8e1fa2);
         const auto objects = runtime_.read16(track + 0xbe);
         if (objects) save(runtime_.read32(track + 0xc2), 16u * objects);
+        save(0x8dcec2, 100 * 8); // Original Race allocation registry.
+        save(0x902224, 0x2c); // Rotating raster banks and scratch allocations.
+        const bool wide = runtime_.read16(0x8e144c) != 0;
+        const bool swapped = wide && (runtime_.read16(0x8e143e) & 0x8000u);
+        for (unsigned i = 0; i < 10; ++i) {
+            if (!wide && i >= 6 && i < 9) continue;
+            const auto address = runtime_.read32(0x902224 + i * 4u);
+            const u32 bytes = i < 3 ? (wide ? 0x14000 : 0x5000) :
+                i < 6 ? (swapped ? 0x14000 : wide ? 0xa000 : 0x5000) :
+                i < 9 ? (swapped ? 0xa000 : 0x14000) : (wide ? 0x5000 : 0x2800);
+            save(address, bytes);
+        }
         if (!out) throw std::runtime_error("Could not write XTR race setup witness " + path.string());
     }
 
@@ -853,6 +865,73 @@ private:
         call(0x919d54); // The original status artwork staging follows the semantic setup.
         cpu_.a[6] = 0xdff000; // The translated caller retains the register token, without a blitter wait.
         cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    XtrRaceBufferLayout race_buffer_layout() {
+        return xtr_race_buffer_layout(runtime_.read16(0x8e144c) != 0,
+                                      (runtime_.read16(0x8e143e) & 0x8000u) != 0);
+    }
+
+    u32 allocate_race_work_buffer(u32 bytes, bool fast) {
+        // The shared Race allocation registry includes two bookkeeping
+        // bytes per request. Keep the original pool and allocation order.
+        const auto saved = cpu_;
+        runtime_.write32(0x8dd23c, fast ? 0x10000 : 0x10002);
+        cpu_.d[0] = bytes;
+        cpu_.d[2] = bytes + 2;
+        call(0x8ddd7e);
+        const auto address = cpu_.d[0];
+        const auto carry_extend = cpu_.x;
+        cpu_ = saved;
+        cpu_.x = carry_extend;
+        cpu_.d[0] = address;
+        sem::logic_flags32(cpu_, address);
+        if (!address) throw FatalError{"could not allocate XTR raster workspace", cpu_.pc};
+        return address;
+    }
+
+    void allocate_race_draw_banks() {
+        const auto layout = race_buffer_layout();
+        for (unsigned i = 0; i < layout.count; ++i) {
+            const auto request = layout.allocate[i];
+            const auto base = allocate_race_work_buffer(request.bytes, request.fast);
+            runtime_.write32(0x902224 + 4u * request.slot, base + request.prefix);
+        }
+        cpu_.x = false;
+        if (layout.swap_draw_banks) {
+            call(0x91acda); // Other view transitions still use the original exchange.
+        } else if (runtime_.read16(0x8e144c)) {
+            sem::logic_flags16(cpu_, runtime_.read16(0x8e143e));
+        } else {
+            sem::logic_flags32(cpu_, runtime_.read32(0x902238));
+        }
+    }
+
+    void initialize_race_draw_workspace() {
+        runtime_.write32(0x8e1450, allocate_race_work_buffer(0x1f40, false));
+        runtime_.write32(0x90224c, allocate_race_work_buffer(0x8110, false));
+        allocate_race_draw_banks();
+        runtime_.write16(0x8e14a8, 0);
+        runtime_.write16(0x8e14aa, 0);
+        runtime_.write16(0x8e14ac, 0);
+        runtime_.write16(0x8e14ae, 1);
+        runtime_.write16(0x8e14b0, 0);
+        runtime_.write16(0x8e14b2, 1);
+        sem::logic_flags16(cpu_, 1);
+    }
+
+    void clear_race_draw_banks() {
+        const auto layout = race_buffer_layout();
+        for (const unsigned slot : {0u, 1u, 2u, 9u, 3u, 4u, 5u}) {
+            const auto bytes = layout.clear_bytes[slot];
+            if (!bytes) continue;
+            const auto start = runtime_.read32(0x902224 + 4u * slot);
+            const auto buffer = render_bytes(start, bytes, PERM_W);
+            std::fill(buffer.begin(), buffer.end(), 0);
+            cpu_.a[0] = start + bytes;
+        }
+        cpu_.d[7] = 0xffff;
+        sem::logic_flags32(cpu_, 0);
     }
 
     void snapshot_race_view() {
@@ -3184,6 +3263,18 @@ private:
         case 0x919334: setup_race_course(); return true;
         case 0x91974c: setup_race_grid(); return true;
         case 0x919ace: setup_race_roster(); return true;
+        case 0x91a1fa:
+            initialize_race_draw_workspace();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x91a278:
+            allocate_race_draw_banks();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
+        case 0x91a592:
+            clear_race_draw_banks();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x91a89e:
             xtr::LiveRaceDisplay::start_palette(ram_, race_palette_);
             cpu_.pc = 0x91a8b2;

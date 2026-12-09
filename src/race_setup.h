@@ -70,6 +70,22 @@ typedef enum {
     XTR_START_OBJECT_KEEP, XTR_START_OBJECT_DISABLE, XTR_START_OBJECT_VARIANT_1, XTR_START_OBJECT_VARIANT_2
 } XtrStartObject;
 
+enum { XTR_RACE_BUFFER_SLOTS = 10 };
+
+typedef struct {
+    uint32_t bytes;
+    uint8_t slot, prefix;
+    bool fast;
+} XtrRaceBufferRequest;
+
+typedef struct {
+    XtrRaceBufferRequest allocate[XTR_RACE_BUFFER_SLOTS];
+    uint32_t clear_bytes[XTR_RACE_BUFFER_SLOTS];
+    unsigned count;
+    bool swap_draw_banks;
+} XtrRaceBufferLayout;
+
+XtrRaceBufferLayout xtr_race_buffer_layout(bool wide, bool chunky_active);
 XtrStartingSeat xtr_starting_seat(XtrStartingRoster roster, unsigned slot);
 XtrStartObject xtr_start_object(int16_t kind, int16_t race_mode, bool special_mode);
 int xtr_start_dust_slot(int16_t mode, XtrStartingRoster roster, unsigned slot);

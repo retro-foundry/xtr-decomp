@@ -91,6 +91,33 @@ int xtr_start_dust_slot(int16_t mode, XtrStartingRoster r, unsigned slot)
     return (int)slot - 1;
 }
 
+XtrRaceBufferLayout xtr_race_buffer_layout(bool wide, bool chunky_active)
+{
+    /* $91a278/$91a592: three presentation banks, three drawing banks
+     * with 16 bytes of metadata, and a scratch bank. The wide profile
+     * also owns three fast drawing banks. Allocation order is important
+     * because the translated callbacks share the original registry. */
+    XtrRaceBufferLayout layout = {0};
+    for (unsigned i = 0; i < 3; ++i) {
+        layout.allocate[layout.count++] = (XtrRaceBufferRequest){wide ? 0x14000u : 0x5000u, (uint8_t)i, 0, false};
+        layout.clear_bytes[i] = !wide ? 0x5000 : chunky_active ? 0x14000 : 0xa000;
+    }
+    if (!wide)
+        layout.allocate[layout.count++] = (XtrRaceBufferRequest){0x2800, 9, 0, false};
+    for (unsigned i = 3; i < 6; ++i) {
+        layout.allocate[layout.count++] = (XtrRaceBufferRequest){wide ? 0xa010u : 0x5010u, (uint8_t)i, 16, false};
+        layout.clear_bytes[i] = layout.clear_bytes[0];
+    }
+    if (wide) {
+        layout.allocate[layout.count++] = (XtrRaceBufferRequest){0x5000, 9, 0, false};
+        for (unsigned i = 6; i < 9; ++i)
+            layout.allocate[layout.count++] = (XtrRaceBufferRequest){0x14010, (uint8_t)i, 16, true};
+    }
+    layout.clear_bytes[9] = !wide ? 0x2800 : chunky_active ? 0 : 0x5000;
+    layout.swap_draw_banks = wide && chunky_active;
+    return layout;
+}
+
 XtrRaceStartRules xtr_race_start_rules(XtrRaceStartInputs i)
 {
     /* $91934c: the starting field sets the two AI power thresholds.

@@ -53,8 +53,13 @@ def main():
     parser.add_argument('--require-sound-bank', action='store_true', help='Compare the relocated samples and records')
     parser.add_argument('--require-projection', action='store_true', help='Compare road projection tables and dirty rows')
     parser.add_argument('--require-race-setup', action='store_true', help='Compare Race startup rules and car state')
+    parser.add_argument('--race-starts', type=int, help='Require this many matched Race starts')
     parser.add_argument('--engine-class', type=int, choices=(0, 1, 2), help='Require this engine in all race samples')
     args = parser.parse_args()
+    if args.race_starts is not None:
+        if args.race_starts < 1:
+            parser.error('Require at least one Race start')
+        args.require_race_setup = True
     if not 0 <= args.start < args.first <= args.last <= 50000 or args.last - args.first >= 725:
         parser.error('Use an ordered replay window of at most 725 fields')
     if args.audio_from is not None and not max(args.start + 1, args.last - 649) <= args.audio_from <= args.last:
@@ -92,8 +97,11 @@ def main():
             raise RuntimeError('Reference replay did not observe the live sound bank')
         if args.require_projection and not any(name.startswith('projection-') for name in hashes[0]):
             raise RuntimeError('Reference replay did not observe the live projection table')
-        if args.require_race_setup and not any(name.startswith('race-setup-') for name in hashes[0]):
-            raise RuntimeError('Reference replay did not observe Race initialization')
+        if args.require_race_setup:
+            starts = sorted(int(Path(name).stem.split('-')[-1]) for name in hashes[0] if name.startswith('race-setup-'))
+            if not starts or (args.race_starts is not None and len(starts) != args.race_starts):
+                raise RuntimeError(f'Unexpected Race starts in the reference replay: {starts}')
+            report['race_setup_fields'] = starts
         if args.engine_class is not None:
             telemetry = tuple(folders[0].glob('race-*.json'))
             if not telemetry or any(json.loads(p.read_bytes())['engine_class'] != args.engine_class
