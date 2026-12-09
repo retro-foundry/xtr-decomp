@@ -3,7 +3,6 @@
 #include "frontend_init_contract.hpp"
 #include "frontend_services.hpp"
 #include "race_match_control.h"
-#include "track_picker.h"
 #include "lap_record.h"
 #include "race_driving.h"
 #include "race_driver_notice.h"
@@ -47,7 +46,7 @@
 #include "menu_text_abi.hpp"
 #include "menu_driver_abi.hpp"
 #include "menu_competition_abi.hpp"
-#include "menu_preview.h"
+#include "course_menu.h"
 #include "menu_panels.h"
 #include "season_flow.h"
 #include "startup_catalog.h"
@@ -822,89 +821,23 @@ private:
         static_cast<Frontend*>(context)->print_preview_line(line);
     }
 
-    void show_course_layout() {
-        xtr_preview_layout_name(menu_memory());
-        const bool loaded = art_.preview_layout(services_->track_resource_name(XTR_PREVIEW_LAYOUT_NAME));
-        runtime_.write8(0x877b76, loaded ? 0xff : 0);
-    }
-
-    void print_preview_record() {
-        const auto memory = menu_memory();
-        XtrPreviewRecord lap;
-        if (!xtr_preview_lap_record(memory, &lap, paint_preview_line, this)) {
-            cpu_.a[0] = 0x8785f2;
-            sem::logic_flags16(cpu_, 0);
-            return;
-        }
-        cpu_.a[4] = lap.record;
-        cpu_.d[4] = lap.minutes;
-    }
-
-    void open_preview_course() {
-        const bool retried = xtr_preview_open_course(menu_memory(), [](void* context, u32 course) {
-            auto& self = *static_cast<Frontend*>(context);
-            self.cpu_.a[0] = course;
-            self.cpu_.d[0] = 10;
-            self.cpu_.d[1] = 0;
-            self.cpu_.a[6] = self.runtime_.read32(0x8785d0);
-            self.call(self.cpu_.a[6] - 0x1e);
-            return self.cpu_.d[0];
-        }, this);
-        // The bundled-CD branch of the settled callback only tested the clear media flag.
-        if (retried) sem::logic_flags<8>(cpu_, 0);
-        call(0x86c674);
-    }
-
-    void open_course_preview() {
-        const auto memory = menu_memory();
-        xtr_preview_world_name(memory);
-        if (runtime_.read8(0x87863c)) {
-            // Original link services are outside the hosted single-machine routes.
-            call(0x86d6fe);
-            call(0x86d8c4);
-        }
-        art_.background(xtr::FrontendArt::Scene::TrackPreview);
-        awaiting_menu_confirm_release_ |= (runtime_.read32(0x878b32) & 16) != 0;
-        const bool world = art_.preview_world(services_->track_resource_name(XTR_PREVIEW_WORLD_NAME));
-        call(0x86c674);
-        XtrPreviewLine lines[2];
-        for (unsigned i = 0, count = xtr_preview_header(memory, lines); i < count; ++i)
-            print_preview_line(lines[i]);
-        print_preview_record();
-        xtr_preview_activate(memory, world);
-        for (unsigned i = 0, count = xtr_preview_missing_graphics(memory, lines); i < count; ++i)
-            print_preview_line(lines[i]);
-        open_preview_course();
-    }
-
-    void close_course_preview() {
-        xtr_preview_leave(menu_memory());
-        sem::logic_flags32(cpu_, 0);
-        call(0x86c674);
-    }
-
-    void tick_course_preview() {
-        if (runtime_.read8(XTR_PREVIEW_FINISHED)) {
-            close_course_preview();
-            return;
-        }
-        const auto descriptor = runtime_.read32(XTR_PREVIEW_COURSE_DESCRIPTOR);
-        XtrPreviewLine lines[3];
-        for (unsigned i = 0, count = xtr_preview_prompt(descriptor != 0, lines); i < count; ++i)
-            print_preview_line(lines[i]);
-        const auto poll = xtr_preview_poll(menu_memory());
-        if (poll == XTR_PREVIEW_CANCEL) {
-            if (descriptor) {
-                cpu_.a[0] = descriptor;
-                cpu_.a[6] = runtime_.read32(0x8785d0);
-                call(cpu_.a[6] - 0x24);
-            }
-            call(0x86c674);
-        } else if (poll == XTR_PREVIEW_LAYOUT) {
-            show_course_layout();
-        }
-        cpu_.d[0] = descriptor ? 0 : 1;
-        sem::logic_flags32(cpu_, cpu_.d[0]);
+    XtrCourseMenuHost course_menu_host() {
+        return {menu_memory(), this,
+            [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); },
+            [](void* context, bool picker) {
+                static_cast<Frontend*>(context)->art_.background(
+                    picker ? xtr::FrontendArt::Scene::TrackPicker : xtr::FrontendArt::Scene::TrackPreview);
+            },
+            [](void* context, bool layout, u32 filename) {
+                auto& front = *static_cast<Frontend*>(context);
+                const auto asset = front.services_->track_resource_name(filename);
+                return layout ? front.art_.preview_layout(asset) : front.art_.preview_world(asset);
+            },
+            paint_preview_line,
+            [](void* context, unsigned ch, unsigned col, unsigned row, unsigned style) {
+                return static_cast<Frontend*>(context)->art_.glyph(ch, col, row, style);
+            },
+        };
     }
 
     void center_menu_rows() {
@@ -1111,7 +1044,7 @@ private:
     bool tick_boundary() const noexcept {
         // The driver and preview callbacks originally wait in tight loops
         // while a physical VBlank interrupt refreshes their control words.
-        return exited() || cpu_.pc == dispatcher || xtr::driver_menu_yield(cpu_.pc) || cpu_.pc == 0x87070c ||
+        return exited() || cpu_.pc == dispatcher || xtr::driver_menu_yield(cpu_.pc) || cpu_.pc == XTR_COURSE_PREVIEW_WAIT ||
                xtr_menu_panel_waiting(cpu_.pc) ||
                cpu_.pc == 0x8742b2 || // Race launch error acknowledgement.
                (race_started_ && cpu_.pc == xtr::frontend_race_start_stop);
@@ -1762,92 +1695,6 @@ private:
         }
     }
 
-    void redraw_track_picker() {
-        xtr_track_picker_name(menu_memory(), paint_preview_line, this);
-        if (!art_.glyph('<', 3, 3, 2) || !art_.glyph('>', 28, 3, 2))
-            throw FatalError{"invalid track picker arrow", XTR_PICKER_SELECTED};
-        print_preview_record();
-    }
-
-    void open_track_picker() {
-        const auto query = xtr_track_picker_query(menu_memory());
-        cpu_.d[0] = XTR_PICKER_ENTRY_BYTES;
-        cpu_.d[1] = query.kind;
-        cpu_.d[2] = query.rule;
-        cpu_.d[3] = query.filter;
-        cpu_.a[0] = XTR_PICKER_CATALOGUE;
-        cpu_.a[1] = XTR_PICKER_CATALOGUE_SCRATCH;
-        call(0x9fb1ba);
-        const auto count = static_cast<u16>(cpu_.d[0]);
-        xtr_track_picker_loaded(menu_memory(), count);
-        if (!count) {
-            call(0x86c674);
-            return;
-        }
-
-        art_.background(xtr::FrontendArt::Scene::TrackPicker);
-        call(0x86c674);
-        xtr_track_picker_header(paint_preview_line, this);
-        redraw_track_picker();
-        xtr_track_picker_activate(menu_memory());
-        sem::logic_flags32(cpu_, 0xe854);
-    }
-
-    void close_track_picker() {
-        xtr_track_picker_finish(menu_memory());
-        cpu_.a[0] = 0x8785f2;
-        if (runtime_.read8(0x87863c)) call(0x86e12c); // Original link service.
-        xtr_preview_leave(menu_memory());
-        sem::logic_flags32(cpu_, 0);
-        call(0x86c674);
-    }
-
-    void tick_track_picker() {
-        XtrTrackPicker picker{runtime_.read16(XTR_PICKER_SELECTED), runtime_.read16(XTR_PICKER_COUNT),
-                              runtime_.read16(XTR_PICKER_INPUT_COOLDOWN), runtime_.read32(0x878b32),
-                              runtime_.read32(0x878b36)};
-        const auto old_selection = picker.selected;
-        sem::logic_flags16(cpu_, picker.cooldown);
-        const auto action = xtr_track_picker_tick(&picker);
-        if (action == XTR_PICKER_LOCKED) return;
-
-        cpu_.d[0] = picker.primary;
-        sem::logic_flags32(cpu_, cpu_.d[0]);
-        if (action == XTR_PICKER_INFO) {
-            cpu_.z = false;
-            show_course_layout();
-            return;
-        }
-        if (action == XTR_PICKER_NONE || action == XTR_PICKER_CONFIRM_SECONDARY) {
-            cpu_.d[0] = picker.secondary;
-            sem::logic_flags32(cpu_, cpu_.d[0]);
-            if (action == XTR_PICKER_NONE) {
-                cpu_.z = true;
-                return;
-            }
-        }
-        runtime_.write16(XTR_PICKER_INPUT_COOLDOWN, picker.cooldown);
-        sem::logic_flags16(cpu_, picker.cooldown);
-        if (action == XTR_PICKER_CANCEL)
-            runtime_.write8(0x87856a, 0xff);
-        if (action == XTR_PICKER_CANCEL || action == XTR_PICKER_CONFIRM_PRIMARY ||
-            action == XTR_PICKER_CONFIRM_SECONDARY) {
-            runtime_.write8(XTR_PICKER_DONE, 0xff);
-            return;
-        }
-        // Match the old input callback's word register and flag effects.
-        if (action == XTR_PICKER_WRAP_LEFT || action == XTR_PICKER_RIGHT || action == XTR_PICKER_WRAP_RIGHT) {
-            const auto last = sem::sub<16>(cpu_, picker.count, 1);
-            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | last;
-            if (action != XTR_PICKER_WRAP_LEFT) sem::cmp16(cpu_, last, old_selection);
-        }
-        if (action == XTR_PICKER_LEFT) sem::sub<16>(cpu_, old_selection, 1);
-        else if (action == XTR_PICKER_RIGHT) sem::add<16>(cpu_, old_selection, 1);
-        else sem::logic_flags16(cpu_, picker.selected);
-        runtime_.write16(XTR_PICKER_SELECTED, picker.selected);
-        redraw_track_picker();
-    }
-
     XtrRaceProgress race_progress() {
         return {race_effect_memory(), &cpu_,
                 [](void* ctx, u32 target) { static_cast<Frontend*>(ctx)->call(target); },
@@ -2282,14 +2129,6 @@ private:
             if (!xtr::run_competition(runtime_, cpu_, menu_memory()))
                 throw FatalError{"invalid competition sequence", cpu_.pc};
             return true;
-        case 0x870ee6: open_track_picker(); break;
-        case 0x871018: close_track_picker(); break;
-        case 0x87109e:
-            if (runtime_.read8(XTR_PICKER_DONE)) close_track_picker();
-            else tick_track_picker();
-            break;
-        case 0x8710ae: tick_track_picker(); break;
-        case 0x87118c: redraw_track_picker(); break;
         case xtr::driver_open_entry:
             call(0x86c65a);
             art_.background(xtr::FrontendArt::Scene::Driver);
@@ -2319,21 +2158,14 @@ private:
             if (!xtr::run_driver_menu(runtime_, cpu_, menu_memory()))
                 throw FatalError{"invalid original driver selection", XTR_DRIVER_SELECTED};
             return true;
-        case 0x870708:
-            open_course_preview();
-            cpu_.pc = 0x87070c;
+        case XTR_COURSE_PREVIEW_BEGIN: case XTR_COURSE_PREVIEW_WAIT:
+        case 0x870932: case 0x870a2a: case 0x870a6e: case 0x871216:
+        case 0x870ee6: case 0x871018: case 0x87109e: case 0x8710ae: case 0x87118c: {
+            const auto host = course_menu_host();
+            const auto fault = xtr_course_menu_step(&cpu_, &host, &awaiting_menu_confirm_release_);
+            if (fault.reason) throw FatalError{fault.reason, fault.address};
             return true;
-        case 0x87070c:
-            tick_course_preview();
-            if (runtime_.read8(XTR_PREVIEW_FINISHED)) {
-                close_course_preview();
-                cpu_.pc = pop_data32(runtime_, cpu_);
-            }
-            return true;
-        case 0x870932: open_course_preview(); break;
-        case 0x870a2a: close_course_preview(); break;
-        case 0x870a6e: tick_course_preview(); break;
-        case 0x871216: print_preview_record(); break;
+        }
         case 0x8dce40:
         case 0x90fb24:
             start_race_lifecycle();

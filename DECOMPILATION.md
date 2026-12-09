@@ -914,6 +914,13 @@ bonus introduction.
 
 ## Single Race and the shared launch flow
 
+`src/course_menu.c` now handles the live picker and preview, including
+wrapping, Help layouts, lap-record text, course-open retry and Cancel.
+The SDL host provides art drawing and the existing course and catalogue
+services. The original preview oracle tests the C callbacks directly,
+including both input lanes and the failure/retry paths. The settled
+layout panel matched all 25,600 pixels at each of 15 original samples.
+
 `src/single_opponents.c` replaces the course-name scan at `$885f62`.
 Single Race uses the first matching Cup round's computer driver presets.
 Unlisted courses and linked sessions use the original default table.

@@ -1,4 +1,5 @@
 #include "blocks.hpp"
+#include "course_menu.h"
 #include "menu_preview.h"
 #include "program_image.hpp"
 #include "track_picker.h"
@@ -39,6 +40,7 @@ struct Fixture {
     bool drew_layout = false, released = false;
     std::array<u32, 2> course_results{};
     unsigned course_opens = 0;
+    XtrCallbackState catalogue_request{};
 
     Fixture(const xtr::ProgramImage& image, bool original) {
         ram.set_strict_unmapped(true);
@@ -73,6 +75,44 @@ struct Fixture {
         if (course_opens)
             check(ram.peek32(XTR_PREVIEW_COURSE_DESCRIPTOR) == 0, "First failure was not published before retry");
         return course_results[course_opens++];
+    }
+
+    XtrCallbackState run_menu(u32 entry) {
+        XtrCallbackState frame{};
+        frame.pc = entry;
+        frame.a[7] = 0x15000 - 4;
+        ram.write32(frame.a[7], stop);
+        struct Context { Fixture& fixture; XtrCallbackState& frame; } context{*this, frame};
+        const XtrCourseMenuHost host{memory, &context, [](void* raw, u32 target) {
+            auto& ctx = *static_cast<Context*>(raw);
+            auto& f = ctx.frame;
+            switch (target) {
+            case 0x86c674: break;
+            case 0x9fb1ba:
+                ctx.fixture.catalogue_request = f;
+                f.d[0] = 0; // Record catalogue arguments without painting the empty fixture.
+                break;
+            case library - 0x1e:
+                check(f.d[0] == 10 && f.d[1] == 0 && f.a[6] == library, "Wrong C course open arguments");
+                f.d[0] = ctx.fixture.open_course(f.a[0]);
+                break;
+            case library - 0x24: ctx.fixture.released = true; break;
+            default: check(false, "Unexpected C course menu host call"); break;
+            }
+        }, [](void*, bool) {},
+        [](void* raw, bool is_layout, u32 name) {
+            check(name == (is_layout ? XTR_PREVIEW_LAYOUT_NAME : XTR_PREVIEW_WORLD_NAME), "Wrong preview asset name slot");
+            if (is_layout) static_cast<Context*>(raw)->fixture.drew_layout = true;
+            return true;
+        },
+        [](void* raw, XtrPreviewLine line) {
+            static_cast<Context*>(raw)->fixture.collect(line.text, line.column, line.row, line.style);
+        }, [](void*, unsigned, unsigned, unsigned, unsigned) {return true;}};
+        bool awaiting = false;
+        const auto fault = xtr_course_menu_step(&frame, &host, &awaiting);
+        check(!fault.reason, "C course menu step failed");
+        check(frame.pc == stop && frame.a[7] == 0x15000, "C course menu did not unwind its callback");
+        return frame;
     }
 
     M68kState run(u32 pc, u32 end, u32 d0 = 0) {
@@ -166,11 +206,12 @@ void verify_layout_and_picker(Fixture& a, Fixture& b) {
                     f->ram.write16(0x877c34, 0x3a88);
                 }
                 const auto cpu = a.run(0x870ee6, 0x870f3a);
-                const auto query = xtr_track_picker_query(b.memory);
-                check(cpu.d[0] == XTR_PICKER_ENTRY_BYTES && cpu.a[0] == XTR_PICKER_CATALOGUE &&
-                      cpu.a[1] == XTR_PICKER_CATALOGUE_SCRATCH &&
-                      static_cast<u16>(cpu.d[1]) == query.kind && static_cast<u8>(cpu.d[2]) == query.rule &&
-                      static_cast<u16>(cpu.d[3]) == query.filter, "Picker catalogue arguments differ");
+                b.run_menu(0x870ee6);
+                const auto& query = b.catalogue_request;
+                check(cpu.d[0] == query.d[0] && cpu.a[0] == query.a[0] && cpu.a[1] == query.a[1] &&
+                      static_cast<u16>(cpu.d[1]) == static_cast<u16>(query.d[1]) &&
+                      static_cast<u8>(cpu.d[2]) == static_cast<u8>(query.d[2]) &&
+                      static_cast<u16>(cpu.d[3]) == static_cast<u16>(query.d[3]), "Picker catalogue arguments differ");
                 compare(a, b, XTR_PICKER_SELECTED, 2);
                 compare(a, b, 0x877c36, 2);
                 ++queries;
@@ -200,7 +241,7 @@ void verify_layout_and_picker(Fixture& a, Fixture& b) {
                 f->ram.write8(XTR_PREVIEW_CANCELLED, cancelled ? 0xff : 0);
             }
             a.run(0x871018, 0x871058);
-            xtr_track_picker_finish(b.memory);
+            b.run_menu(0x871018);
             compare(a, b, XTR_PREVIEW_COURSE, 6);
             compare(a, b, 0x876894, 2);
             compare(a, b, 0x8768c7, 1);
@@ -211,11 +252,6 @@ void verify_layout_and_picker(Fixture& a, Fixture& b) {
 }
 
 void verify_record(Fixture& a, Fixture& b) {
-    const auto paint = [](void* p, XtrPreviewLine line) {
-        auto& fixture = *static_cast<Fixture*>(p);
-        check(!line.centered, "Unexpected centered record row");
-        fixture.collect(line.text, line.column, line.row, line.style);
-    };
     unsigned count = 0;
     for (const bool deathmatch : {false, true})
         for (const unsigned rank : {0u, 1u, 255u})
@@ -236,11 +272,10 @@ void verify_record(Fixture& a, Fixture& b) {
                         f->lines.clear();
                     }
                     const auto orig = a.run(0x871216, stop);
-                    XtrPreviewRecord rec{};
-                    const bool drawn = xtr_preview_lap_record(b.memory, &rec, paint, &b);
-                    check(drawn != deathmatch, "Deathmatch must not render a lap record");
-                    if (drawn)
-                        check(orig.a[4] == rec.record && orig.d[4] == rec.minutes, "Lap record address/minutes differ");
+                    const auto port = b.run_menu(0x871216);
+                    if (!deathmatch)
+                        check(orig.a[4] == port.a[4] && orig.d[4] == port.d[4], "Lap record address/minutes differ");
+                    else check(b.lines.empty(), "Deathmatch must not render a lap record");
                     check(a.lines == b.lines, "Lap record glyph lines differ");
                     compare(a, b, current, 4);
                     compare(a, b, mode + 0x3c, 2);
@@ -253,6 +288,8 @@ void verify_record(Fixture& a, Fixture& b) {
 
 void verify_poll(Fixture& a, Fixture& b) {
     unsigned count = 0;
+    b.text(course, "Road_Circuit_1");
+    b.text(XTR_PREVIEW_LAYOUT_NAME, "Layouts/");
     for (const bool course_ready : {false, true})
         for (const u16 cooldown : {0, 3, 0xffff})
             for (const u32 p : {0, 4, 16, 32, 48, 1024, 1072})
@@ -265,11 +302,13 @@ void verify_poll(Fixture& a, Fixture& b) {
                         f->ram.write32(primary, p);
                         f->ram.write32(secondary, s);
                         f->drew_layout = f->released = false;
+                        f->lines.clear();
                     }
                     a.run(0x870b0a, stop);
-                    const auto poll = xtr_preview_poll(b.memory);
-                    check(a.drew_layout == (poll == XTR_PREVIEW_LAYOUT), "Help handoff differs");
-                    check(a.released == (course_ready && poll == XTR_PREVIEW_CANCEL), "Cancel handoff differs");
+                    const auto port = b.run_menu(0x870a6e);
+                    check(a.drew_layout == b.drew_layout, "Help handoff differs");
+                    check(a.released == b.released, "Cancel handoff differs");
+                    check(port.d[0] == !course_ready, "Wrong C preview descriptor flag");
                     compare(a, b, XTR_PREVIEW_FINISHED, 1);
                     compare(a, b, XTR_PREVIEW_CANCELLED, 1);
                     compare(a, b, wait, 2);
@@ -287,12 +326,12 @@ void verify_course_open(Fixture& a, Fixture& b) {
             f->ram.write8(0x87645e, 0); // Bundled CD, no removable-media requester.
             f->ram.write8(XTR_PREVIEW_CANCELLED, 0);
             f->ram.write32(XTR_PREVIEW_COURSE_DESCRIPTOR, 0xffffffff);
+            f->ram.write16(mode, 4);
+            f->lines.clear();
         }
         a.run(0x870b9e, stop);
-        const bool retried = xtr_preview_open_course(b.memory, [](void* context, u32 address) {
-            return static_cast<Fixture*>(context)->open_course(address);
-        }, &b);
-        check(a.course_opens == b.course_opens && a.course_opens == (retried ? 2u : 1u),
+        b.run_menu(0x870932);
+        check(a.course_opens == b.course_opens && a.course_opens == (results[0] == 0 ? 2u : 1u),
               "Course retry count differs");
         compare(a, b, XTR_PREVIEW_COURSE_DESCRIPTOR, 4);
         compare(a, b, XTR_PREVIEW_CANCELLED, 1);
