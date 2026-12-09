@@ -81,6 +81,12 @@ spans = [
 entries = [0x86e3b4, 0x86f6be, 0x87b546, 0x87b55c, 0x87b570, 0x87b5ac]
 
 [[lift]]
+name = "FrontEnd menu text and button overlays drawn directly from indexed art"
+source = "src/menu_art.c"
+spans = [{start = 0x86f118, end = 0x86f2d6}, {start = 0x87b5ce, end = 0x87b70c}]
+entries = [0x86f118, 0x87b5ce, 0x87b6e2]
+
+[[lift]]
 name = "Driver menu setup, selection, confirmation and computer roster"
 source = "src/menu_driver.c"
 spans = [{start = 0x86e68e, end = 0x86e73e}, {start = 0x86e756, end = 0x86e798},
@@ -731,3 +737,10 @@ spans = [
     {start = 0x91fc54, end = 0x91fcf0},
 ]
 entries = [0x8dce40, 0x8dd8b6, 0x90fb24, 0x90fb6c, 0x91fc54]
+
+[[lift]]
+name = "Race display handoff marker and keyboard reset without custom-chip or interrupt-vector services"
+source = "src/race_lifecycle.c"
+spans = [{start = 0x8dda60, end = 0x8ddbe6}, {start = 0x91e9c8, end = 0x91ec48},
+         {start = 0x91ec92, end = 0x91ed96}, {start = 0x91edd8, end = 0x91ef36}]
+entries = []

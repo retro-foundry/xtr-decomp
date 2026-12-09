@@ -1216,6 +1216,30 @@ All 63 tests passed. Solo Cup, Season and Single Race matched 1,558
 consecutive replay fields with matching PCM and sampled race state.
 The main fragment is down to 1,170 translated entries.
 
+## Menu artwork and Race display handoff
+
+The C menu overlay draws the authored font styles and five button
+slots directly into the SDL image. It retains the original glyph
+mapping, transparent pixels, and mutually exclusive button highlight.
+The original menu glyph writer and blitter setup are no longer linked.
+
+The Race art initializer now releases and reacquires its display
+marker through a native handoff. It preserves the signed ownership
+test and clears pending keys only when taking ownership from zero.
+The Amiga beam waits, DMA changes, and exception-vector save,
+replacement and restore are not needed by SDL and are no longer
+included as translated blocks.
+
+The startup oracle matched the art aliases, final ABI, keyboard state,
+and ownership transitions against the original instruction paths
+with only the existing hardware bypasses. Road Circuit 1 and Kiwi
+Space Port 1 again matched all 81,920 original indices on the first
+published race frame. The title, menu, Single Race, Season and Tortoise
+windows matched 2,808 SDL replay fields, including PCM, with no
+differences. Two-, three-, and four-player Single Race starts and the
+two-player Death Match restart passed. The fragment fell from 1,170
+to 722 translated entries.
+
 ## Still translated
 
 Parts of the FrontEnd, Race services, and legacy display paths

@@ -198,6 +198,7 @@ void verify_cold_setup(Fixture& original, Fixture& native) {
         for (u32 i = 0; i < size; ++i) f.ram.write8(address + i, static_cast<u8>(0x55 + i * 19 + seed));
     };
     unsigned count = 0;
+    constexpr u16 ownership[] = {0, 1, 0x8000, 0x7fff, 0xffff, 1};
     for (const u32 free : {0u, 0x2edffu, 0x2ee00u, 0x2ee01u, 0x158212u, 0xff321232u}) {
         for (auto* f : {&original, &native}) {
             f->ram.write32(4, exec);
@@ -223,26 +224,42 @@ void verify_cold_setup(Fixture& original, Fixture& native) {
         b = native.initialize_cpu(count);
         a.pc = b.pc = xtr::race_art_setup_entry;
         std::vector<u32> old_calls, new_calls;
-        const auto service = [free](M68kState& cpu, u32 call, std::vector<u32>& seen) {
+        for (auto* f : {&original, &native}) {
+            f->ram.write16(0x8dce9a, ownership[count]);
+            fill(*f, 0x8dd8d6, 18, count);
+        }
+        const auto query = [free](M68kState& cpu, u32 call, std::vector<u32>& seen) {
+            check(call == exec - 0xd8 && cpu.a[6] == exec && cpu.d[1] == 0x20004,
+                  "Wrong fast-memory query");
             seen.push_back(call);
-            if (call == exec - 0xd8) {
-                check(cpu.a[6] == exec && cpu.d[1] == 0x20004, "Wrong fast-memory query");
-                cpu.d[0] = free;
-                sem::logic_flags32(cpu, free);
-            }
+            cpu.d[0] = free;
+            sem::logic_flags32(cpu, free);
+        };
+        const auto clear = [](Fixture& f, M68kState& cpu) {
+            for (u32 i = 0; i < 18; ++i) f.ram.write8(0x8dd8d6 + i, 0);
+            sem::logic_flags32(cpu, 0);
         };
         for (unsigned i = 0; i < 512 && a.pc != stop; ++i) {
-            if (a.pc == 0x8dda60 || a.pc == 0x8ddb00 || a.pc == exec - 0xd8) {
-                service(a, a.pc, old_calls);
+            if (a.pc == 0x8dda60 || a.pc == 0x8ddb00) old_calls.push_back(a.pc);
+            // Bypass only the hardware transaction in the former SDL build.
+            // The original instructions still own the test, write and return.
+            if (a.pc == 0x8dda80) a.pc = 0x8ddafa;
+            else if (a.pc == 0x8ddb16) a.pc = 0x8ddbda;
+            else if (a.pc == exec - 0xd8) {
+                query(a, a.pc, old_calls);
                 a.pc = original.runtime.pop32(a);
             } else original.runtime.step_block(a);
         }
         check(a.pc == stop, "Original Race art setup did not return");
-        xtr::bind_race_art(b, native.memory, exec, [&](u32 pc) { service(b, pc, new_calls); });
+        xtr::bind_race_art(b, native.memory, exec, [&](bool resume) {
+            new_calls.push_back(resume ? 0x8ddb00 : 0x8dda60);
+            xtr::handoff_race_display(native.runtime, b, resume, [&] { clear(native, b); });
+        }, [&](u32 pc) { query(b, pc, new_calls); });
         b.pc = native.runtime.pop32(b);
         check(old_calls == new_calls, "Race art service order differs");
         compare_cpu(a, b, "Race art");
-        for (const auto [address, size] : {std::pair{0x8e1400u, 0x2dau}, {0x900f34u, 96u}, {0x905370u, 40u}})
+        for (const auto [address, size] : {std::pair{0x8e1400u, 0x2dau}, {0x900f34u, 96u}, {0x905370u, 40u},
+                  {0x8dce9au, 2u}, {0x8dd8d6u, 18u}})
             compare_bytes(original, native, sample, address, size);
         ++count;
     }

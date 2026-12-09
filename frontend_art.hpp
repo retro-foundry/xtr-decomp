@@ -2,6 +2,7 @@
 
 #include "chunky.hpp"
 #include "frontend_driver.hpp"
+#include "menu_art.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -27,6 +28,7 @@ inline DriverArt::DriverArt(const std::filesystem::path& directory) {
 }
 
 class FrontendArt {
+    static_assert(width == XTR_MENU_WIDTH && screen_height == XTR_MENU_HEIGHT);
     template <std::size_t N> using Indices = std::array<std::uint8_t, N>;
     static void load_palette(const std::filesystem::path& path, Palette& palette) {
         Indices<256 * 3> rgb;
@@ -64,13 +66,12 @@ public:
 
     void background(Scene scene) noexcept {
         scene_ = scene;
-        modes_ = {};
+        overlay_ = {};
         has_world_ = false;
         has_layout_ = false;
         last_layout_ready_ = false;
         last_layout_.clear();
         clear_control_icon();
-        clear_text();
     }
 
     Scene scene() const noexcept { return scene_; }
@@ -91,7 +92,7 @@ public:
         return last_layout_ready_;
     }
 
-    void clear_text() noexcept { text_ = {}; }
+    void clear_text() noexcept { xtr_menu_clear_text(&overlay_); }
 
     void control_icon(unsigned image) {
         if (image >= 4) throw std::runtime_error("Invalid original controller diagram");
@@ -153,20 +154,11 @@ public:
     }
 
     bool glyph(unsigned character, unsigned col, unsigned row, unsigned style) noexcept {
-        if (character >= 'a' && character <= 'z') character -= 'a' - 'A';
-        if (character == '_') character = ' ';
-        if (col >= 32 || row >= 32 || style >= 5 || character < 32 || character >= 112)
-            return false;
-        text_[row * 32 + col] = {static_cast<std::uint8_t>(character - 32),
-                                 static_cast<std::uint8_t>(style)};
-        return true;
+        return xtr_menu_put_glyph(&overlay_, character, col, row, style);
     }
 
     bool buttons(unsigned selected, unsigned mode) noexcept {
-        if (selected >= modes_.size() || mode >= 3) return false;
-        modes_ = {};
-        modes_[selected] = mode;
-        return true;
+        return xtr_menu_select_button(&overlay_, selected, mode);
     }
 
     void compose(Screen& screen, const DriverGrid& grid) const noexcept {
@@ -204,29 +196,9 @@ public:
                 for (unsigned x = 0; x < 160; ++x)
                     screen[(y + 60) * width + x + 80] = preview_.palette[preview_layout_[y * 160 + x]];
         }
-        const auto button = [&](const std::uint8_t* art, unsigned left, unsigned top,
-                                unsigned h, unsigned slot, unsigned index, unsigned count) {
-            const auto* pixels = art + (modes_[slot] * count + index) * h * 64;
-            const auto* mask = art + count * 3 * h * 64;
-            for (unsigned y = 0; y < h; ++y)
-                for (unsigned x = 0; x < 64; ++x)
-                    if (mask[y * 64 + x])
-                        screen[(top + y) * width + left + x] = backdrop.palette[pixels[y * 64 + x]];
-        };
-        if (scene_ == Scene::Menu) {
-            for (unsigned i = 0; i < 3; ++i) button(buttons_.data(), 32 + i * 96, 4, 45, i, i, 3);
-            for (unsigned i = 0; i < 2; ++i) button(small_buttons_.data(), 32 + i * 192, 221, 31, i + 3, i, 2);
-        }
-        for (unsigned row = 0; row < 32; ++row)
-            for (unsigned col = 0; col < 32; ++col) {
-                const auto cell = text_[row * 32 + col];
-                if (!cell.character) continue;
-                const auto* glyph = font_.data() + (cell.style * 80 + cell.character) * 64;
-                for (unsigned y = 0; y < 8; ++y)
-                    for (unsigned x = 0; x < 8; ++x)
-                        if (const unsigned index = glyph[y * 8 + x])
-                            screen[(row * 8 + y) * width + 32 + col * 8 + x] = palette[240 + index];
-            }
+        if (scene_ == Scene::Menu)
+            xtr_menu_draw_buttons(&overlay_, screen.data(), buttons_.data(), small_buttons_.data(), backdrop.palette.data());
+        xtr_menu_draw_text(&overlay_, screen.data(), font_.data(), palette.data());
     }
 
 private:
@@ -258,7 +230,6 @@ private:
         return true;
     }
 
-    struct Cell { std::uint8_t character{}, style{}; };
     std::filesystem::path directory_;
     DriverArt driver_art_;
     Background title_, menu_, driver_, preview_, award_, bonus_;
@@ -278,14 +249,13 @@ private:
     bool bonus_loaded_ = false;
     unsigned place_ = 0;
     unsigned season_driver_ = 0;
-    Indices<5 * 80 * 64> font_;
-    Indices<10 * 45 * 64> buttons_;
-    Indices<7 * 31 * 64> small_buttons_;
+    Indices<XTR_MENU_FONT_BYTES> font_;
+    Indices<XTR_MENU_BUTTON_ART_BYTES> buttons_;
+    Indices<XTR_MENU_SMALL_BUTTON_ART_BYTES> small_buttons_;
     Indices<4 * 32 * 24> controls_;
     bool controls_loaded_ = false;
     unsigned controls_icon_ = 0;
-    std::array<Cell, 32 * 32> text_{};
-    std::array<unsigned, 5> modes_{};
+    XtrMenuOverlay overlay_{};
     Scene scene_ = Scene::Title;
 };
 }

@@ -24,6 +24,7 @@ typedef struct {
 
 bool xtr_race_enter(const XtrRaceLifecycle *race);
 void xtr_race_leave(const XtrRaceLifecycle *race);
+uint16_t xtr_race_display_handoff(uint16_t ownership, bool resume);
 void xtr_race_legacy_plane_addresses(uint32_t base, uint32_t addresses[XTR_RACE_LEGACY_PLANES]);
 
 #ifdef __cplusplus

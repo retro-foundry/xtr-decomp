@@ -5262,8 +5262,6 @@ private:
             clear_race_keyboard();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;
-        case 0x8dda80: cpu_.pc = 0x8ddafa; return true;
-        case 0x8ddb16: cpu_.pc = 0x8ddbda; return true;
         case 0x8ddd7e:
             allocate_registered_race_block(cpu_.d[2], runtime_.read32(0x8dd23c));
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
@@ -5287,6 +5285,10 @@ private:
             return true;
         case xtr::race_art_setup_entry:
             xtr::bind_race_art(cpu_, race_effect_memory(), runtime_.read32(4),
+                               [&](bool resume) {
+                                   xtr::handoff_race_display(runtime_, cpu_, resume,
+                                                             [&] { clear_race_keyboard(); });
+                               },
                                [&](u32 entry) { call(entry); });
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
             return true;

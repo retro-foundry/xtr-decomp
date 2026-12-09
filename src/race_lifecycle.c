@@ -27,6 +27,16 @@ void xtr_race_leave(const XtrRaceLifecycle *race)
     race->leave_display(context);
 }
 
+uint16_t xtr_race_display_handoff(uint16_t ownership, bool resume)
+{
+    /* $8dda60 releases positive ownership, $8ddb00 reacquires from zero.
+     * A negative marker is left alone in both directions. SDL has no
+     * raster interrupt, exception vector or DMA ownership to transfer. */
+    if (resume)
+        return ownership == 0 ? 1 : ownership;
+    return ownership < 0x8000u ? 0 : ownership;
+}
+
 void xtr_race_legacy_plane_addresses(uint32_t base, uint32_t addresses[XTR_RACE_LEGACY_PLANES])
 {
     /* $90fc22: the translated display lists still carry these offsets.

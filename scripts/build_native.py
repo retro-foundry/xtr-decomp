@@ -65,7 +65,8 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x873d1c, 0x873f54), (0x87b546, 0x87b5b6), (0x87b7c8, 0x87b802),
               (0x884428, 0x8844de), (0x8845f8, 0x8856c8), (0x88593a, 0x885940), (0x8859e4, 0x885f62),
               (0x8862fa, 0x886402), (0x886468, 0x886d08),
-              (0x8ddbe6, 0x8ddc18), (0x8ddd3c, 0x8ddd7e), (0x911a8a, 0x911e86), (0x911f52, 0x911fca),
+              (0x8dd8b6, 0x8dd8d6), (0x8dda60, 0x8ddc18), (0x8ddd3c, 0x8ddd7e),
+              (0x911a8a, 0x911e86), (0x911f52, 0x911fca),
               (0x912816, 0x912952), (0x9134a0, 0x913548), (0x913e20, 0x913e94), (0x913f36, 0x913fac),
               (0x9141ae, 0x9149aa), (0x914a1e, 0x91520c),
               (0x915210, 0x9152a4),
@@ -153,7 +154,7 @@ def build_native(args):
         options.append(f'-DSDL3_DIR={args.sdl3_dir.resolve()}')
     run('cmake', '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *compilers, *options)
     tests = ['xtr_launch_input_test', 'xtr_race_clock_test', 'xtr_lap_record_test',
-             'xtr_track_picker_test', 'xtr_cup_grid_test', 'xtr_cup_flow_test',
+             'xtr_track_picker_test', 'xtr_cup_grid_test', 'xtr_cup_flow_test', 'xtr_menu_art_test',
              'xtr_single_opponents_test', 'xtr_menu_race_test', 'xtr_track_chunks_test',
              'xtr_race_sfx_test', 'xtr_race_sound_transport_test', 'xtr_tracker_test', 'xtr_race_steering_test',
              'xtr_control_editor_test', 'xtr_sdl_controls_test',
