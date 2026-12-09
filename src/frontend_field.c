@@ -4,18 +4,19 @@
 #include "menu_flow.h"
 #include "menu_panels.h"
 #include "menu_ram.h"
+#include "native_menu_race.h"
 
 enum {
     MENU_DIRECTIONS_AND_FIRE = 31, FIRE = 16, MENU_INPUT = 0x878b32, PLAYER_INPUT = 0x878b36,
     KEY_LABELS = 0x878184, COURSE_ALTERNATE_VIEW = 1u << 5, COURSE_CANCEL = 1u << 10,
-    RACE_ERROR_ACKNOWLEDGEMENT = 0x8742b2, MAX_MENU_STEPS = 500000
+    MAX_MENU_STEPS = 500000
 };
 
 bool xtr_frontend_field_boundary(uint32_t pc, bool racing, uint32_t race_start_stop)
 {
     /* These callbacks originally waited in place while VBlank updated their controls. */
     return pc == XTR_FRONTEND_SHUTDOWN || pc == XTR_MENU_DISPATCH_ENTRY || xtr_driver_menu_yield(pc) ||
-           pc == XTR_COURSE_PREVIEW_WAIT || xtr_menu_panel_waiting(pc) || pc == RACE_ERROR_ACKNOWLEDGEMENT ||
+           pc == XTR_COURSE_PREVIEW_WAIT || xtr_menu_panel_waiting(pc) || pc == XTR_MENU_RACE_ERROR_WAIT ||
            (racing && pc == race_start_stop);
 }
 

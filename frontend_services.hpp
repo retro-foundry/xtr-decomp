@@ -110,11 +110,8 @@ public:
         if (status != XTR_FILE_OK) check_file(status, name, caller);
     }
 
-    Word allocate_track_chunk(Word bytes, XtrCoursePool pool = XTR_COURSE_FAST) {
-        Word address;
-        require(xtr_front_service_alloc_track(&instance_, bytes, pool, &address));
-        return address;
-    }
+    XtrFrontServices& native_services() noexcept { return instance_; }
+    static void require_service(const XtrFrontServiceFault& fault) { require(fault); }
 
     Word allocate_race_block(Cpu& cpu, Word bytes, Word flags) {
         edit_frame(cpu, [&](auto& f) { require(xtr_front_service_alloc_race(&instance_, &f, bytes, flags)); });
@@ -123,10 +120,6 @@ public:
 
     void release_race_block(Cpu& cpu, Word address, Word size) {
         edit_frame(cpu, [&](auto& f) { require(xtr_front_service_release_race(&instance_, &f, address, size)); });
-    }
-
-    void release_track_chunk(XtrCallbackState& frame, Word address, Word size) {
-        require(xtr_front_service_release_track(&instance_, &frame, address, size));
     }
 
     std::string track_resource_name(Word address) {

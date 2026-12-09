@@ -209,6 +209,6 @@ XtrCourseFault xtr_course_service_step(XtrCallbackState *f, const XtrCourseServi
     }
     default: return (XtrCourseFault){"unknown XTR course service entry", f->pc};
     }
-    if (!fault.reason) xtr_menu_return(f, m);
+    if (!fault.reason && (!s->faulted || !s->faulted(s->context))) xtr_menu_return(f, m);
     return fault;
 }

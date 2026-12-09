@@ -16,6 +16,7 @@
 #include "race_session.h"
 #include "race_heap.h"
 #include "race_lifecycle.h"
+#include "race_course.h"
 #include "race_program.h"
 #include "race_loop.h"
 #include "race_effect_tick.h"
@@ -34,6 +35,7 @@
 #include "race_export.h"
 #include "competition_flow.h"
 #include "menu_race.h"
+#include "native_menu_race.h"
 #include "course_service.h"
 #include "game_images.h"
 #include "race_audio.hpp"
@@ -633,7 +635,10 @@ private:
 
     void initialize_frontend() {
         const XtrFrontendBoot host{menu_memory(), services_->asset_roots(), boot_setting, boot_entropy,
-            [](void* ctx) { return static_cast<Frontend*>(ctx)->apply_menu_race_service(XTR_MENU_ALLOCATE_DISPLAY); },
+            [](void* ctx) {
+                const auto h = static_cast<Frontend*>(ctx)->menu_race_host();
+                return xtr_native_menu_race_service(&h, XTR_MENU_ALLOCATE_DISPLAY);
+            },
             [](void* ctx, u32 entry) { static_cast<Frontend*>(ctx)->call(entry); },
         };
         const auto fault = xtr_frontend_boot(&cpu_, &host);
@@ -990,29 +995,13 @@ private:
         xtr_race_clear_keys(&cpu_, race_effect_memory());
     }
 
+    XtrLiveCourse live_course() { return {menu_memory(), &services_->native_services()}; }
+
     bool prepare_race_course() {
-        // The cold native image starts with the saved device base at
-        // zero. The original probe is a stable mirror read in this ABI.
-        runtime_.write8(0x8dd1e6, static_cast<u8>(runtime_.read16(cpu_.a[6] + 0x7c)));
-        clear_race_keyboard();
-        cpu_.a[1] = 0x8e1f76;
-        cpu_.d[0] = 0;
-        call(0x9fb956); // The same native shared-library service as the menu.
-        const auto library = cpu_.a[6] = cpu_.d[0];
-        runtime_.write32(0x8e1f72, library);
-        const auto settings = runtime_.read32(library + 0x364);
-        runtime_.write32(0x8e1f60, settings);
-        CourseAssets assets{*this, {}};
-        const auto service = course_service(assets);
         bool loaded;
-        const auto fault = xtr_course_relocate_tiles(&service, library, &loaded);
-        if (fault.reason) throw FatalError{fault.reason, fault.address};
-        cpu_.d[0] = loaded;
-        if (!loaded) {
-            cpu_.a[0] = settings;
-            runtime_.write16(settings + 0x60, 4);
-        }
-        sem::logic_flags32(cpu_, cpu_.d[0]);
+        const auto fault = xtr_race_prepare_course(&cpu_, live_course(), race_effect_memory(),
+            [](void* ctx, u32 entry) { static_cast<Frontend*>(ctx)->call(entry); }, &loaded);
+        xtr::FrontendServices::require_service(fault);
         return loaded;
     }
 
@@ -1354,30 +1343,6 @@ private:
         throw FatalError{"track loader buffer is outside its storage range", address};
     }
 
-    struct CourseAssets {
-        Frontend& front;
-        std::array<xtr::AssetBytes, 2> files;
-    };
-
-    XtrCourseService course_service(CourseAssets& assets) {
-        return {menu_memory(), &assets,
-            [](void* context, u32 bytes, XtrCoursePool pool) {
-                return static_cast<CourseAssets*>(context)->front.services_->allocate_track_chunk(bytes, pool);
-            },
-            [](void* context, XtrCallbackState* frame, u32 address, u32 bytes) {
-                auto& front = static_cast<CourseAssets*>(context)->front;
-                front.services_->release_track_chunk(*frame, address, bytes);
-            },
-            [](void* context, XtrCourseAssetSlot slot, const char* path, XtrTrackAsset* asset) {
-                auto& bridge = *static_cast<CourseAssets*>(context);
-                auto& bytes = bridge.files[slot];
-                bytes = bridge.front.services_->read_data_asset(path, 0x9fbe10, true);
-                *asset = {bytes.data(), bytes.size()};
-                return !bytes.empty();
-            },
-        };
-    }
-
     void step() {
         last_native_entry_ = cpu_.pc;
         try {
@@ -1425,8 +1390,7 @@ private:
         xtr_race_progress_results(&progress);
     }
 
-    static constexpr u32 menu_preferences = 0x8785f2, menu_cancelled = 0x87856a;
-    static constexpr u32 menu_display_buffer = 0x876408, menu_display_bytes = 320u * 256u;
+    static constexpr u32 menu_preferences = XTR_BOOT_PREFERENCES;
 
     void menu_call_then(u32 target, u32 resume) {
         // The preview, Race, result and award screens can all span many
@@ -1450,24 +1414,11 @@ private:
         };
     }
 
-    void call_racing_service(u32 offset) {
-        cpu_.a[6] = runtime_.read32(0x8785d0);
-        call(cpu_.a[6] - offset);
-    }
-
-    void call_menu_allocator(u32 offset) {
-        cpu_.a[6] = runtime_.read32(4);
-        call(cpu_.a[6] - offset);
-    }
-
-    void clear_race_frontend_keys() {
-        for (u32 address = 0x876272; address <= 0x876276; address += 2)
-            runtime_.write16(address, 0);
-        sem::logic_flags16(cpu_, 0);
-    }
-
-    static bool menu_race_service(void* context, XtrMenuRaceOperation op) {
-        return static_cast<Frontend*>(context)->apply_menu_race_service(op);
+    XtrNativeMenuRace menu_race_host() {
+        return {menu_memory(), &cpu_,
+            [](void* ctx, u32 entry) { static_cast<Frontend*>(ctx)->call(entry); },
+            [](void* ctx) { static_cast<Frontend*>(ctx)->menu_race_module(); },
+        };
     }
 
     static constexpr u32 module_choice = menu_preferences + 0x12;
@@ -1475,120 +1426,6 @@ private:
     void menu_race_module(bool release = false) {
         services_->race_module(cpu_, release, this,
             [](void* ctx, u32 entry) { static_cast<Frontend*>(ctx)->call(entry); });
-    }
-
-    bool apply_menu_race_service(XtrMenuRaceOperation op) {
-        switch (op) {
-        case XTR_MENU_REGISTER_COURSE: {
-            cpu_.a[0] = menu_preferences;
-            cpu_.a[1] = 0x86d3f8; // Existing course allocator callbacks.
-            cpu_.a[2] = 0x86d4f6;
-            runtime_.write16(menu_preferences + 0x60, 0);
-            call_racing_service(0x42);
-            cpu_.a[6] = 0xdff000;
-            cpu_.a[0] = menu_preferences;
-            const auto course = runtime_.read32(menu_preferences + 0x38);
-            sem::logic_flags32(cpu_, course);
-            return course != 0;
-        }
-        case XTR_MENU_LOAD_RACE_MODULE:
-            menu_race_module();
-            break;
-        case XTR_MENU_RELEASE_DISPLAY:
-            call(0x86c65a);
-            cpu_.d[0] = menu_display_bytes;
-            cpu_.a[1] = runtime_.read32(menu_display_buffer);
-            call_menu_allocator(0xd2);
-            break;
-        case XTR_MENU_MARK_RACE_PENDING:
-            cpu_.a[0] = menu_preferences;
-            runtime_.write16(menu_preferences + 0x60, 3);
-            sem::logic_flags16(cpu_, 3);
-            break;
-        case XTR_MENU_RESET_RACE_INPUT:
-            sem::logic_flags8(cpu_, 0); // No removable-media transaction in the bundled build.
-            cpu_.a[6] = 0xdff000;
-            clear_race_frontend_keys();
-            break;
-        case XTR_MENU_RELEASE_COURSE: {
-            cpu_.a[0] = menu_preferences;
-            const auto course = runtime_.read32(menu_preferences + 0x38);
-            sem::logic_flags32(cpu_, course);
-            if (course) {
-                cpu_.a[0] = course;
-                call_racing_service(0x24);
-            }
-            break;
-        }
-        case XTR_MENU_ALLOCATE_DISPLAY:
-            cpu_.d[0] = menu_display_bytes;
-            cpu_.d[1] = 0x10002; // Original cleared menu arena allocation.
-            call_menu_allocator(0xc6);
-            runtime_.write32(menu_display_buffer, cpu_.d[0]);
-            sem::logic_flags32(cpu_, cpu_.d[0]);
-            return cpu_.d[0] != 0;
-        case XTR_MENU_RESTORE_DISPLAY:
-            call(0x86c674);
-            break;
-        case XTR_MENU_RACE_REPORTED_ERROR: {
-            cpu_.a[0] = menu_preferences;
-            const auto status = runtime_.read16(menu_preferences + 0x60);
-            sem::logic_flags16(cpu_, status);
-            return status != 0;
-        }
-        case XTR_MENU_NOTIFY_LINK_ERROR:
-            if (runtime_.read8(menu_preferences + 0x4a))
-                call(0x876142); // Original notification on the link-only error route.
-            break;
-        }
-        return true;
-    }
-
-    void start_prepared_menu_race() {
-        cpu_.d[0] = u32(runtime_.read16(0x876a7e)) * 0x20u;
-        cpu_.a[0] = 0x88400cu + static_cast<std::int16_t>(cpu_.d[0]);
-        call_racing_service(0x5a);
-        cpu_.d[1] = 0x87856c;
-        cpu_.d[2] = cpu_.d[3] = 0;
-        sem::logic_flags32(cpu_, 0);
-        menu_call_then(XTR_RACE_RUNSEG_ENTER, 0x874190); // Skip the displaced sound-release call on return.
-    }
-
-    void show_race_launch_error() {
-        // The original uses the stock menu background and two text rows.
-        // The beam waits and copper installs are unnecessary in the SDL view.
-        runtime_.write32(0x876418, 0xa918);
-        call(0x86c65a);
-        cpu_.a[0] = runtime_.read32(0x8765da);
-        cpu_.a[1] = runtime_.read32(menu_display_buffer);
-        call_racing_service(0x4e);
-        call(0x86c674);
-        call(0x87b6e2);
-        runtime_.write32(0x876418, 0xcd74);
-        for (const auto& row : std::array<std::array<u32, 3>, 2>{{{0x878588, 12, 2}, {0x8785a2, 14, 4}}}) {
-            cpu_.a[0] = row[0];
-            call(0x87b546);
-            cpu_.d[1] = row[1];
-            cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | row[2];
-            call(0x87b570);
-        }
-        runtime_.write8(0x877a52, 0xff);
-        runtime_.write8(0x877a51, 0);
-        cpu_.pc = 0x8742b2;
-    }
-
-    void restore_menu_after_race() {
-        switch (xtr_menu_restore_after_race(menu_race_service, this)) {
-        case XTR_MENU_RACE_RETURNED:
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            break;
-        case XTR_MENU_RACE_ERROR_NOTICE:
-            menu_call_then(0x874208, 0x874206);
-            break;
-        case XTR_MENU_RACE_NO_DISPLAY:
-            cpu_.pc = 0x86c64c; // Original out-of-memory exit.
-            break;
-        }
     }
 
     void draw_race_random() {
@@ -2163,28 +2000,12 @@ private:
             if (fault.reason) throw FatalError{fault.reason, fault.address};
             return true;
         }
-        case 0x8740d6:
-            if (xtr_menu_prepare_race(menu_race_service, this))
-                start_prepared_menu_race();
-            else
-                cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
-        case 0x874162: start_prepared_menu_race(); return true;
-        case 0x874194: restore_menu_after_race(); return true;
-        case 0x874206: cpu_.pc = pop_data32(runtime_, cpu_); return true;
-        case 0x874208: show_race_launch_error(); return true;
-        case 0x8742b2:
-            call(0x86f788);
-            if (runtime_.read8(0x877a51)) {
-                runtime_.write32(0x876418, 0xa918);
-                runtime_.write8(menu_cancelled, 0xff);
-                cpu_.pc = pop_data32(runtime_, cpu_);
-            }
-            return true;
-        case 0x875d4a:
-            clear_race_frontend_keys();
-            cpu_.pc = pop_data32(runtime_, cpu_);
-            return true;
+        case XTR_MENU_RACE_PREPARE: case XTR_MENU_RACE_START: case XTR_MENU_RACE_RESUME:
+        case XTR_MENU_RACE_ERROR_RETURN: case XTR_MENU_RACE_ERROR_SHOW: case XTR_MENU_RACE_ERROR_WAIT:
+        case XTR_MENU_RACE_CLEAR_KEYS: {
+            const auto host = menu_race_host();
+            return xtr_native_menu_race_step(&host);
+        }
         case XTR_MATCH_SAMPLE_GRID:
         case XTR_MATCH_START_CUE:
         case XTR_MATCH_INSTALL_LIGHTS:
@@ -2275,10 +2096,7 @@ private:
         case XTR_COURSE_OPEN: case XTR_COURSE_CLOSE: case XTR_COURSE_REGISTER: case XTR_COURSE_PREFERENCES:
         case XTR_COURSE_LOAD_TILES: case XTR_COURSE_LOAD_SOUND: case XTR_COURSE_RELEASE_DATA:
         case XTR_COURSE_RELOCATE_TILES: {
-            CourseAssets assets{*this, {}};
-            const auto service = course_service(assets);
-            const auto fault = xtr_course_service_step(&cpu_, &service);
-            if (fault.reason) throw FatalError{fault.reason, fault.address};
+            xtr::FrontendServices::require_service(xtr_course_assets_step(live_course(), &cpu_));
             return true;
         }
         case 0x86d278: {

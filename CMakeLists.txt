@@ -40,16 +40,16 @@ add_library(xtr_race_rules STATIC
     src/race_projection.c src/race_raster.c src/race_render_live.c src/race_scene.c src/race_sprite.c
     src/race_sprite_view.c src/race_sprite_art.c src/race_standings.c src/race_checkpoints.c
     src/race_results.c src/race_progress.c src/race_export.c src/race_setup.c src/race_startup.c
-    src/race_heap.c src/race_lifecycle.c src/race_program.c src/race_session.c src/race_field.c src/race_loop.c
+    src/race_heap.c src/race_lifecycle.c src/race_program.c src/race_course.c src/race_session.c src/race_field.c src/race_loop.c
     src/race_palette.c src/race_object_motion.c src/race_effects.c src/race_effect_tick.c src/race_projectile_pool.c
     src/race_items.c src/race_weapon_step.c src/race_item_contact.c src/race_hit_step.c src/race_arena.c src/race_track_contact.c)
 target_compile_features(xtr_race_rules PUBLIC c_std_11)
 target_include_directories(xtr_race_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(xtr_race_rules PRIVATE xtr_storage)
 add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow.c src/single_opponents.c src/competition_flow.c
-    src/menu_race.c src/menu_frontend.c src/menu_flow.c src/menu_text.c src/menu_art.c src/menu_present.c src/menu_driver.c src/driver_art.c
+    src/menu_race.c src/native_menu_race.c src/menu_frontend.c src/menu_flow.c src/menu_text.c src/menu_art.c src/menu_present.c src/menu_driver.c src/driver_art.c
     src/menu_preview.c src/course_menu.c src/frontend_art.c
-    src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_boot.c src/frontend_startup.c src/frontend_field.c src/track_chunks.c src/course_service.c
+    src/season_flow.c src/finish_screen.c src/startup_catalog.c src/frontend_boot.c src/frontend_startup.c src/frontend_field.c src/track_chunks.c src/course_service.c src/course_assets.c
     src/tracker.c src/setup_options.c src/control_editor.c src/post_race.c src/menu_panels.c)
 target_compile_features(xtr_menu_rules PUBLIC c_std_11)
 target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")

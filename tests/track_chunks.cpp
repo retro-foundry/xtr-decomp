@@ -287,7 +287,7 @@ struct ServiceTrack {
             buffer = read(match->second);
             *asset = {buffer.data(), buffer.size()};
             return true;
-        }};
+        }, nullptr};
     }
 
     void set_name(std::string_view value) {

@@ -27,6 +27,8 @@ typedef struct {
     void (*release)(void *context, XtrCallbackState *frame, uint32_t address, uint32_t bytes);
     /* A named resource must not invalidate the open track or sound file. */
     bool (*read)(void *context, XtrCourseAssetSlot slot, const char *path, XtrTrackAsset *asset);
+    /* Optional. Distinguishes fatal host errors from authored missing data. */
+    bool (*faulted)(void *context);
 } XtrCourseService;
 
 typedef struct {
