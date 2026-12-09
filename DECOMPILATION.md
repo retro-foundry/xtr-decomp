@@ -9,6 +9,26 @@ from the canonical Road Circuit layout.
 The builder also checks direct branches into lifted ranges against their
 declared entries. Indirect entries remain covered by playback.
 
+## Cold FrontEnd and title
+
+`src/frontend_startup.c` owns the startup defaults and preference
+overlay, the FrontEnd random word, the Cup and Season menu lists, input
+reset and the title-to-menu handoff. The standalone constructor starts
+the menu dispatcher directly. It no longer runs the WHDLoad bootstrap
+or copies the original logo, backdrop, font, panels or icons into guest
+RAM. SDL uses the already-staged chunky assets. A display allocation
+still exists for the remaining translated FrontEnd callers, but cold
+startup and race return no longer fill the old Copper lists.
+
+All 59 tests passed. The original-code oracle matched bundled, edited and
+missing settings, 80 random draws and three competition menu sizes. Both
+the title and menu replays matched 650 consecutive fields each. In the Tortoise Cup
+replay, 935 artifacts were byte-identical and 228 differed only in
+validated addresses and the corresponding heap checksum. PCM, indexed
+frames, and SDL output matched. The full Cup also matched ten checkpoints
+with the eight unused original startup art files omitted from a test copy.
+The standalone fragment fell from 4,565 to 3,576 translated blocks.
+
 ## FrontEnd startup catalogues
 
 `src/startup_catalog.c` replaces the original loader at `$884428`. It reads

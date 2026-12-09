@@ -67,6 +67,7 @@
 #include "season_flow.h"
 #include "finish_screen.h"
 #include "startup_catalog.h"
+#include "frontend_startup.h"
 #include "race_ports.hpp"
 #include "race_view.hpp"
 #include "sdl_view.h"
@@ -99,6 +100,7 @@ namespace fs = std::filesystem;
 class Frontend {
     static constexpr u32 dispatcher = xtr::menu_dispatch_entry;
     static constexpr u32 native_return = 0xfffffff0;
+    static constexpr u32 menu_shutdown = 0x86c30c, menu_stack_top = 0x9f1e00;
     static constexpr xtr::ProgramImage::Pool race_low{0xf158, 0x3000};
     static constexpr xtr::ProgramImage::Pool race_fast{0x8dce38, 0x47000};
 
@@ -126,8 +128,7 @@ public:
         std::vector<u8> bytes(static_cast<std::size_t>(size));
         xtr::load_exact_file(program_path, bytes);
         const xtr::ProgramImage image(bytes);
-        constexpr auto& initial = xtr::frontend_initial_registers;
-        if (image.entry() != initial[17] || image.hunk_count() != 17)
+        if (image.entry() != 0x86c008 || image.hunk_count() != 17)
             throw std::runtime_error("Expected the original XTR FrontEnd layout");
         image.install(ram_);
         services_ = std::make_unique<xtr::FrontendServices>(runtime_, assets, std::span<const u16>{},
@@ -135,23 +136,7 @@ public:
         for (const auto& byte : xtr::frontend_loader_data)
             runtime_.write8(byte.address, byte.value);
         generated::install_blocks(runtime_.blocks());
-        for (unsigned i = 0; i < 8; ++i) {
-            cpu_.d[i] = initial[i];
-            cpu_.a[i] = initial[i + 8];
-        }
-        cpu_.set_sr(static_cast<u16>(initial[16]));
-        cpu_.pc = image.entry();
-        until(xtr::frontend_init_registers[17], 2000000);
-
-        // Replace original audio interrupt, CIA, copper and interrupt-vector setup.
-        // Keep the normal input buffers, font pointers and first screen transition.
-        if (runtime_.pop32(cpu_) != 0x86c2ce)
-            throw FatalError{"unexpected original FrontEnd startup return", cpu_.pc};
-        cpu_.a[6] = 0xdff000;
-        call(0x86df3a);
-        call(0x87b1b6);
-        cpu_.pc = 0x86c2fa;
-        until(dispatcher);
+        initialize_frontend();
         const auto race_path = program_path.parent_path() / "Race.xtrp";
         if (xtr::frontend_race_entry && fs::is_regular_file(race_path)) {
             const auto race_size = fs::file_size(race_path);
@@ -169,6 +154,7 @@ public:
     }
 
     void tick(u8 controls) {
+        if (exited()) return;
         if (race_started_) {
             advance_race(static_cast<u8>(controls & ~help_key));
             return;
@@ -218,6 +204,7 @@ public:
     u64 blocks() const noexcept { return runtime_.stats().blocks_executed; }
     u32 pc() const noexcept { return cpu_.pc; }
     bool race_started() const noexcept { return race_started_; }
+    bool exited() const noexcept { return cpu_.pc == menu_shutdown; }
     bool race_paused() const { return race_started_ && ram_.peek16(0x8e151c) == 1; }
     unsigned race_frames() const noexcept { return race_frames_; }
     void report_race_probes() const {
@@ -616,6 +603,38 @@ private:
         }};
     }
 
+    static u16 boot_entropy(void* context) {
+        return static_cast<Frontend*>(context)->services_->frontend_entropy();
+    }
+
+    static bool boot_setting(void* context, const char* name, u8* destination, u32 bytes) {
+        return static_cast<Frontend*>(context)->services_->read_startup_setting(name, destination, bytes);
+    }
+
+    void initialize_frontend() {
+        cpu_.set_sr(0x2000);
+        cpu_.a[7] = menu_stack_top;
+        cpu_.pc = dispatcher;
+        runtime_.write32(0x8785ec, menu_stack_top);
+        runtime_.write32(0x87b770, menu_stack_top);
+        runtime_.write32(0x8785d8, xtr::FrontendServices::exec_base);
+        runtime_.write32(0x8785d0, xtr::FrontendServices::racing_library);
+        runtime_.write8(0x87645e, 0); // No removable-media requester.
+        if (!apply_menu_race_service(XTR_MENU_ALLOCATE_DISPLAY))
+            throw FatalError{"not enough XTR FrontEnd compatibility memory", menu_display_buffer};
+        const auto memory = menu_memory();
+        xtr_default_preferences(memory, boot_entropy, this);
+        xtr_load_preferences(memory, boot_setting, boot_entropy, this);
+        load_frontend_catalog();
+        if (!xtr_build_competition_menus(memory))
+            throw FatalError{"XTR competition menu exceeds its catalogue", XTR_CATALOG_BASE};
+        xtr_install_menu_art_ids(memory);
+        xtr_clear_menu_input(memory);
+        xtr_request_first_title(memory);
+        cpu_.a[6] = 0xdff000; // Compatibility token for remaining callers.
+        push_ram32_68020(runtime_, cpu_, menu_shutdown);
+    }
+
     void load_frontend_catalog() {
         auto* table = track_memory(XTR_CATALOG_BASE, XTR_CATALOG_BYTES);
         const auto season = services_->read_data_asset("Misc/Season", cpu_.pc);
@@ -632,9 +651,34 @@ private:
         cpu_.d[0] = 32;
         call(0x9fb25a);
         runtime_.write16(XTR_CATALOG_BASE + XTR_CATALOG_SOUND_COUNT, static_cast<u16>(cpu_.d[0]));
-        cpu_.d[0] = 1;
-        sem::logic_flags32(cpu_, 1);
-        cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+    }
+
+    void open_title_screen() {
+        art_.background(xtr::FrontendArt::Scene::Title);
+        call(0x86c674);
+        call(0x86d246); // Shared FrontEnd module request.
+        xtr_begin_title_screen(menu_memory());
+    }
+
+    void update_title_screen() {
+        if (runtime_.read8(0x8773f2)) xtr_finish_title_screen(menu_memory());
+        else {
+            tick_title_credits();
+            xtr::poll_menu_fire(cpu_, menu_memory(), XTR_MENU_TITLE_FIRE);
+        }
+    }
+
+    void open_main_menu() {
+        art_.background(xtr::FrontendArt::Scene::Menu);
+        call(0x86c674);
+        call(0x86d246);
+        call(0x874582);
+        cpu_.d[0] = runtime_.read32(0x8767c6);
+        call(0x87452e);
+        cpu_.a[0] = 0x876a80;
+        call(0x86e486);
+        call(0x86f2ea);
+        xtr_main_menu_ready(menu_memory());
     }
 
     void dispatch_menu_input() {
@@ -900,7 +944,7 @@ private:
     bool tick_boundary() const noexcept {
         // The driver and preview callbacks originally wait in tight loops
         // while a physical VBlank interrupt refreshes their control words.
-        return cpu_.pc == dispatcher || xtr::driver_menu_yield(cpu_.pc) || cpu_.pc == 0x87070c ||
+        return exited() || cpu_.pc == dispatcher || xtr::driver_menu_yield(cpu_.pc) || cpu_.pc == 0x87070c ||
                cpu_.pc == 0x8730ea || cpu_.pc == 0x873c08 || cpu_.pc == 0x8736e2 || cpu_.pc == 0x873ce0 ||
                cpu_.pc == 0x87156e || // Season garage control loop.
                cpu_.pc == 0x8742b2 || // Race launch error acknowledgement.
@@ -3637,7 +3681,6 @@ private:
             break;
         case XTR_MENU_RELEASE_DISPLAY:
             call(0x86c65a);
-            call(0x86f4ea);
             cpu_.d[0] = menu_display_bytes;
             cpu_.a[1] = runtime_.read32(menu_display_buffer);
             call_menu_allocator(0xd2);
@@ -3671,7 +3714,6 @@ private:
             return cpu_.d[0] != 0;
         case XTR_MENU_RESTORE_DISPLAY:
             call(0x86c674);
-            call(0x86c728); // Retain the menu buffer references for translated draws.
             break;
         case XTR_MENU_RACE_REPORTED_ERROR: {
             cpu_.a[0] = menu_preferences;
@@ -4623,10 +4665,9 @@ private:
             for (auto& reg : cpu_.d) reg = runtime_.pop32(cpu_);
             for (unsigned i = 0; i < 7; ++i) cpu_.a[i] = runtime_.pop32(cpu_);
             break;
-        // Keep the ordinary state writes after each copper synchronization.
-        case 0x86f61c: cpu_.pc = 0x86f630; return true;
-        case 0x86f63c: cpu_.pc = 0x86f650; return true;
-        case 0x86e2be: cpu_.pc = 0x86e2d2; return true;
+        case 0x86e272: open_main_menu(); break;
+        case 0x86f5b2: open_title_screen(); break;
+        case 0x86f674: update_title_screen(); break;
         case dispatcher: case xtr::menu_after_callback: case xtr::menu_finish_pass:
             xtr::dispatch_menu(runtime_, cpu_, menu_memory());
             return true;
@@ -5322,16 +5363,32 @@ private:
         case xtr::FrontendServices::racing_library - 0x24: // Release the selected course's resources.
             library_service(0x9fbb36);
             return true;
-        case 0x884428: load_frontend_catalog(); return true;
+        case 0x86d278: {
+            const auto seed = xtr_reseed_preferences(menu_memory(), boot_entropy, this);
+            cpu_.x = seed.carry;
+            sem::logic_flags16(cpu_, seed.value);
+            break;
+        }
+        case 0x87bfaa: {
+            const auto limit = static_cast<u16>(cpu_.d[0]);
+            if (!limit) throw FatalError{"invalid zero bound for XTR FrontEnd random word", cpu_.pc};
+            const auto draw = xtr_frontend_random(menu_memory(), boot_entropy(this), limit);
+            cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | draw.value;
+            cpu_.x = draw.carry;
+            sem::logic_flags16(cpu_, draw.value);
+            break;
+        }
+        case 0x86c65a: break;
         case 0x86c674: // Leaving a modal routine resets the input buffer.
             runtime_.write8(0x8785f1, 0);
             cpu_.a[6] = 0xdff000;
-            cpu_.pc = 0x86c6a2;
-            return true;
+            xtr_clear_menu_input(menu_memory());
+            cpu_.x = false;
+            sem::logic_flags<8>(cpu_, 0xff);
+            break;
         case xtr::FrontendServices::racing_library - 0x4e: {
             using Scene = xtr::FrontendArt::Scene;
-            if (cpu_.a[0] == runtime_.read32(0x87659a)) art_.background(Scene::Title);
-            else if (cpu_.a[0] == runtime_.read32(0x8765da)) art_.background(Scene::Menu);
+            if (cpu_.a[0] == XTR_BOOT_MENU_ART) art_.background(Scene::Menu);
             else if (cpu_.a[0] == runtime_.read32(0x8765f4)) art_.background(Scene::Driver);
             else throw FatalError{"unknown native FrontEnd background source", cpu_.a[0]};
             break;
@@ -5757,7 +5814,7 @@ void play(Frontend& frontend, unsigned limit) {
     SdlAudio audio;
     auto deadline = SDL_GetTicks();
     xtr::Screen screen;
-    for (unsigned frames = 0; !limit || frames < limit;) {
+    for (unsigned frames = 0; !frontend.exited() && (!limit || frames < limit);) {
         SDL_Event event;
         while (SDL_PollEvent(&event))
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return;

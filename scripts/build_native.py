@@ -49,7 +49,9 @@ def verify_lifts(generated):
 
 def build_race_rules_oracle(arecomp, build, contract):
     # Compile the original rules selected by the oracles from the checked banks.
-    ranges = ((0x86d926, 0x86d96a), (0x86dafc, 0x86db24), (0x86e31e, 0x86e3b4), (0x86e486, 0x86e5e2),
+    ranges = ((0x86d0c4, 0x86d15e), (0x86d278, 0x86d2a4), (0x86d926, 0x86dafc), (0x86dafc, 0x86db24),
+              (0x86df3a, 0x86df76), (0x86e1b8, 0x86e2de), (0x86e31e, 0x86e3b4), (0x86e486, 0x86e5e2),
+              (0x86f5b2, 0x86f674), (0x87bfaa, 0x87bfd0),
               (0x86f686, 0x86f7c2), (0x86fbd6, 0x86fe16), (0x86fe40, 0x8701bc),
               (0x8701ca, 0x870708), (0x87074c, 0x870798), (0x870976, 0x870994),
               (0x870b0a, 0x870b9e), (0x870d16, 0x870d36), (0x870ee6, 0x870f5e),
@@ -161,7 +163,7 @@ def build_native(args):
              'xtr_pause_oracle_test', 'xtr_display_scratch_oracle_test', 'xtr_menu_frontend_oracle_test',
              'xtr_menu_text_oracle_test', 'xtr_menu_driver_oracle_test',
              'xtr_menu_preview_oracle_test', 'xtr_season_flow_oracle_test', 'xtr_finish_screen_oracle_test',
-             'xtr_startup_catalog_oracle_test'] if args.test else []
+             'xtr_startup_catalog_oracle_test', 'xtr_frontend_startup_oracle_test'] if args.test else []
     targets = ['xtr_frontend', *tests]
     run('cmake', '--build', native, '--target', *targets, '--parallel', jobs)
     if args.test:

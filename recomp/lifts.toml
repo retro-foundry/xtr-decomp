@@ -2,6 +2,18 @@
 # immutable canonical Road Circuit layout checked by baseline.json.
 
 [[lift]]
+name = "Cold FrontEnd boot, title entry and startup preferences"
+source = "src/frontend_startup.c"
+spans = [{start = 0x86c008, end = 0x86c00c}, {start = 0x86c2b6, end = 0x86c488},
+         {start = 0x86c65a, end = 0x86cc56}, {start = 0x86ccaa, end = 0x86cd2a},
+         {start = 0x86d0c4, end = 0x86d15e}, {start = 0x86d278, end = 0x86d2a4},
+         {start = 0x86d96a, end = 0x86dafc}, {start = 0x86df3a, end = 0x86df76},
+         {start = 0x86e1b8, end = 0x86e2de}, {start = 0x86f42a, end = 0x86f5a2},
+         {start = 0x86f5b2, end = 0x86f686}, {start = 0x87b1b6, end = 0x87b546},
+         {start = 0x87bfaa, end = 0x87bfd0}]
+entries = [0x86c65a, 0x86c674, 0x86d278, 0x86e272, 0x86f5b2, 0x86f674, 0x87bfaa]
+
+[[lift]]
 name = "Cold Cup, Season, vehicle and module catalogue loader"
 source = "src/startup_catalog.c"
 spans = [{start = 0x86db24, end = 0x86dc16}, {start = 0x884428, end = 0x8844de},

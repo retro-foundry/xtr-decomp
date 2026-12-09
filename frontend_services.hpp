@@ -42,10 +42,7 @@ public:
     bool handle(Cpu& cpu) {
         switch (cpu.pc) {
         case 0x87bfb0: { // FrontEnd RNG formerly took a word from VHPOSR.
-            if (!entropy_.empty() && entropy_read_ >= entropy_.size())
-                throw Fatal{"more FrontEnd entropy reads than the original witness", cpu.pc};
-            const auto word = entropy_.empty() ? static_cast<arecomp::u16>(random_())
-                                              : entropy_[entropy_read_++];
+            const auto word = frontend_entropy();
             cpu.d[1] = (cpu.d[1] & 0xffff0000u) | word;
             arecomp::sem::logic_flags16(cpu, word);
             cpu.pc += 6;
@@ -102,6 +99,27 @@ public:
 
     unsigned calls() const noexcept { return calls_; }
     bool matched_entropy() const noexcept { return entropy_read_ == entropy_.size(); }
+
+    arecomp::u16 frontend_entropy() {
+        if (!entropy_.empty() && entropy_read_ >= entropy_.size())
+            throw Fatal{"more FrontEnd entropy reads than the original witness", 0x87bfb0};
+        return entropy_.empty() ? static_cast<arecomp::u16>(random_()) : entropy_[entropy_read_++];
+    }
+
+    bool read_startup_setting(std::string_view name, Byte* dest, Word bytes) const {
+        auto path = member_path(assets_, std::filesystem::path(name));
+        if (name == ".laptimes" && !save_dir_.empty()) {
+            const auto save = save_dir_ / ".laptimes";
+            std::error_code error;
+            if (std::filesystem::file_size(save, error) == bytes && !error) path = save;
+        }
+        if (!std::filesystem::exists(path)) return false;
+        const auto file = asset_bytes(path, name, false);
+        if (file.size() != bytes)
+            throw std::runtime_error("Invalid XTR startup settings size for " + path.string());
+        std::copy(file.begin(), file.end(), dest);
+        return true;
+    }
 
     void save_lap_times() const {
         if (save_dir_.empty()) return;
