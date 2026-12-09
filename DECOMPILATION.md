@@ -43,9 +43,9 @@ objects, volleys, homing launch and planted-item detonation. A volley
 retains shots already fired if the next primary sprite reservation
 fails. Homing selects the car ahead by rank or the nearest other
 car in the arena. Continuing to hold Fire does not detonate a planted
-item. The primary-item contact scan is C in `src/race_item_contact.c`.
-The response routines remain translated, including the arena route
-to the native standings sort.
+item. The primary-item contact scan and all six response paths are
+C in `src/race_item_contact.c`. The arena finish callback remains
+translated and still uses the native standings sort.
 Verification matched the held icon's visible
 pixels against the original and exercised pickups on Road Circuit,
 Tropical Islands and Floating City, and a Season Race boost.
@@ -65,6 +65,12 @@ slots and continuation after a response declined a contact. It keeps
 the axis, radial, and vertical overlap tests at their original widths.
 The original-code check matched all registers and flags for 928
 scan cases, including 304 contacts and 32 contacts after resuming.
+
+The response tests compare the whole sprite/controller pools and car
+state for arming, protection, debris, wrecks, capped arena hit credit,
+match-point cues and denied wins. They also compare the register
+handoff and guest return to an accepted arena finish. The arena fixture
+does not validate a full live arena match.
 
 Projectile scheduling, sprite and slot allocation, movement, expiry
 and moving ballistic landings also use C. The guided and ballistic

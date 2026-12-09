@@ -43,6 +43,7 @@ struct Fixture {
         ram.add_ram(0, 0x200000, RegionKind::Fast);
         ram.add_ram(0x800000, 0x200000, RegionKind::Fast);
         image.install(ram);
+        ram.write32(0x8e154a, memory.decay_sprite_bank);
         for (unsigned i = 0; i < targets.size(); ++i) targets[i] = ram.read32(dispatch + 4 * i);
         for (unsigned i = 0; i < roll_delays.size(); ++i) roll_delays[i] = ram.read8(0x903afa + i);
     }
@@ -384,6 +385,137 @@ void check_primary_contact(Fixture& original, Fixture& native) {
     std::printf("%u primary contact cases matched (%u hits, %u misses, %u hits after resuming)\n",
                 sample, hit, miss, resumed);
 }
+
+constexpr u32 transient = 0x903b1e, transient_last = 0x9047e6, controller_last = 0x904482,
+              controller_base = 0x904484, arena_goal = 0x90fa18, arena_finished = 0x90fa10,
+              notice_address = 0x9217c9, armed_audio = 0x920300;
+
+enum HitScenario {
+    COURSE_HIT, PROTECTED, EARLY_SELF, ARMED_SELF, CAP, CREDIT, WARN_DISABLED, WARN_NO_SAMPLE, WARNING,
+    WIN_LOCKED, WIN_OPEN, WRAP_TOTAL, HIT_SCENARIOS,
+};
+
+struct OpenArenaFinish {};
+
+void initialize_item_response(Fixture& fixture, u32 entry, unsigned sample, HitScenario scenario, bool full) {
+    fixture.initialize(sample, 1);
+    auto& ram = fixture.ram;
+    const bool self = scenario == EARLY_SELF || scenario == ARMED_SELF;
+    const u32 owner = self ? car : car + 0xe2;
+    ram.write32(shots + 30, owner);
+    ram.write16(shots + 34, scenario == EARLY_SELF ? 0 : 0xffff);
+    ram.write32(primary + 12, entry == 0x9147e8 ? owner : shots);
+    ram.write16(primary + 6, scenario == EARLY_SELF ? 2 : 0);
+    ram.write16(car + 0x5a, 366);
+    ram.write16(car + 0x32, 2);
+    ram.write16(car + 0x2c, scenario == PROTECTED ? 0xfffb : 0x0330);
+    ram.write16(0x8e1540, scenario == COURSE_HIT ? 0 : 0x8000);
+    ram.write16(0x90fb20, sample % 2 ? 1 : 0);
+    ram.write16(car + 2, static_cast<u16>(sample % 3));
+    ram.write16(car + 0x30, 2);
+    ram.write16(owner + 0x2c, self && scenario != PROTECTED ? 0x0330 : ram.read16(owner + 0x2c));
+    ram.write8(owner + 0xd2, scenario == CAP ? 99 : scenario == WRAP_TOTAL ? 0xff : 17);
+    const u16 total = scenario == WIN_OPEN || scenario == WIN_LOCKED ? 8 :
+                      scenario >= WARN_DISABLED && scenario <= WARNING ? 7 : scenario == WRAP_TOTAL ? 0xffff : 2;
+    ram.write16(owner + 0xe0, total);
+    ram.write16(arena_goal, 9);
+    ram.write16(arena_finished, scenario == WIN_LOCKED ? 1 : 0);
+    ram.write16(transient_last, full ? XTR_TRANSIENT_SPRITES - 1 : 0xffff);
+    ram.write16(controller_last, full ? 0 : 0xffff);
+    for (unsigned i = 0; i < XTR_TRANSIENT_SPRITES; ++i)
+        ram.write16(transient + i * XTR_EFFECT_OBJECT_BYTES + 2, full ? 714 : 0xffff);
+    for (unsigned i = 0; i < XTR_TRANSIENT_SLOTS; ++i)
+        ram.write32(controller_base + i * XTR_TRANSIENT_BYTES + 2, 0);
+    if (full) ram.write32(controller_base + 2, transient);
+    ram.write8(armed_audio, scenario == WARN_DISABLED ? 0 : 1);
+    ram.write8(cue + 1, 0x38);
+    ram.write32(0x9217de, scenario == WARN_NO_SAMPLE ? 0 : 0x916000);
+    std::fill_n(ram.host_ptr(notice_address), 12, 0x53);
+}
+
+bool run_original_item_response(Fixture& fixture, M68kState& cpu, bool open) {
+    for (unsigned i = 0; i < 1536; ++i) {
+        if (cpu.pc == xtr::item_contact_end || cpu.pc == 0x914618) return false;
+        if (open && cpu.pc == 0x9134a0) return true;
+        fixture.runtime.step_block(cpu);
+    }
+    throw std::runtime_error("Original item response exceeded its instruction bound");
+}
+
+void check_item_responses(Fixture& original, Fixture& native) {
+    unsigned sample = 0, declined = 0, points = 0, open_finishes = 0, reversed = 0;
+    for (const u32 entry : {0x914666u, 0x914702u, 0x91479eu, 0x9147e8u, 0x91486au, 0x914906u})
+        for (unsigned s = 0; s < HIT_SCENARIOS; ++s)
+            for (const bool full : {false, true}) {
+                const auto scenario = static_cast<HitScenario>(s);
+                initialize_item_response(original, entry, sample, scenario, full);
+                initialize_item_response(native, entry, sample, scenario, full);
+                M68kState actual{};
+                for (unsigned i = 0; i < 8; ++i) {
+                    actual.d[i] = 0x351083ffu + 0x20003u * i + sample;
+                    actual.a[i] = 0x82ae00u + 4u * i;
+                }
+                actual.pc = entry;
+                actual.a[1] = primary;
+                actual.a[4] = car;
+                actual.a[7] = stack;
+                actual.set_ccr(static_cast<u8>(sample & 31u));
+                M68kState expect = actual;
+                const bool open = scenario == WIN_OPEN;
+                const bool expected_finish = run_original_item_response(original, expect, open);
+                bool actual_finish = false;
+                try {
+                    const bool valid = xtr::primary_item_response(actual, native.memory, entry, [&](u32 function, u32 ret) {
+                        native.runtime.push32(actual, ret);
+                        actual.pc = function;
+                        if (open && function == 0x9134a0) throw OpenArenaFinish{};
+                        for (unsigned i = 0; i < 64 && actual.pc != ret; ++i) native.runtime.step_block(actual);
+                        check(actual.pc == ret, "Native item response callback did not return");
+                    });
+                    if (!valid) {
+                        std::fprintf(stderr, "Item response %06x scenario %u rejected full=%u\n", entry, s, full ? 1u : 0u);
+                        throw std::runtime_error("Native item response rejected a valid fixture");
+                    }
+                } catch (const OpenArenaFinish&) {
+                    actual_finish = true;
+                }
+                check(expected_finish == actual_finish, "Open arena finish handoff differed");
+                const std::array regions{
+                    std::pair{primary, transient_last + 2 - primary}, std::pair{car, 4u * 0xe2},
+                    std::pair{seed, 4u}, std::pair{cue, 2u}, std::pair{notice_address, 12u},
+                };
+                for (const auto [base, bytes] : regions)
+                    for (u32 i = 0; i < bytes; ++i) {
+                        const auto a = native.ram.read8(base + i), e = original.ram.read8(base + i);
+                        if (a == e) continue;
+                        std::fprintf(stderr, "Item response %06x scenario %u at %06x has %02x, expected %02x\n",
+                                     entry, s, base + i, a, e);
+                        throw std::runtime_error("Item response RAM differs");
+                    }
+                for (unsigned i = 0; i < 8; ++i) {
+                    if (expect.d[i] == actual.d[i] && expect.a[i] == actual.a[i]) continue;
+                    std::fprintf(stderr, "Item response %06x scenario %u register %u D/A %08x/%08x, expected %08x/%08x\n",
+                                 entry, s, i, actual.d[i], actual.a[i], expect.d[i], expect.a[i]);
+                    throw std::runtime_error("Item response registers differ");
+                }
+                if (expect.pc != actual.pc || expect.ccr() != actual.ccr()) {
+                    std::fprintf(stderr, "Item response %06x scenario %u PC/CCR %06x/%02x, expected %06x/%02x\n",
+                                 entry, s, actual.pc, actual.ccr(), expect.pc, expect.ccr());
+                    throw std::runtime_error("Item response continuation differs");
+                }
+                if (actual_finish)
+                    check(original.ram.read32(expect.a[7]) == native.ram.read32(actual.a[7]),
+                          "Arena finish return address differs");
+                ++sample;
+                declined += expect.pc == 0x914618;
+                points += scenario == WARNING && original.ram.read8(notice_address + 1) == 0x38;
+                open_finishes += expected_finish;
+                reversed += scenario == WIN_LOCKED && entry != 0x91479e && original.ram.read16(car + 0xe2 + 0xe0) == 8;
+            }
+    check(declined && points && open_finishes && reversed, "Item response cases missed rejection or arena branches");
+    std::printf("%u item response cases matched (%u declined, %u match-point cues, %u finish handoffs, %u rolled-back wins)\n",
+                sample, declined, points, open_finishes, reversed);
+}
 }
 
 int main(int argc, char** argv) {
@@ -394,11 +526,13 @@ int main(int argc, char** argv) {
         const xtr::ProgramImage image(bytes);
         Fixture original(image), native(image);
         generated::install_blocks(original.runtime.blocks());
+        generated::install_blocks(native.runtime.blocks()); // Only the remaining original notice callbacks.
         check_selection(original, native);
         check_activation(original, native);
         check_homing_launch(original, native);
         check_planted_detonation(original, native);
         check_primary_contact(original, native);
+        check_item_responses(original, native);
         return 0;
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "%s\n", problem.what());

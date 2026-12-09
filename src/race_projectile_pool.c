@@ -10,13 +10,14 @@ enum {
     LAUNCH_X = 0x917d82, LAUNCH_Z = 0x917d86, LAND_XZ = 0x917d8a,
     SPRITE_KIND = 0, SPRITE_X = 2, SPRITE_Z = 4, SPRITE_HEIGHT = 6,
     SPRITE_ART = 8, SPRITE_LINK = 12, SPRITE_SUBFRAME = 14,
-    CAR_HEADING = 0x5d, CAR_DIRECTION = 0x64, CAR_X = 0x6c, CAR_Z = 0x70, CAR_EXTENT = 0x7e,
+    CAR_BODY_HEADING = 0x5a, CAR_HEADING = 0x5d, CAR_DIRECTION = 0x64, CAR_X = 0x6c, CAR_Z = 0x70, CAR_EXTENT = 0x7e,
     CAR_SLOT = 0x02, CAR_MODE = 0x04, CAR_MODE_CLOCK = 0x06, CAR_ITEM = 0x2c, CAR_ART = 0x30,
     CAR_COLLISION_MOTION = 0x3c, CAR_SPIN = 0x6a, CAR_HEIGHT = 0x78,
     CAR_CUE = 0xb4, CAR_DAMAGE_FLAGS = 0xb5, CAR_RECOVERY = 0xcc,
     SHOT_KIND = 0, SHOT_SPRITE = 2, SHOT_HEADING = 10, SHOT_X = 16, SHOT_Z = 20,
     SHOT_LIFE = 28, SHOT_OWNER = 30, SHOT_DELAY = 34,
     EFFECT_KIND = 0, EFFECT_SPRITE = 2, EFFECT_FRAME = 6, EFFECT_DELAY = 8, EFFECT_PASSES = 10,
+    EFFECT_SPEED = 14, EFFECT_HEADING = 16,
 };
 
 static uint16_t word(const uint8_t *p)
@@ -237,8 +238,7 @@ static bool allocate_transient_sprite(XtrEffectMemory memory, XtrEffectSpawn *sp
     return true;
 }
 
-static bool start_transient_animation(XtrEffectMemory memory, XtrEffectSpawn *spawn,
-                                      uint16_t kind, uint16_t frame, uint16_t delay, bool looping)
+static uint8_t *begin_transient_animation(XtrEffectMemory memory, XtrEffectSpawn *spawn, uint16_t kind)
 {
     uint8_t *last = span(memory, CONTROLLER_LAST, 2);
     const uint16_t previous = word(last);
@@ -248,7 +248,7 @@ static bool start_transient_animation(XtrEffectMemory memory, XtrEffectSpawn *sp
         while (index < XTR_TRANSIENT_SLOTS && longword(slots + index * XTR_TRANSIENT_BYTES + EFFECT_SPRITE))
             ++index;
         if (index == XTR_TRANSIENT_SLOTS)
-            return false;
+            return 0;
     }
     spawn->controller = CONTROLLER_BASE + index * XTR_TRANSIENT_BYTES;
     spawn->previous_controller_last = previous;
@@ -256,9 +256,44 @@ static bool start_transient_animation(XtrEffectMemory memory, XtrEffectSpawn *sp
     set_word(last, (uint16_t)(previous + 1u));
     set_long(slot + EFFECT_SPRITE, spawn->sprite);
     set_word(slot + EFFECT_KIND, kind);
+    return slot;
+}
+
+static bool start_transient_animation(XtrEffectMemory memory, XtrEffectSpawn *spawn,
+                                      uint16_t kind, uint16_t frame, uint16_t delay, bool looping)
+{
+    uint8_t *slot = begin_transient_animation(memory, spawn, kind);
+    if (!slot) return false;
     set_word(slot + EFFECT_FRAME, frame);
     set_word(slot + EFFECT_DELAY, delay);
     if (looping) set_word(slot + EFFECT_PASSES, 5);
+    return true;
+}
+
+bool xtr_raise_primary_debris(XtrEffectMemory memory, uint32_t address, uint32_t car_address,
+                              XtrEffectSpawn *spawn, uint16_t *speed)
+{
+    /* $914a1e preserves the whole sprite and seeds rising debris from
+     * the struck car. It leaves the frame and delay words untouched. */
+    if (!allocate_transient_sprite(memory, spawn)) return false;
+    uint8_t *old = span(memory, address, XTR_EFFECT_OBJECT_BYTES);
+    uint8_t *sprite = span(memory, spawn->sprite, XTR_EFFECT_OBJECT_BYTES);
+    for (unsigned i = 0; i < XTR_EFFECT_OBJECT_BYTES; i += 4)
+        set_long(sprite + i, longword(old + i));
+    bool ignored_extend;
+    if (!xtr_mark_primary_sprite_boundary(memory, &ignored_extend)) return false;
+    set_word(old + SPRITE_X, 0);
+    uint8_t *last = span(memory, PRIMARY_LAST, 2);
+    set_word(last, (uint16_t)(word(last) - 1u));
+    uint8_t *animation = begin_transient_animation(memory, spawn, 1);
+    if (!animation) return false;
+    const uint8_t *car = span(memory, car_address, CAR_DIRECTION + 2);
+    set_word(animation + EFFECT_HEADING, word(car + CAR_BODY_HEADING));
+    *speed = word(car + CAR_DIRECTION);
+    const int32_t velocity = signed_word(*speed);
+    const int32_t scaled = velocity >= 0 ? velocity / 16 : (velocity - 15) / 16;
+    set_word(animation + EFFECT_SPEED, (uint16_t)scaled);
+    set_word(animation + EFFECT_PASSES, 0);
     return true;
 }
 

@@ -4375,6 +4375,16 @@ private:
             if (!xtr::primary_item_contact(cpu_, race_effect_memory(), cpu_.pc))
                 throw FatalError{"invalid XTR primary contact list", cpu_.pc};
             return true;
+        case 0x914666: case 0x914702: case 0x91479e: case 0x9147e8: case 0x91486a: case 0x914906:
+            if (!xtr::primary_item_response(cpu_, race_effect_memory(), cpu_.pc,
+                                           [&](u32 entry, u32 continuation) { race_phase(entry, continuation); }))
+                throw FatalError{"invalid XTR primary item response", cpu_.pc};
+            return true;
+        case 0x914a1e:
+            if (!xtr::raise_primary_debris(cpu_, race_effect_memory()))
+                throw FatalError{"invalid XTR primary debris list", cpu_.pc};
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x9160c0: case 0x916082: case 0x916130: {
             const unsigned item = cpu_.pc == 0x9160c0 ? 5 : cpu_.pc == 0x916082 ? 6 : 8;
             if (!xtr::start_timed_item(cpu_, race_effect_memory(), item))

@@ -45,4 +45,102 @@ inline bool primary_item_contact(M68kState& cpu, XtrEffectMemory memory, u32 ent
     cpu.pc = contact.handler ? contact.handler : item_contact_end;
     return true;
 }
+
+inline bool raise_primary_debris(M68kState& cpu, XtrEffectMemory memory) {
+    XtrEffectSpawn spawn{};
+    u16 speed{};
+    if (!xtr_raise_primary_debris(memory, cpu.a[1], cpu.a[4], &spawn, &speed)) return false;
+    cpu.a[1] = spawn.controller;
+    cpu.a[5] = spawn.sprite;
+    effect_word(cpu.d[2], static_cast<u16>((speed >> 4) | ((speed & 0x8000u) ? 0xf000u : 0u)));
+    cpu.x = (speed & 8u) != 0;
+    sem::logic_flags16(cpu, 0);
+    return true;
+}
+
+struct ItemHitRoute {
+    XtrItemHitKind kind;
+    u32 warning_return, finish_return;
+};
+
+inline ItemHitRoute item_hit_route(u32 entry) {
+    switch (entry) {
+    case 0x914666: return {XTR_HIT_BURST, 0x9146dc, 0x9146e8};
+    case 0x914702: return {XTR_HIT_SHORT_BURST, 0x914778, 0x914784};
+    case 0x91479e: return {XTR_HIT_GROUNDED, 0, 0};
+    case 0x9147e8: return {XTR_HIT_CAR_LINK, 0x914844, 0x914850};
+    case 0x91486a: return {XTR_HIT_BURST, 0x9148e0, 0x9148ec};
+    case 0x914906: return {XTR_HIT_PLANTED, 0x914984, 0x914990};
+    default: return {XTR_HIT_BURST, 0, 0};
+    }
+}
+
+template<class Call>
+bool primary_item_response(M68kState& cpu, XtrEffectMemory memory, u32 entry, Call call) {
+    const auto route = item_hit_route(entry);
+    XtrItemHit hit{};
+    xtr_begin_item_hit(memory, cpu.a[4], cpu.a[1], route.kind, &hit);
+    cpu.pc = item_contact_end;
+    if (route.kind == XTR_HIT_GROUNDED) {
+        if (hit.declined) {
+            sem::logic_flags16(cpu, hit.arming);
+            cpu.pc = 0x914618;
+            return true;
+        }
+        if (!raise_primary_debris(cpu, memory)) return false;
+        if (xtr_apply_grounded_item_hit(memory, cpu.a[4])) {
+            cpu.d[2] = cpu.d[0];
+            cpu.d[4] = arecomp::sign_extend_16(cpu.d[4]);
+            cpu.d[5] = arecomp::sign_extend_16(cpu.d[5]);
+            cpu.x = 0;
+            sem::logic_flags32(cpu, cpu.d[0]);
+        } else {
+            sem::cmp16(cpu, 0xfffb, 0xfffb);
+        }
+        return true;
+    }
+
+    cpu.a[5] = hit.owner;
+    if (route.kind != XTR_HIT_CAR_LINK) {
+        cpu.a[2] = hit.projectile;
+        if (hit.declined) {
+            sem::logic_flags16(cpu, hit.arming);
+            cpu.pc = 0x914618;
+            return true;
+        }
+        sem::sub<16>(cpu, hit.projectile_last, 1);
+    }
+    if (hit.credit >= XTR_CREDIT_CAP) effect_word(cpu.d[2], hit.victim);
+    if (hit.credit >= XTR_CREDIT_AWARDED) {
+        cpu.d[2] = (u32(hit.victim) << 16) | hit.total;
+        sem::add<16>(cpu, static_cast<u16>(hit.total - 1), 1);
+        sem::cmp16(cpu, hit.total, hit.target);
+        if (hit.credit == XTR_CREDIT_WIN) {
+            cpu.d[2] = (u32(hit.total) << 16) | hit.victim;
+            sem::logic_flags32(cpu, cpu.d[2]);
+            call(0x9134a0, route.finish_return);
+            if (!cpu.z) {
+                xtr_undo_item_credit(memory, &hit);
+                sem::sub<16>(cpu, hit.total, 1);
+            }
+        } else {
+            effect_word(cpu.d[2], static_cast<u16>(sem::add<16>(cpu, hit.total, 1)));
+            sem::cmp16(cpu, cpu.d[2], hit.target);
+            if (hit.credit == XTR_CREDIT_MATCH_POINT) {
+                const auto saved = cpu;
+                call(0x91fd88, route.warning_return);
+                for (unsigned i = 0; i < 8; ++i) {
+                    cpu.d[i] = saved.d[i];
+                    cpu.a[i] = saved.a[i];
+                }
+            }
+        }
+    }
+    if (!spawn_projectile_effect(cpu, memory, route.kind == XTR_HIT_SHORT_BURST ? 0x914dda : 0x914cfc))
+        return false;
+    if (!trigger_car_wreck(cpu, memory))
+        return false;
+    cpu.pc = item_contact_end;
+    return true;
+}
 }

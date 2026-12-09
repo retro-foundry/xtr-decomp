@@ -52,6 +52,8 @@ bool xtr_land_moving_projectile(XtrEffectMemory memory, uint32_t slot, uint32_t 
 
 bool xtr_replace_projectile_sprite(XtrEffectMemory memory, uint32_t sprite, bool short_animation,
                                    XtrEffectSpawn *spawn);
+bool xtr_raise_primary_debris(XtrEffectMemory memory, uint32_t sprite, uint32_t car,
+                              XtrEffectSpawn *spawn, uint16_t *speed);
 bool xtr_spawn_track_effect(XtrEffectMemory memory, uint32_t x, uint32_t z, uint32_t art, XtrEffectSpawn *spawn);
 bool xtr_trigger_car_wreck(XtrEffectMemory memory, uint32_t car, XtrCarWreck *wreck);
 void xtr_set_quiet_wreck_mode(XtrEffectMemory memory, uint32_t car);
