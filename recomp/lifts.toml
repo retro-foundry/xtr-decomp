@@ -290,6 +290,11 @@ source = "src/race_setup.c"
 spans = [{start = 0x919ace, end = 0x919d4e}, {start = 0x919e9e, end = 0x919f50}]
 
 [[lift]]
+name = "race viewport profiles and geometry"
+source = "src/race_setup.c"
+spans = [{start = 0x919f50, end = 0x91a1fa}]
+
+[[lift]]
 name = "race raster allocation and framebuffer clears"
 source = "src/race_setup.c"
 spans = [{start = 0x91a1fa, end = 0x91a764}]

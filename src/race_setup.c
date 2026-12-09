@@ -5,6 +5,60 @@ static int32_t signed_word(uint16_t value)
     return value < 0x8000u ? (int32_t)value : (int32_t)value - 65536;
 }
 
+XtrRaceViewport xtr_race_viewport(const XtrViewProfile profiles[XTR_VIEW_PROFILES],
+                                 const uint16_t heights[XTR_VIEW_PROFILES],
+                                 unsigned preset, uint16_t local_players, bool extra_view, bool wide)
+{
+    /* $919f50: the 64-row bank cannot represent the two taller doubled
+     * presets. Reset the selected profile and use the authored 64-row one. */
+    XtrRaceViewport v = {0};
+    v.reset_preset = !wide && profiles[preset].vertical_step != 2 && signed_word(heights[preset]) > 64;
+    v.preset = v.reset_preset ? XTR_SHORT_VIEW_FALLBACK : preset;
+    v.profile = profiles[v.preset];
+    if (v.reset_preset)
+        v.profile.vertical_step = 1;
+    v.double_width = v.profile.horizontal_step != 2;
+    v.double_height = v.profile.vertical_step != 2;
+    v.height = (uint16_t)(heights[v.preset] << v.double_height);
+    v.horizon = (uint16_t)(v.profile.horizon << v.double_height);
+    v.buffer_height = (uint16_t)(v.height << !v.double_height);
+    v.total_height = (uint16_t)((uint32_t)v.height * (local_players + extra_view));
+    v.display_rows = v.total_height >> v.double_height;
+
+    /* $91a084: status offsets use the half-width even with a wide profile.
+     * Preserve the word truncation before the shifts and byte stores. */
+    const uint16_t width = signed_word(v.profile.width) > 160 ? v.profile.width >> 1 : v.profile.width;
+    v.width = (uint16_t)(width << v.double_width);
+    v.quarter_width = width >> 2;
+    const uint16_t side = (uint16_t)(((uint16_t)(width - 96) >> 5) << 4);
+    v.left_inset = (uint16_t)(96 - side);
+    v.right_inset = (uint16_t)(160 + side);
+    v.status_origin = (uint16_t)(v.left_inset - 64);
+
+    /* $91a0d8: the still-translated display handlers read these geometry
+     * fields. Preparing them here needs no Amiga register writes. */
+    v.display_control = width == 128 ? 13 : 15;
+    if (!v.double_height) {
+        v.row_modulo = (uint16_t)(0u - v.quarter_width);
+        v.display_control |= 0x4000;
+    }
+    const uint16_t spacing = (uint16_t)((uint16_t)(160 - width) & 0xffe0u);
+    v.display_left = (uint16_t)(0x81 + spacing);
+    v.display_right = (uint16_t)(0xc1 - spacing);
+    v.window_left = (uint16_t)(0x38 + (spacing >> 1));
+    v.window_right = (uint16_t)(0xa0 - (spacing >> 1));
+    if ((uint8_t)v.window_right == 0x90)
+        v.window_right = 0xb8;
+
+    const uint16_t top_rows = signed_word(v.display_rows) > 104 ? 104 : v.display_rows;
+    v.display_top = (uint16_t)(42 + 104 - top_rows);
+    v.display_bottom = (uint16_t)(v.display_top + 2u * v.display_rows);
+    v.window_bottom = (uint16_t)(v.display_bottom + 1);
+    v.strip_top = (uint16_t)(v.window_bottom + 4);
+    v.strip_bottom = (uint16_t)(v.strip_top + 39);
+    return v;
+}
+
 XtrRaceMode xtr_race_mode(uint16_t menu_mode)
 {
     /* $918c9a: modes 1, 2 and 4 select the standard Race rules.

@@ -454,6 +454,21 @@ public:
         if (!out) throw std::runtime_error("Could not write XTR race setup witness " + path.string());
     }
 
+    void save_race_viewport_witness(const fs::path& path) {
+        std::ofstream out(path, std::ios::binary);
+        const auto save = [&](u32 address, u32 length) {
+            out.write(reinterpret_cast<const char*>(track_memory(address, length)), length);
+        };
+        save(0x8df6e4, 4); // Active profile pointer.
+        save(0x8df6e8, 0x380); // Both mutable profile banks.
+        save(0x8dfa68, 8); // Profile selectors.
+        save(0x8e1424, 0x20); // Viewport dimensions and scale.
+        save(0x91b6a0, 0x82); // Camera-relative status placement.
+        save(0x91f77c, 0xa2); // The old display geometry words.
+        save(0x91fa72, 1);
+        if (!out) throw std::runtime_error("Could not write XTR race viewport witness " + path.string());
+    }
+
     void save_race_heap_exit_witness(const fs::path& path) {
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(track_memory(0x8dcec2, XTR_RACE_HEAP_BYTES)), XTR_RACE_HEAP_BYTES);
@@ -880,6 +895,82 @@ private:
     XtrRaceBufferLayout race_buffer_layout() {
         return xtr_race_buffer_layout(runtime_.read16(0x8e144c) != 0,
                                       (runtime_.read16(0x8e143e) & 0x8000u) != 0);
+    }
+
+    void setup_race_viewport() {
+        constexpr u32 heights = 0x8df34c, selectors = 0x8dfa68, stride = 14;
+        const auto local = runtime_.read16(0x8e141c);
+        const bool extra = runtime_.read16(0x8e1ecc) != 0;
+        const unsigned layout = local - !extra;
+        if (layout >= XTR_VIEW_LAYOUTS)
+            throw FatalError{"invalid XTR viewport layout", 0x8e141c};
+        const auto selector = selectors + 2u * layout;
+        const unsigned preset = runtime_.read16(selector);
+        if (preset >= XTR_VIEW_PROFILES)
+            throw FatalError{"invalid XTR viewport preset", selector};
+        const auto bank = runtime_.read16(0x8e143e) & 0x8000u ? 0x8df6e8u : 0x8df8a8u;
+        const auto row = bank + layout * XTR_VIEW_PROFILES * stride;
+        XtrViewProfile profiles[XTR_VIEW_PROFILES];
+        u16 rows[XTR_VIEW_PROFILES];
+        for (unsigned i = 0; i < XTR_VIEW_PROFILES; ++i) {
+            const auto p = row + stride * i;
+            profiles[i] = {runtime_.read16(p), runtime_.read16(p + 2), runtime_.read16(p + 4),
+                runtime_.read16(p + 6), runtime_.read16(p + 8), runtime_.read16(p + 10), runtime_.read16(p + 12)};
+            rows[i] = runtime_.read16(heights + i * 2u);
+        }
+        const auto view = xtr_race_viewport(profiles, rows, preset, local, extra, runtime_.read16(0x8e144c) != 0);
+        const auto profile = row + stride * view.preset;
+        if (view.reset_preset) {
+            runtime_.write16(selector, view.preset);
+            runtime_.write16(row + stride * preset + 10, 2);
+            runtime_.write16(profile + 10, view.profile.vertical_step);
+        }
+        runtime_.write32(0x8df6e4, profile);
+        runtime_.write16(0x8e1424, view.profile.horizontal_step);
+        runtime_.write16(0x8e1426, view.profile.vertical_step);
+        runtime_.write16(0x8e1428, view.width);
+        runtime_.write16(0x8e142a, view.height);
+        runtime_.write16(0x8e142c, view.buffer_height);
+        runtime_.write16(0x8e142e, view.total_height);
+        runtime_.write16(0x8e1430, view.double_width);
+        runtime_.write16(0x8e1432, view.double_height);
+        runtime_.write16(0x8e1434, view.quarter_width);
+        runtime_.write16(0x8e1436, view.profile.camera_height);
+        runtime_.write16(0x8e1438, view.horizon);
+        runtime_.write16(0x8e143a, view.profile.panorama);
+        runtime_.write16(0x8e14b4, view.profile.frame_cap);
+
+        // Keep the status and display geometry consumed by the remaining
+        // original raster callbacks. None of these writes touch hardware.
+        for (unsigned i = 0; i < 8; ++i)
+            runtime_.write8(0x91b6a0 + i * 16u, static_cast<u8>(view.display_top));
+        runtime_.write16(0x91b720, view.status_origin);
+        runtime_.write8(0x91b6a1, static_cast<u8>(view.left_inset));
+        runtime_.write8(0x91b6b1, static_cast<u8>(view.left_inset));
+        runtime_.write8(0x91b6c1, static_cast<u8>(view.right_inset));
+        runtime_.write16(0x91f77c, view.display_control);
+        runtime_.write16(0x91f790, view.row_modulo);
+        runtime_.write8(0x91f798, static_cast<u8>(view.display_top));
+        runtime_.write8(0x91f799, static_cast<u8>(view.display_left));
+        runtime_.write8(0x91f79c, static_cast<u8>(view.display_bottom));
+        runtime_.write8(0x91f79d, static_cast<u8>(view.display_right));
+        runtime_.write8(0x91f7a1, static_cast<u8>(view.window_left));
+        runtime_.write8(0x91f7a5, static_cast<u8>(view.window_right));
+        for (const u32 address : {0x91f7a6u, 0x91f7f6u, 0x91fa72u})
+            runtime_.write8(address, static_cast<u8>(view.window_bottom));
+        runtime_.write8(0x91f818, static_cast<u8>(view.strip_top));
+        runtime_.write8(0x91f81c, static_cast<u8>(view.strip_bottom));
+
+        // Preserve the scratch register widths at the translated return.
+        cpu_.a[0] = profile;
+        cpu_.a[1] = row;
+        cpu_.a[3] = heights;
+        cpu_.d[0] = (cpu_.d[0] & 0xffff0000u) | (view.double_width ? view.width : view.strip_bottom);
+        cpu_.d[1] = view.display_rows;
+        cpu_.d[2] = (cpu_.d[2] & 0xffff0000u) | view.right_inset;
+        cpu_.d[3] = (cpu_.d[3] & 0xffff0000u) | view.height;
+        cpu_.x = view.double_width ? (view.profile.width & 0x8000u) != 0 : view.strip_bottom < view.strip_top;
+        sem::logic_flags16(cpu_, view.double_width ? view.width : 0);
     }
 
     void restore_race_heap_device_state() {
@@ -3359,6 +3450,10 @@ private:
         case 0x919334: setup_race_course(); return true;
         case 0x91974c: setup_race_grid(); return true;
         case 0x919ace: setup_race_roster(); return true;
+        case 0x919f50:
+            setup_race_viewport();
+            cpu_.pc = pop_ram32_68020(runtime_, cpu_);
+            return true;
         case 0x91a1fa:
             initialize_race_draw_workspace();
             cpu_.pc = pop_ram32_68020(runtime_, cpu_);
@@ -3943,6 +4038,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             else controls &= static_cast<u8>(~event->second.bit);
         const auto previous_frame = frontend.race_frames();
         const bool was_racing = frontend.race_started();
+        const bool was_paused = capture_setup && frontend.race_paused();
         try {
             frontend.tick(controls);
         } catch (...) {
@@ -3953,6 +4049,9 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         const bool capture = field == frames[i];
         if (capture_setup && !was_racing && frontend.race_started())
             frontend.save_race_setup_witness(output / ("race-setup-" + std::to_string(field) + ".bin"));
+        if (capture_setup && frontend.race_started() &&
+            (!was_racing || (was_paused && !frontend.race_paused())))
+            frontend.save_race_viewport_witness(output / ("viewport-" + std::to_string(field) + ".bin"));
         if (capture_setup && was_racing && !frontend.race_started())
             frontend.save_race_heap_exit_witness(output / ("race-heap-exit-" + std::to_string(field) + ".bin"));
         if (audio_from) {

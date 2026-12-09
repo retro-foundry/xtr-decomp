@@ -480,6 +480,12 @@ the first-free slot order, each allocation's trailing marker and the
 address checksum. In the four-race Cup replay, every start matched the
 previous build and all four exits cleared the registry and checksum.
 
+Race start and pause resume now select and size their viewports in C.
+The original profiles still determine camera height, horizon, scale,
+status placement and frame cap. The short allocation profile retains
+its original fallback for oversized doubled views. The old geometry
+words are kept only for the raster setup that still reads them.
+
 ## Still translated
 
 Most of the FrontEnd, the rest of race initialization and car simulation,

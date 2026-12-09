@@ -70,6 +70,26 @@ typedef enum {
     XTR_START_OBJECT_KEEP, XTR_START_OBJECT_DISABLE, XTR_START_OBJECT_VARIANT_1, XTR_START_OBJECT_VARIANT_2
 } XtrStartObject;
 
+enum { XTR_VIEW_PROFILES = 8, XTR_VIEW_LAYOUTS = 4, XTR_SHORT_VIEW_FALLBACK = 4 };
+
+typedef struct {
+    uint16_t horizon, camera_height, width, panorama, horizontal_step, vertical_step, frame_cap;
+} XtrViewProfile;
+
+typedef struct {
+    XtrViewProfile profile;
+    unsigned preset;
+    bool reset_preset, double_width, double_height;
+    uint16_t width, height, buffer_height, total_height, horizon, quarter_width, display_rows;
+    uint16_t left_inset, right_inset, status_origin, display_control, row_modulo;
+    uint16_t display_left, display_right, window_left, window_right;
+    uint16_t display_top, display_bottom, window_bottom, strip_top, strip_bottom;
+} XtrRaceViewport;
+
+XtrRaceViewport xtr_race_viewport(const XtrViewProfile profiles[XTR_VIEW_PROFILES],
+                                 const uint16_t heights[XTR_VIEW_PROFILES],
+                                 unsigned preset, uint16_t local_players, bool extra_view, bool wide);
+
 enum { XTR_RACE_BUFFER_SLOTS = 10 };
 
 typedef struct {

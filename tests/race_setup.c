@@ -32,8 +32,45 @@ static bool check_grid(void)
     return true;
 }
 
+static bool check_viewports(void)
+{
+    // Original height table at $8df34c.
+    const uint16_t heights[XTR_VIEW_PROFILES] = {26, 32, 42, 50, 64, 80, 128, 100};
+    XtrViewProfile profiles[XTR_VIEW_PROFILES] = {
+        [3] = {.horizon = 42, .camera_height = 45, .width = 128, .panorama = 1,
+               .horizontal_step = 1, .vertical_step = 1, .frame_cap = 3},
+        [4] = {.horizon = 42, .camera_height = 45, .width = 320, .panorama = 1,
+               .horizontal_step = 2, .vertical_step = 2, .frame_cap = 1},
+        [6] = {.horizon = 96, .camera_height = 90, .width = 320, .panorama = 1,
+               .horizontal_step = 2, .vertical_step = 1, .frame_cap = 2},
+    };
+    const XtrRaceViewport short_view = xtr_race_viewport(profiles, heights, 4, 1, false, false);
+    const XtrRaceViewport split = xtr_race_viewport(profiles, heights, 3, 2, true, true);
+    const XtrRaceViewport wide = xtr_race_viewport(profiles, heights, 6, 1, false, true);
+    const XtrRaceViewport fallback = xtr_race_viewport(profiles, heights, 6, 1, false, false);
+    return !short_view.reset_preset && !short_view.double_width && !short_view.double_height &&
+        short_view.width == 160 && short_view.height == 64 && short_view.buffer_height == 128 &&
+        short_view.horizon == 42 && short_view.quarter_width == 40 && short_view.status_origin == 0 &&
+        short_view.left_inset == 64 && short_view.right_inset == 192 &&
+        short_view.display_control == 0x400f && short_view.row_modulo == (uint16_t)-40 &&
+        short_view.display_left == 129 && short_view.display_right == 193 &&
+        short_view.display_top == 82 && short_view.display_bottom == 210 && short_view.strip_bottom == 254 &&
+        !split.reset_preset && split.double_width && split.double_height && split.width == 256 &&
+        split.height == 100 && split.buffer_height == 100 && split.total_height == 300 &&
+        split.display_rows == 150 && split.horizon == 84 && split.quarter_width == 32 &&
+        split.left_inset == 80 && split.right_inset == 176 && split.status_origin == 16 &&
+        split.display_control == 13 && !split.row_modulo && split.display_top == 42 &&
+        split.display_bottom == 342 && split.window_left == 72 && split.window_right == 184 &&
+        split.window_bottom == 343 && split.strip_top == 347 && split.strip_bottom == 386 &&
+        !wide.reset_preset && wide.preset == 6 && wide.height == 256 && wide.horizon == 192 &&
+        fallback.reset_preset && fallback.preset == 4 && fallback.profile.vertical_step == 1 &&
+        fallback.height == 128 && fallback.horizon == 84 && fallback.profile.frame_cap == 1 &&
+        profiles[4].vertical_step == 2;
+}
+
 int main(void)
 {
+    if (!check_viewports()) return EXIT_FAILURE;
     const XtrRaceBufferLayout short_view = xtr_race_buffer_layout(false, false),
                               wide_view = xtr_race_buffer_layout(true, false),
                               chunky_view = xtr_race_buffer_layout(true, true);
