@@ -1,9 +1,7 @@
 #include "native_callback.hpp"
 #include "art_io.hpp"
-#include "frontend_live.h"
-#include "frontend_services.hpp"
+#include "game_runtime.h"
 #include "lap_record.h"
-#include "race_live.h"
 #include "race_pause.h"
 #include "race_ai.h"
 #include "race_projection.h"
@@ -16,14 +14,10 @@
 #include "race_hud.h"
 #include "race_sfx.h"
 #include "course_service.h"
-#include "game_images.h"
-#include "race_audio.hpp"
-#include "race_display.hpp"
 #include "season_flow.h"
-#include "frontend_field.h"
 #include "race_view.hpp"
 #include "sdl_view.h"
-#include "sdl_run.h"
+#include "sdl_game.h"
 
 #include <SDL3/SDL.h>
 #define SDL_MAIN_HANDLED
@@ -34,12 +28,12 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <sstream>
 #include <string>
@@ -50,38 +44,44 @@ namespace {
 using namespace xtr::abi;
 namespace fs = std::filesystem;
 
-struct MenuLiveOwner : XtrFrontendLive {
-    MenuLiveOwner() : XtrFrontendLive{} {}
-    ~MenuLiveOwner() { xtr_frontend_live_close(this); }
-};
+using PcmField = std::array<std::int16_t, XTR_RACE_PCM_SAMPLES>;
 
 class Frontend {
-    static constexpr u32 native_return = 0xfffffff0;
 public:
-    ~Frontend() {
-        xtr_race_renderer_release(&renderer_);
-        xtr_race_image_close(&race_image_);
-    }
-
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
-             bool deterministic_replay, fs::path save_dir = {})
-        : runtime_(ram_),
-          art_(xtr::open_frontend_art(art)), art_path_(art) {
-        trace_contacts_ = deterministic_replay &&
-            (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"));
-        trace_ai_ = deterministic_replay && std::getenv("XTR_TEST_AI_TRACE");
-        trace_renderer_ = deterministic_replay && std::getenv("XTR_TEST_RENDER_TRACE");
-        trace_standings_ = deterministic_replay && std::getenv("XTR_TEST_STANDINGS_TRACE");
-        trace_items_ = deterministic_replay && std::getenv("XTR_TEST_ITEMS");
-        require_image(xtr_front_image_install(&ram_.native_data(), xtr::path_utf8(program_path).c_str()), program_path);
-        services_ = std::make_unique<xtr::FrontendServices>(runtime_, assets, std::span<const u16>{},
-            deterministic_replay ? std::optional<u32>{0x585452} : std::nullopt, std::move(save_dir));
-        bind_race();
-        bind_menu();
-        xtr_frontend_live_boot(&front_menu_);
-        const auto race_path = program_path.parent_path() / "Race.xtrp";
-        require_image(xtr_race_image_open(&race_image_, &services_->native_heap(),
-                                         xtr::path_utf8(race_path).c_str()), race_path);
+             bool deterministic, const fs::path& save_dir) {
+        const auto asset_path = fs::canonical(assets);
+        const auto program = xtr::path_utf8(program_path);
+        const auto race = xtr::path_utf8(program_path.parent_path() / "Race.xtrp");
+        const auto root = xtr::path_utf8(asset_path);
+        const auto packed = xtr::path_utf8(asset_path.parent_path() / "packed");
+        const auto art_path = xtr::path_utf8(art);
+        const auto save = xtr::path_utf8(save_dir);
+        const XtrGamePaths paths{program.c_str(), race.c_str(), root.c_str(), packed.c_str(),
+                                 art_path.c_str(), save.c_str()};
+        unsigned trace = 0;
+        if (deterministic) {
+            if (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"))
+                trace |= XTR_GAME_TRACE_CONTACTS;
+            if (std::getenv("XTR_TEST_AI_TRACE")) trace |= XTR_GAME_TRACE_AI;
+            if (std::getenv("XTR_TEST_RENDER_TRACE")) trace |= XTR_GAME_TRACE_RENDER;
+            if (std::getenv("XTR_TEST_STANDINGS_TRACE")) trace |= XTR_GAME_TRACE_STANDINGS;
+            trace_items_ = std::getenv("XTR_TEST_ITEMS") != nullptr;
+        }
+        XtrGameError error{};
+        game_.reset(xtr_game_open(&paths, deterministic ? 0x585452u : std::random_device{}(), trace, &error));
+        if (!game_) {
+            if (error.kind == XTR_GAME_NO_MEMORY) throw std::bad_alloc{};
+            if (error.kind == XTR_GAME_FAULT) {
+                const auto message = std::string(error.detail) + " at $" + [&] {
+                    char address[9];
+                    std::snprintf(address, sizeof(address), "%08x", error.address);
+                    return std::string(address);
+                }();
+                throw std::runtime_error(message);
+            }
+            throw std::runtime_error(error.detail);
+        }
     }
 
     void tick(u8 controls) {
@@ -92,139 +92,135 @@ public:
     }
 
     void tick(const XtrInputFrame& input) {
-        const auto scene = xtr_frontend_art_scene(art_.get());
-        const XtrFrontendField field{
-            menu_memory(), &cpu_, &input_, &control_editor_, &awaiting_menu_confirm_release_,
-            &race_started_, XTR_RACE_FRAME_PUBLISHED,
-            [](void* context, u8 controls) { xtr_race_live_advance(&static_cast<Frontend*>(context)->race_, controls); },
-            [](void* context) { xtr_frontend_live_redraw(&static_cast<Frontend*>(context)->front_menu_); },
-            [](void* context) { static_cast<Frontend*>(context)->step(); },
-            [](void* context) { static_cast<Frontend*>(context)->shutdown(); },
-        };
-        if (!xtr_frontend_tick(&field, &input, scene == XTR_SCENE_PICKER || scene == XTR_SCENE_PREVIEW))
-            throw FatalError{"FrontEnd did not reach the next tick boundary", cpu_.pc};
+        if (!xtr_game_tick(game_.get(), &input)) check_game();
     }
 
     void shutdown() {
-        if (xtr_frontend_live_shutdown(&front_menu_)) xtr_music_stop(&race_music_);
+        if (!xtr_game_shutdown(game_.get())) check_game();
     }
 
     void compose(xtr::Screen& screen) {
-        if (race_started_) {
-            if (!race_display_) race_display_.emplace(art_path_);
-            race_display_->compose(screen, {race_frame_.data(), race_frame_size_}, race_palette_, ram_);
-            return;
-        }
-        xtr_frontend_live_compose(&front_menu_, screen.data());
+        if (!xtr_game_compose(game_.get(), screen.data())) check_game();
     }
-    u32 callback() { return runtime_.read32(0x876890); }
-    u32 menu() { return runtime_.read32(0x876a72); }
-    u16 state() { return runtime_.read16(0x876894); }
-    u32 pc() const noexcept { return cpu_.pc; }
-    bool race_started() const noexcept { return race_started_; }
-    bool exited() const noexcept { return cpu_.pc == XTR_FRONTEND_SHUTDOWN; }
-    bool race_paused() const { return race_started_ && ram_.peek16(0x8e151c) == 1; }
-    unsigned race_frames() const noexcept { return race_frames_; }
-    void report_race_probes() const {
-        if (trace_contacts_) {
-            std::printf("%u blocking wall contacts\n", contact_trace_.vehicle.wall_contacts);
-            std::printf("%u wall rebounds, %u stops or resets\n", contact_trace_.vehicle.wall_rebounds, contact_trace_.vehicle.wall_stops);
-            std::printf("%u car-to-car contact dispatches\n", contact_trace_.vehicle.car_contacts);
-            std::printf("%u car-to-car speed transfers\n", contact_trace_.vehicle.car_impacts);
-            std::printf("%u airborne bounces, %u reflections, %u crashes\n",
-                        contact_trace_.vehicle.air_bounces, contact_trace_.vehicle.air_reflections, contact_trace_.vehicle.air_crashes);
-            std::printf("%u close car crashes, %u contact spins\n", contact_trace_.vehicle.close_crashes, contact_trace_.vehicle.contact_spins);
-            std::printf("%u prop value, %u solid, %u fade, %u spin, %u push dispatches\n",
-                        contact_trace_.props[XTR_TRACK_VALUE], contact_trace_.props[XTR_TRACK_SOLID], contact_trace_.props[XTR_TRACK_FADE],
-                        contact_trace_.props[XTR_TRACK_SPIN], contact_trace_.props[XTR_TRACK_PUSH]);
-            std::printf("%u prop top glances, %u underside crashes\n", contact_trace_.glances, contact_trace_.underside_crashes);
-        }
-        if (trace_ai_)
-            std::printf("%u computer driver gate advances, %u recoveries, %u item decisions\n",
-                        driver_stats_.gate_advances, driver_stats_.recoveries, driver_stats_.items);
-        if (trace_renderer_)
-            std::printf("%u backdrop clears, %u panorama draws (%u tall, %u dense), %u projected ground rows\n",
-                        renderer_.stats.clears, renderer_.stats.panoramas, renderer_.stats.tall_panoramas,
-                        renderer_.stats.dense_panoramas, renderer_.stats.ground_rows);
-        if (trace_renderer_)
-            std::printf("%u car, %u effect and %u trackside scene entries\n",
-                        renderer_.stats.cars, renderer_.stats.effects, renderer_.stats.objects);
-        if (trace_renderer_)
-            std::printf("%u chunky sprites drawn (%u mirrored)\n", renderer_.stats.sprites, renderer_.stats.mirrored_sprites);
-        if (trace_standings_)
-            std::printf("%u race standings updates\n", progress_stats_.standings);
-        if (trace_standings_)
-            std::printf("%u forward gates, %u backward gates, %u laps, %u human finishes\n",
-                        progress_stats_.forward_gates, progress_stats_.backward_gates, progress_stats_.laps, progress_stats_.human_finishes);
-        if (trace_standings_)
-            std::printf("%u post-finish rollouts, %u primary and %u alternate result pages\n",
-                        progress_stats_.rollouts, progress_stats_.primary_results, progress_stats_.alternate_results);
-        if (trace_standings_)
-            std::printf("%u Cup opponent presets, %u Cup grid reversals, %u Cup podium orders\n",
-                        competition_trace_.presets, competition_trace_.grid_reversals, competition_trace_.podium_orders);
-        if (trace_standings_)
-            std::printf("%u result exports, %u unfinished human drivers moved to the rear\n",
-                        race_exports_, deferred_drivers_);
-    }
-    void mix_race_audio(std::int16_t* pcm) { race_audio_.mix(ram_, race_started_, pcm); }
+    XtrGame* native_game() const { return game_.get(); }
 
-    xtr::RaceAudio::Field mix_race_audio() {
-        xtr::RaceAudio::Field pcm;
+    void check_game() const {
+        const auto& fault = game_->error;
+        switch (fault.kind) {
+        case XTR_GAME_OK: break;
+        case XTR_GAME_FAULT: throw FatalError{fault.detail, fault.address};
+        case XTR_GAME_READ_FAULT:
+        case XTR_GAME_WRITE_FAULT: throw MemoryFault{fault.address, fault.kind == XTR_GAME_READ_FAULT};
+        case XTR_GAME_NO_MEMORY: throw std::bad_alloc{};
+        case XTR_GAME_HOST_ERROR: throw std::runtime_error(fault.detail);
+        }
+    }
+
+    u32 callback() { return read32(0x876890); }
+    u32 menu() { return read32(0x876a72); }
+    u16 state() { return read16(0x876894); }
+    u32 pc() const noexcept { return game_->frame.pc; }
+    bool race_started() const noexcept { return game_->racing; }
+    bool exited() const noexcept { return xtr_game_exited(game_.get()); }
+    bool race_paused() const { return xtr_game_paused(game_.get()); }
+    unsigned race_frames() const noexcept { return game_->race_frames; }
+    void report_race_probes() const {
+        if (game_->trace & XTR_GAME_TRACE_CONTACTS) {
+            std::printf("%u blocking wall contacts\n", game_->contact_trace.vehicle.wall_contacts);
+            std::printf("%u wall rebounds, %u stops or resets\n", game_->contact_trace.vehicle.wall_rebounds, game_->contact_trace.vehicle.wall_stops);
+            std::printf("%u car-to-car contact dispatches\n", game_->contact_trace.vehicle.car_contacts);
+            std::printf("%u car-to-car speed transfers\n", game_->contact_trace.vehicle.car_impacts);
+            std::printf("%u airborne bounces, %u reflections, %u crashes\n",
+                        game_->contact_trace.vehicle.air_bounces, game_->contact_trace.vehicle.air_reflections, game_->contact_trace.vehicle.air_crashes);
+            std::printf("%u close car crashes, %u contact spins\n", game_->contact_trace.vehicle.close_crashes, game_->contact_trace.vehicle.contact_spins);
+            std::printf("%u prop value, %u solid, %u fade, %u spin, %u push dispatches\n",
+                        game_->contact_trace.props[XTR_TRACK_VALUE], game_->contact_trace.props[XTR_TRACK_SOLID], game_->contact_trace.props[XTR_TRACK_FADE],
+                        game_->contact_trace.props[XTR_TRACK_SPIN], game_->contact_trace.props[XTR_TRACK_PUSH]);
+            std::printf("%u prop top glances, %u underside crashes\n", game_->contact_trace.glances, game_->contact_trace.underside_crashes);
+        }
+        if (game_->trace & XTR_GAME_TRACE_AI)
+            std::printf("%u computer driver gate advances, %u recoveries, %u item decisions\n",
+                        game_->driver_trace.gate_advances, game_->driver_trace.recoveries, game_->driver_trace.items);
+        if (game_->trace & XTR_GAME_TRACE_RENDER)
+            std::printf("%u backdrop clears, %u panorama draws (%u tall, %u dense), %u projected ground rows\n",
+                        game_->renderer.stats.clears, game_->renderer.stats.panoramas, game_->renderer.stats.tall_panoramas,
+                        game_->renderer.stats.dense_panoramas, game_->renderer.stats.ground_rows);
+        if (game_->trace & XTR_GAME_TRACE_RENDER)
+            std::printf("%u car, %u effect and %u trackside scene entries\n",
+                        game_->renderer.stats.cars, game_->renderer.stats.effects, game_->renderer.stats.objects);
+        if (game_->trace & XTR_GAME_TRACE_RENDER)
+            std::printf("%u chunky sprites drawn (%u mirrored)\n", game_->renderer.stats.sprites, game_->renderer.stats.mirrored_sprites);
+        if (game_->trace & XTR_GAME_TRACE_STANDINGS)
+            std::printf("%u race standings updates\n", game_->progress_trace.standings);
+        if (game_->trace & XTR_GAME_TRACE_STANDINGS)
+            std::printf("%u forward gates, %u backward gates, %u laps, %u human finishes\n",
+                        game_->progress_trace.forward_gates, game_->progress_trace.backward_gates, game_->progress_trace.laps, game_->progress_trace.human_finishes);
+        if (game_->trace & XTR_GAME_TRACE_STANDINGS)
+            std::printf("%u post-finish rollouts, %u primary and %u alternate result pages\n",
+                        game_->progress_trace.rollouts, game_->progress_trace.primary_results, game_->progress_trace.alternate_results);
+        if (game_->trace & XTR_GAME_TRACE_STANDINGS)
+            std::printf("%u Cup opponent presets, %u Cup grid reversals, %u Cup podium orders\n",
+                        game_->competition_trace.presets, game_->competition_trace.grid_reversals, game_->competition_trace.podium_orders);
+        if (game_->trace & XTR_GAME_TRACE_STANDINGS)
+            std::printf("%u result exports, %u unfinished human drivers moved to the rear\n",
+                        game_->race_exports, game_->deferred_drivers);
+    }
+    void mix_race_audio(std::int16_t* pcm) { xtr_game_mix_effects(game_.get(), pcm); }
+
+    PcmField mix_race_audio() {
+        PcmField pcm;
         mix_race_audio(pcm.data());
         return pcm;
     }
 
-    void mix_music(std::int16_t* pcm) {
-        static_assert(xtr::RaceAudio::sample_rate == XTR_MUSIC_RATE);
-        xtr_music_mix(race_started_ ? &race_music_ : &front_menu_.theme.player, pcm, XTR_RACE_PCM_SAMPLES / 2);
-    }
+    void mix_music(std::int16_t* pcm) { xtr_game_mix_music(game_.get(), pcm); }
 
-    xtr::RaceAudio::Field mix_music() {
-        xtr::RaceAudio::Field pcm;
+    PcmField mix_music() {
+        PcmField pcm;
         mix_music(pcm.data());
         return pcm;
     }
 
     void write_music_witness(std::ostream& out, unsigned field) {
-        const auto& module = race_started_ ? race_music_ : front_menu_.theme.player;
-        out << field << ' ' << race_started_ << ' ' << module.playing << ' '
-            << static_cast<std::int16_t>(ram_.peek16(module_choice)) << ' '
+        const auto& module = game_->racing ? game_->music : game_->front.theme.player;
+        out << field << ' ' << game_->racing << ' ' << module.playing << ' '
+            << static_cast<std::int16_t>(peek16(module_choice)) << ' '
             << module.muted << ' ' << module.order << ' ' << module.row << ' '
-            << module.tick << ' ' << module.tempo << ' ' << (race_started_ && race_paused()) << '\n';
+            << module.tick << ' ' << module.tempo << ' ' << (game_->racing && race_paused()) << '\n';
         if (!out) throw std::runtime_error("Could not write XTR music-state capture");
     }
 
     void save_setup_witness(const fs::path& path) const {
         std::ofstream out(path);
-        const auto current = ram_.peek32(0x876a72);
-        out << current << ' ' << (current ? ram_.peek16(current + 0x16) : 0) << ' '
-            << ram_.peek16(menu_preferences + 4) << ' ' << unsigned(ram_.peek8(menu_preferences + 0x10)) << ' '
-            << ram_.peek16(0x876a7e) << ' ' << static_cast<std::int16_t>(ram_.peek16(module_choice)) << ' '
-            << unsigned(ram_.peek8(menu_preferences + 8)) << ' ' << unsigned(ram_.peek8(menu_preferences + 9));
-        for (unsigned i = 0; i < 3; ++i) out << ' ' << unsigned(ram_.peek8(menu_preferences + 0x6a + i));
+        const auto current = peek32(0x876a72);
+        out << current << ' ' << (current ? peek16(current + 0x16) : 0) << ' '
+            << peek16(menu_preferences + 4) << ' ' << unsigned(peek8(menu_preferences + 0x10)) << ' '
+            << peek16(0x876a7e) << ' ' << static_cast<std::int16_t>(peek16(module_choice)) << ' '
+            << unsigned(peek8(menu_preferences + 8)) << ' ' << unsigned(peek8(menu_preferences + 9));
+        for (unsigned i = 0; i < 3; ++i) out << ' ' << unsigned(peek8(menu_preferences + 0x6a + i));
         out << '\n';
         if (!out) throw std::runtime_error("Could not write XTR setup-state capture");
     }
 
     void save_controller_witness(const fs::path& path) const {
         std::ofstream out(path, std::ios::binary);
-        const auto menu = ram_.peek32(0x876a72);
+        const auto menu = peek32(0x876a72);
         const auto word = [&](u32 value) {
             for (int i = 24; i >= 0; i -= 8) out.put(static_cast<char>(value >> i));
         };
         word(menu);
-        word(menu ? ram_.peek16(menu + 0x16) : 0);
+        word(menu ? peek16(menu + 0x16) : 0);
         for (unsigned i = 0; i < XTR_CONTROL_BYTES * XTR_CONTROL_SLOTS; ++i)
-            out.put(static_cast<char>(ram_.peek8(XTR_BOOT_INPUT_MAP + i)));
+            out.put(static_cast<char>(peek8(XTR_BOOT_INPUT_MAP + i)));
         if (!out) throw std::runtime_error("Could not write XTR controller capture");
     }
 
     std::string course_name() const {
         std::string course;
-        const u32 name = ram_.peek32(0x878556);
+        const u32 name = peek32(0x878556);
         if (name >= 0x200000 && name < 0xa00000 - 32) {
             for (unsigned i = 0; i < 32; ++i) {
-                const auto ch = ram_.peek8(name + i);
+                const auto ch = peek8(name + i);
                 if (!ch || ch < 32 || ch >= 127 || ch == '"' || ch == '\\') break;
                 course.push_back(static_cast<char>(ch));
             }
@@ -235,21 +231,21 @@ public:
     void write_crash_context(std::ostream& out) const {
         const auto course = course_name();
         out << "Course: " << (course.empty() ? "(none)" : course) << '\n'
-            << "Engine class: " << ram_.peek16(0x8785f4) << "  Menu state: " << ram_.peek16(0x876894) << '\n'
-            << "Guest PC: $" << std::hex << cpu_.pc << "  Last native entry: $" << last_native_entry_ << '\n'
-            << "A4: $" << cpu_.a[4] << "  A7: $" << cpu_.a[7]
-            << "  Stack top: $" << ram_.peek32(cpu_.a[7]) << std::dec << '\n';
-        if (!race_started_) return;
-        out << "Race field: " << ram_.peek32(0x8e14b6) << "  Published frames: " << race_frames_ << '\n';
-        const auto count = std::min<unsigned>(8, ram_.peek16(0x8e1422));
+            << "Engine class: " << peek16(0x8785f4) << "  Menu state: " << peek16(0x876894) << '\n'
+            << "Guest PC: $" << std::hex << game_->frame.pc << "  Last native entry: $" << game_->last_entry << '\n'
+            << "A4: $" << game_->frame.a[4] << "  A7: $" << game_->frame.a[7]
+            << "  Stack top: $" << peek32(game_->frame.a[7]) << std::dec << '\n';
+        if (!game_->racing) return;
+        out << "Race field: " << peek32(0x8e14b6) << "  Published frames: " << game_->race_frames << '\n';
+        const auto count = std::min<unsigned>(8, peek16(0x8e1422));
         for (unsigned i = 0; i < count; ++i) {
             const u32 car = 0x8e16da + i * 0xe2;
-            out << "Car " << i + 1 << (ram_.peek16(car + 2) ? " human" : " CPU")
-                << "  mode " << ram_.peek16(car + 4) << "  surface effect " << ram_.peek16(car + 0x34)
-                << "  height " << static_cast<std::int16_t>(ram_.peek16(car + 6))
-                << "  item " << static_cast<std::int16_t>(ram_.peek16(car + 0x2c))
-                << "  position $" << std::hex << ram_.peek32(car + 0x6c)
-                << ",$" << ram_.peek32(car + 0x70) << std::dec << '\n';
+            out << "Car " << i + 1 << (peek16(car + 2) ? " human" : " CPU")
+                << "  mode " << peek16(car + 4) << "  surface effect " << peek16(car + 0x34)
+                << "  height " << static_cast<std::int16_t>(peek16(car + 6))
+                << "  item " << static_cast<std::int16_t>(peek16(car + 0x2c))
+                << "  position $" << std::hex << peek32(car + 0x6c)
+                << ",$" << peek32(car + 0x70) << std::dec << '\n';
         }
     }
 
@@ -257,95 +253,95 @@ public:
         const auto course = course_name();
         constexpr u32 player = 0x8e16da;
         auto race_word = [&](u32 address) -> int {
-            return race_started_ ? static_cast<std::int16_t>(ram_.peek16(address)) : 0;
+            return game_->racing ? static_cast<std::int16_t>(peek16(address)) : 0;
         };
         auto position = [&](u32 address) -> std::int32_t {
-            return race_started_ ? static_cast<std::int32_t>(ram_.peek32(address)) : 0;
+            return game_->racing ? static_cast<std::int32_t>(peek32(address)) : 0;
         };
-        const u32 record = ram_.peek32(0x878560);
+        const u32 record = peek32(0x878560);
         const unsigned best_record = record >= 0x878b3c && record <= 0x878b3c + 0x2600 - 38 ?
-                                         ram_.peek16(record + 36) : 0;
+                                         peek16(record + 36) : 0;
         std::printf("{\"field\":%u,\"pc\":%u,\"race\":%u,\"frames\":%u,\"course\":\"%s\","
                     "\"track_ready\":%u,\"x\":%d,\"z\":%d,\"heading\":%d,\"lap\":%d,\"rank\":%d,"
                     "\"finished\":%d,\"countdown\":%d,\"countdown_ticks\":%d,"
                     "\"launch_mode\":%d,\"launch_latch\":%d,\"launch_timer\":%d,"
                     "\"best_lap\":%d,\"course_record\":%u,\"cup_place\":%u,\"menu_state\":%u",
-                    field, cpu_.pc, unsigned(race_started_), race_frames_, course.c_str(),
-                    unsigned(xtr_frontend_art_scene(art_.get()) == XTR_SCENE_PREVIEW && ram_.peek32(0x87862a)),
+                    field, game_->frame.pc, unsigned(game_->racing), game_->race_frames, course.c_str(),
+                    unsigned(xtr_frontend_art_scene(game_->art) == XTR_SCENE_PREVIEW && peek32(0x87862a)),
                     position(player + 0x6c), position(player + 0x70), race_word(player + 0x8a),
                     race_word(player + 0xa2), race_word(player + 0xaa), race_word(player + 0xb2),
                     race_word(0x90ecc4), race_word(0x90ecc6), race_word(player + 4),
                     race_word(player + 6), race_word(player + 8), race_word(player + 0x9c), best_record,
-                    xtr_frontend_art_cup_place(art_.get()),
-                    unsigned(ram_.peek16(0x876894)));
+                    xtr_frontend_art_cup_place(game_->art),
+                    unsigned(peek16(0x876894)));
         if (trace_items_)
             std::printf(",\"item\":%d,\"item_state\":%d,\"item_timer\":%d,\"speed\":%d,\"item_effects\":%d",
                         race_word(player + 0x2c), race_word(player + 0x20),
                         race_word(player + 0x22), race_word(player + 0x64),
-                        race_started_ ? race_word(0x903558) + 1 : 0);
-        if (cpu_.pc == 0x87156e) {
-            const auto driver = ram_.peek32(XTR_GARAGE_DRIVER);
+                        game_->racing ? race_word(0x903558) + 1 : 0);
+        if (game_->frame.pc == 0x87156e) {
+            const auto driver = peek32(XTR_GARAGE_DRIVER);
             std::printf(",\"garage_seat\":%u,\"garage_cash\":%u,\"garage_points\":%u,\"garage_option\":%u,"
                         "\"garage_upgrades\":[%u,%u,%u,%u,%u]",
-                        unsigned(ram_.peek16(XTR_GARAGE_SEAT)), ram_.peek32(driver + 8),
-                        unsigned(ram_.peek16(driver + 6)), unsigned(ram_.peek16(XTR_GARAGE_MENU + 0x16)),
-                        unsigned(ram_.peek16(driver + 0xe)), unsigned(ram_.peek16(driver + 0x10)),
-                        unsigned(ram_.peek16(driver + 0x12)), unsigned(ram_.peek16(driver + 0x14)),
-                        unsigned(ram_.peek16(driver + 0x16)));
+                        unsigned(peek16(XTR_GARAGE_SEAT)), peek32(driver + 8),
+                        unsigned(peek16(driver + 6)), unsigned(peek16(XTR_GARAGE_MENU + 0x16)),
+                        unsigned(peek16(driver + 0xe)), unsigned(peek16(driver + 0x10)),
+                        unsigned(peek16(driver + 0x12)), unsigned(peek16(driver + 0x14)),
+                        unsigned(peek16(driver + 0x16)));
         }
         std::puts("}");
         std::fflush(stdout);
     }
 
-    std::span<const u8> race_frame() const { return {race_frame_.data(), race_frame_size_}; }
+    std::span<const u8> race_frame() const { return {game_->indices, game_->indexed_bytes}; }
 
     void save_race_frame(const fs::path& path) const {
-        if (!race_frame_size_) return;
+        if (!game_->indexed_bytes) return;
         std::ofstream out(path, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(race_frame_.data()), race_frame_size_);
+        out.write(reinterpret_cast<const char*>(game_->indices), game_->indexed_bytes);
         if (!out) throw std::runtime_error("Could not write native Race frame " + path.string());
     }
 
     void save_race_telemetry(const fs::path& path) const {
-        if (!race_started_) return;
+        if (!game_->racing) return;
         constexpr u32 player = 0x8e16da;
         std::ofstream out(path);
-        out << "{\"frames\":" << race_frames_
-            << ",\"engine_class\":" << ram_.peek16(0x8785f4)
-            << ",\"x\":" << static_cast<std::int32_t>(ram_.peek32(player + 0x6c))
-            << ",\"z\":" << static_cast<std::int32_t>(ram_.peek32(player + 0x70))
-            << ",\"lap\":" << ram_.peek16(player + 0xa2)
-            << ",\"rank\":" << ram_.peek16(player + 0xaa)
-            << ",\"time\":" << static_cast<std::int16_t>(ram_.peek16(player + 0x9a))
+        out << "{\"frames\":" << game_->race_frames
+            << ",\"engine_class\":" << peek16(0x8785f4)
+            << ",\"x\":" << static_cast<std::int32_t>(peek32(player + 0x6c))
+            << ",\"z\":" << static_cast<std::int32_t>(peek32(player + 0x70))
+            << ",\"lap\":" << peek16(player + 0xa2)
+            << ",\"rank\":" << peek16(player + 0xaa)
+            << ",\"time\":" << static_cast<std::int16_t>(peek16(player + 0x9a))
             << ",\"paused\":" << (race_paused() ? "true" : "false")
-            << ",\"option\":" << ram_.peek16(0x90cee6)
-            << ",\"countdown\":" << static_cast<std::int16_t>(ram_.peek16(0x90ecc4));
+            << ",\"option\":" << peek16(0x90cee6)
+            << ",\"countdown\":" << static_cast<std::int16_t>(peek16(0x90ecc4));
         if (std::getenv("XTR_TEST_PAUSE_TRACE")) {
-            out << ",\"page\":" << ram_.peek16(XTR_PAUSE_PAGE)
-                << ",\"camera_height\":" << ram_.peek16(0x8e1436)
-                << ",\"horizon\":" << ram_.peek16(0x8e1438)
-                << ",\"frame_cap\":" << ram_.peek16(0x8e14b4)
-                << ",\"panorama\":" << static_cast<std::int16_t>(ram_.peek16(0x8e143a))
-                << ",\"dust\":" << static_cast<std::int16_t>(ram_.peek16(0x8dfa70))
-                << ",\"lap_times\":" << static_cast<std::int16_t>(ram_.peek16(XTR_PAUSE_LAP_TIMES));
+            out << ",\"page\":" << peek16(XTR_PAUSE_PAGE)
+                << ",\"camera_height\":" << peek16(0x8e1436)
+                << ",\"horizon\":" << peek16(0x8e1438)
+                << ",\"frame_cap\":" << peek16(0x8e14b4)
+                << ",\"panorama\":" << static_cast<std::int16_t>(peek16(0x8e143a))
+                << ",\"dust\":" << static_cast<std::int16_t>(peek16(0x8dfa70))
+                << ",\"lap_times\":" << static_cast<std::int16_t>(peek16(XTR_PAUSE_LAP_TIMES));
         }
         out << "}\n";
         if (!out) throw std::runtime_error("Could not write native Race telemetry " + path.string());
     }
 
     void save_track_witness(const fs::path& path) {
-        if (xtr_frontend_art_scene(art_.get()) != XTR_SCENE_PREVIEW) return;
-        const auto track = runtime_.read32(0x87862a); // preferences + $38
+        if (xtr_frontend_art_scene(game_->art) != XTR_SCENE_PREVIEW) return;
+        const auto track = read32(0x87862a); // preferences + $38
         if (!track) return;
-        const auto size = u32(runtime_.read16(track)) * runtime_.read16(track + 2);
+        const auto size = u32(read16(track)) * read16(track + 2);
         if (!size || size > 0x40000) throw FatalError{"invalid track dimensions", track};
-        const auto tiles = runtime_.read32(track + 0x5c);
-        const auto surface = runtime_.read32(track + 0x64);
+        const auto tiles = read32(track + 0x5c);
+        const auto surface = read32(track + 0x64);
         if (!tiles || !surface) throw FatalError{"missing track map data", track};
         std::ofstream out(path, std::ios::binary);
         const auto save = [&](u32 address, u32 length) {
             std::vector<u8> bytes(length);
-            for (u32 i = 0; i < length; ++i) bytes[i] = runtime_.read8(address + i);
+            for (u32 i = 0; i < length; ++i) bytes[i] = read8(address + i);
             out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         };
         // Compare only pointer-free fields and logical data. Native allocation
@@ -356,51 +352,51 @@ public:
         if (std::getenv("XTR_TEST_TRACK_INDEX")) {
             // Paired loader checks use the same arena and compare these
             // derived buffers, including the original relocated references.
-            const auto wall_grid = runtime_.read32(track + 0x60);
+            const auto wall_grid = read32(track + 0x60);
             if (!wall_grid) throw FatalError{"missing track wall grid", track};
             save(wall_grid, XTR_TRACK_WALL_GRID_BYTES);
             save(track + 0xca, 0x48); // Shape, variant and animated shape lists.
-            const auto objects = runtime_.read16(track + 0xbe);
-            const auto prototypes = runtime_.read16(track + 0xc0);
-            if (objects) save(runtime_.read32(track + 0xc2), 16u * objects);
-            if (prototypes) save(runtime_.read32(track + 0xc6), 36u * prototypes);
+            const auto objects = read16(track + 0xbe);
+            const auto prototypes = read16(track + 0xc0);
+            if (objects) save(read32(track + 0xc2), 16u * objects);
+            if (prototypes) save(read32(track + 0xc6), 36u * prototypes);
         }
         if (!out) throw std::runtime_error("Could not write native track witness " + path.string());
     }
 
     void save_tile_witness(const fs::path& path) {
-        const auto track = runtime_.read32(0x8e1fa2);
-        const auto margin = runtime_.read32(xtr::FrontendServices::racing_library + 0x51c);
+        const auto track = read32(0x8e1fa2);
+        const auto margin = read32(XTR_RACING_LIBRARY + 0x51c);
         std::ofstream out(path, std::ios::binary);
         const auto save = [&](u32 address, u32 length) {
             out.write(reinterpret_cast<const char*>(track_memory(address, length)), length);
         };
         save(track + 0x112, 4);
         save(track + 0x152, 7 * 4);
-        save(runtime_.read32(track + 0x6c), XTR_TRACK_TILE_LOOKUP_BYTES);
-        save(runtime_.read32(track + 0x5c) - margin / 2, XTR_TRACK_TILE_COUNT * 4 + margin);
+        save(read32(track + 0x6c), XTR_TRACK_TILE_LOOKUP_BYTES);
+        save(read32(track + 0x5c) - margin / 2, XTR_TRACK_TILE_COUNT * 4 + margin);
         for (unsigned slot = 0; slot < 7; ++slot)
-            if (const auto bank = runtime_.read32(track + 0x152 + slot * 4))
+            if (const auto bank = read32(track + 0x152 + slot * 4))
                 save(bank, XTR_TRACK_TILE_BANK_BYTES);
         if (!out) throw std::runtime_error("Could not write native tile witness " + path.string());
     }
 
     void save_sound_bank_witness(const fs::path& path) {
-        const auto track = runtime_.read32(0x8e1fa2);
-        const auto body_size = runtime_.read32(track + 0x1ca);
-        const auto table_size = runtime_.read32(track + 0x1ce);
+        const auto track = read32(0x8e1fa2);
+        const auto body_size = read32(track + 0x1ca);
+        const auto table_size = read32(track + 0x1ce);
         if (!body_size || !table_size)
             throw FatalError{"missing live XTR sound bank", track};
         std::ofstream out(path, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(track_memory(runtime_.read32(track + 0x14e), table_size)),
+        out.write(reinterpret_cast<const char*>(track_memory(read32(track + 0x14e), table_size)),
                   table_size);
-        out.write(reinterpret_cast<const char*>(track_memory(runtime_.read32(track + 0x14a), body_size)),
+        out.write(reinterpret_cast<const char*>(track_memory(read32(track + 0x14a), body_size)),
                   body_size);
         if (!out) throw std::runtime_error("Could not write native sound bank witness " + path.string());
     }
 
     void save_projection_witness(const fs::path& path) {
-        const auto horizon = runtime_.read16(0x8e1438);
+        const auto horizon = read16(0x8e1438);
         if (horizon < 2 || horizon > XTR_PROJECTION_MAX_HORIZON)
             throw FatalError{"invalid XTR horizon for the projection witness", 0x8e1438};
         std::ofstream out(path, std::ios::binary);
@@ -411,7 +407,7 @@ public:
         save(0x8e14da, 8);
         save(0x8e4170, (horizon - 1u) * 8u + 4u);
         for (const u32 bank : {0x902230u, 0x902234u, 0x902238u})
-            save(runtime_.read32(bank) - 8, 8);
+            save(read32(bank) - 8, 8);
         if (!out) throw std::runtime_error("Could not write XTR projection witness " + path.string());
     }
 
@@ -436,17 +432,17 @@ public:
         save(0x91ef3c, 8 * 0x108); // Initial palette words used by legacy display lists.
         save(0x902372, 8 * 0x1e8); // Car dust buffers before driving.
         save(0x9047e8, 2); // Last active course object.
-        const auto track = runtime_.read32(0x8e1fa2);
-        const auto objects = runtime_.read16(track + 0xbe);
-        if (objects) save(runtime_.read32(track + 0xc2), 16u * objects);
+        const auto track = read32(0x8e1fa2);
+        const auto objects = read16(track + 0xbe);
+        if (objects) save(read32(track + 0xc2), 16u * objects);
         save(0x8dcec2, XTR_RACE_HEAP_BYTES); // Original Race allocation registry.
         save(0x8dd1e2, 4); // Registry's wrapping address sum.
         save(0x902224, 0x2c); // Rotating raster banks and scratch allocations.
-        const bool wide = runtime_.read16(0x8e144c) != 0;
-        const bool swapped = wide && (runtime_.read16(0x8e143e) & 0x8000u);
+        const bool wide = read16(0x8e144c) != 0;
+        const bool swapped = wide && (read16(0x8e143e) & 0x8000u);
         for (unsigned i = 0; i < 10; ++i) {
             if (!wide && i >= 6 && i < 9) continue;
-            const auto address = runtime_.read32(0x902224 + i * 4u);
+            const auto address = read32(0x902224 + i * 4u);
             const u32 bytes = i < 3 ? (wide ? 0x14000 : 0x5000) :
                 i < 6 ? (swapped ? 0x14000 : wide ? 0xa000 : 0x5000) :
                 i < 9 ? (swapped ? 0xa000 : 0x14000) : (wide ? 0x5000 : 0x2800);
@@ -472,7 +468,7 @@ public:
         save(0x8e1440, 0x28); // Profile resources and row span.
         save(0x8e1514, 8); // Viewport strides.
         save(0x902340, 8); // Active draw-bank cursor.
-        save(runtime_.read32(0x8e1450), 0x1f40); // Retained display scratch.
+        save(read32(0x8e1450), 0x1f40); // Retained display scratch.
         if (!out) throw std::runtime_error("Could not write XTR race viewport witness " + path.string());
     }
 
@@ -516,16 +512,16 @@ public:
         save(0x902356, 2); // Selected field-effect word.
         save(0x90fa08, 18); // Timed notices and finish rollout.
         save(0x9202b0, 0x58); // Field sound scheduler state.
-        const auto course = runtime_.read32(0x8e1fa2);
-        const auto ranges = runtime_.read16(course + 0xa4);
+        const auto course = read32(0x8e1fa2);
+        const auto ranges = read16(course + 0xa4);
         for (unsigned i = 0; i < ranges; ++i)
-            save(runtime_.read32(course + 0x84 + 4u * i), runtime_.read32(course + 0x17a + 4u * i));
+            save(read32(course + 0x84 + 4u * i), read32(course + 0x17a + 4u * i));
         if (!out) throw std::runtime_error("Could not write XTR field witness " + path.string());
     }
 
     void save_race_palette_witness(const fs::path& path) {
         std::ofstream out(path, std::ios::binary);
-        for (const auto colour : race_palette_) {
+        for (const auto colour : game_->palette) {
             const char rgb[]{static_cast<char>(colour >> 16), static_cast<char>(colour >> 8), static_cast<char>(colour)};
             out.write(rgb, sizeof rgb);
         }
@@ -533,17 +529,17 @@ public:
     }
 
     void save_race_object_witnesses(const fs::path& output, unsigned field) {
-        const auto course = runtime_.read32(0x8e1fa2);
-        const auto count = runtime_.read16(course + 0xc0);
+        const auto course = read32(0x8e1fa2);
+        const auto count = read16(course + 0xc0);
         const auto name = std::to_string(field) + ".bin";
         std::ofstream prototypes(output / ("prototypes-" + name), std::ios::binary);
         std::ofstream shapes(output / ("shapes-" + name), std::ios::binary);
         if (count) {
             const auto bytes = count * XTR_COURSE_PROTOTYPE_BYTES;
-            prototypes.write(reinterpret_cast<const char*>(track_memory(runtime_.read32(course + 0xc6), bytes)), bytes);
+            prototypes.write(reinterpret_cast<const char*>(track_memory(read32(course + 0xc6), bytes)), bytes);
         }
         for (unsigned i = 0; i < 6; ++i) {
-            const auto sprite = runtime_.read32(course + 0xfa + 4u * i);
+            const auto sprite = read32(course + 0xfa + 4u * i);
             if (!sprite) break;
             shapes.write(reinterpret_cast<const char*>(track_memory(sprite, XTR_COURSE_SHAPE_HEADER_BYTES)),
                          XTR_COURSE_SHAPE_HEADER_BYTES);
@@ -561,7 +557,7 @@ public:
         save(0x903b1e, 150 * 16); // Rendered temporary objects.
         save(0x903558, 2 + XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES);
         for (const u32 alias : {0x905370u, 0x905394u}) {
-            const auto shape = runtime_.read32(alias);
+            const auto shape = read32(alias);
             if (shape) save(shape, XTR_COURSE_SHAPE_HEADER_BYTES); // Two shared pickup sprite clocks.
         }
         save(0x902372, XTR_DUST_CARS * XTR_DUST_BANK_BYTES);
@@ -569,219 +565,38 @@ public:
     }
 
 private:
-    XtrMenuMemory menu_memory() {
-        return {this, [](void* context, u32 address, u32 bytes) {
-            return static_cast<Frontend*>(context)->track_memory(address, bytes);
-        }};
+    u8* track_memory(u32 at, u32 size) const {
+        if (auto* bytes = xtr_storage_write_span(&game_->storage, at, size)) return bytes;
+        throw FatalError{"track loader buffer is outside its storage range", at};
     }
 
-    static void require_image(XtrImageFault fault, const fs::path& path = {}) {
-        if (fault.reason) throw std::runtime_error(fault.reason);
-        if (fault.file == XTR_FILE_NO_MEMORY) throw std::bad_alloc{};
-        if (fault.file != XTR_FILE_OK) throw std::runtime_error("Missing or invalid FrontEnd file: " + path.string());
+    const u8* read_bytes(u32 at, u32 size) const {
+        if (const auto* p = xtr_storage_read_span(&game_->storage, at, size)) return p;
+        throw MemoryFault{at, true};
     }
 
-    void bind_menu() {
-        front_menu_.draw = {menu_memory(), &cpu_, art_.get(), &control_editor_,
-            [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); },
-        };
-        front_menu_.services = &services_->native_services();
-        front_menu_.storage = &ram_.native_data();
-        front_menu_.input = &input_;
-        front_menu_.awaiting_confirm_release = &awaiting_menu_confirm_release_;
-        front_menu_.trace = trace_standings_ ? &competition_trace_ : nullptr;
-        front_menu_.push_packed = [](void* context, u32 continuation) {
-            auto& front = *static_cast<Frontend*>(context);
-            push_data32(front.runtime_, front.cpu_, continuation);
-        };
-        front_menu_.pop = [](void* context, bool packed) {
-            auto& front = *static_cast<Frontend*>(context);
-            return packed ? pop_data32(front.runtime_, front.cpu_) : front.runtime_.pop32(front.cpu_);
-        };
-        front_menu_.fatal = [](const char* reason, u32 address) { throw FatalError{reason, address}; };
-        front_menu_.service_fault = [](const XtrFrontServiceFault* fault) {
-            xtr::FrontendServices::require_service(*fault);
-        };
-        front_menu_.art_fault = [](void* context, const XtrArtFault* fault) {
-            xtr::require_art(*fault, static_cast<Frontend*>(context)->art_path_);
-        };
-        xtr_frontend_live_bind(&front_menu_);
-    }
+    u8 peek8(u32 at) const { return xtr_storage_peek8(&game_->storage, at); }
+    u16 peek16(u32 at) const { return xtr_storage_peek16(&game_->storage, at); }
+    u32 peek32(u32 at) const { return xtr_storage_peek32(&game_->storage, at); }
 
-    void bind_race() {
-        race_.gameplay = {
-            this, &cpu_,
-            [](void* context) { return static_cast<Frontend*>(context)->race_effect_memory(); },
-            [](void* context) { return static_cast<Frontend*>(context)->render_memory(); },
-            [](void* context, u32 entry) { static_cast<Frontend*>(context)->call(entry); },
-            {}, record_race_export, input_.port, &awaiting_race_release_, race_palette_.data(), &renderer_,
-            trace_contacts_ ? &contact_trace_ : nullptr, trace_ai_ ? &driver_stats_ : nullptr,
-            trace_standings_ ? &progress_stats_ : nullptr, trace_renderer_,
-        };
-        race_.program = {
-            menu_memory(), &cpu_, &race_image_, &services_->native_heap(),
-            &ram_.native_data(), &race_audio_.native_data(), &race_started_, &awaiting_race_release_,
-            [](void* ctx) { static_cast<Frontend*>(ctx)->step(); },
-            [](void* ctx) { static_cast<Frontend*>(ctx)->acquire_race_frame(); },
-        };
-        race_.loop = race_loop();
-        race_.services = &services_->native_services();
-        race_.music = &race_music_;
-        race_.program_fault = [](XtrRaceProgramFault fault) {
-            if (fault.out_of_memory) throw std::bad_alloc{};
-            if (fault.reason) throw FatalError{fault.reason, fault.address};
-        };
-        race_.service_fault = [](const XtrFrontServiceFault* fault) {
-            xtr::FrontendServices::require_service(*fault);
-        };
-        xtr_race_live_bind(&race_);
+    u8 read8(u32 at) const { return *read_bytes(at, 1); }
+    u16 read16(u32 at) const {
+        if (at & 1u) throw MemoryFault{at, true};
+        const auto* p = read_bytes(at, 2);
+        return u16(u16(p[0]) << 8 | p[1]);
     }
-
-    void acquire_race_frame() {
-        race_frame_size_ = xtr::LiveRaceDisplay::capture(ram_, race_frame_);
-        ++race_frames_;
-    }
-
-    static void record_race_export(void* context, unsigned deferred) {
-        auto& front = *static_cast<Frontend*>(context);
-        if (!front.trace_standings_) return;
-        ++front.race_exports_;
-        front.deferred_drivers_ += deferred;
-    }
-
-    std::span<u8> render_bytes(u32 address, u64 size) {
-        if (auto* data = ram_.span(address, size))
-            return {data, static_cast<size_t>(size)};
-        throw FatalError{"XTR render data is outside its storage range", cpu_.pc};
-    }
-
-    XtrEffectMemory render_memory() {
-        auto memory = race_effect_memory();
-        memory.memory = [](void* context, u32 address, u32 bytes) {
-            return static_cast<Frontend*>(context)->render_bytes(address, bytes).data();
-        };
-        return memory;
-    }
-
-    void race_phase(u32 entry, u32 continuation) {
-        push_data32(runtime_, cpu_, continuation);
-        cpu_.pc = entry;
-        until(continuation, 1500000);
-    }
-
-    XtrEffectMemory race_effect_memory() {
-        return {
-            this,
-            [](void* context, u32 address, u32 bytes) {
-                return static_cast<Frontend*>(context)->track_memory(address, bytes);
-            },
-            0x8e2d7c, runtime_.read32(0x8e154a), 0x8e38bc,
-        };
-    }
-
-    XtrRaceLoop race_loop() {
-        return {
-            this, &cpu_,
-            [](void* ctx, u32 at) { return static_cast<Frontend*>(ctx)->runtime_.read16(at); },
-            [](void* ctx, u32 at) { return static_cast<Frontend*>(ctx)->runtime_.read32(at); },
-            [](void* ctx, u32 at, u16 v) { static_cast<Frontend*>(ctx)->runtime_.write16(at, v); },
-            [](void* ctx, u32 at, u32 v) { static_cast<Frontend*>(ctx)->runtime_.write32(at, v); },
-            [](void* ctx, u32 address) {
-                auto& front = *static_cast<Frontend*>(ctx);
-                push_data32(front.runtime_, front.cpu_, address);
-            },
-            [](void* ctx, bool packed) {
-                auto& front = *static_cast<Frontend*>(ctx);
-                return packed ? pop_data32(front.runtime_, front.cpu_) : front.runtime_.pop32(front.cpu_);
-            },
-            [](void* ctx, u32 entry, u32 resume) { static_cast<Frontend*>(ctx)->race_phase(entry, resume); },
-            [](void* ctx, XtrRaceFieldStage stage) {
-                xtr_race_live_stage(&static_cast<Frontend*>(ctx)->race_, stage);
-            },
-            [](void* ctx, u8 controls, bool fire) {
-                auto& front = *static_cast<Frontend*>(ctx);
-                xtr_race_live_input(&front.race_, controls, fire, front.input_.key);
-            },
-            [](void* ctx) {
-                auto& front = *static_cast<Frontend*>(ctx);
-                return !front.race_started_ && xtr_frontend_field_boundary(front.cpu_.pc, false, 0);
-            },
-            [](void* ctx) { static_cast<Frontend*>(ctx)->step(); },
-        };
-    }
-
-    void call(u32 target) {
-        const auto pc = cpu_.pc;
-        runtime_.push32(cpu_, native_return);
-        cpu_.pc = target;
-        until(native_return);
-        cpu_.pc = pc;
-    }
-
-    void until(u32 target, unsigned limit = 500000) {
-        while (cpu_.pc != target) {
-            if (!limit--) throw FatalError{"FrontEnd did not reach the next tick boundary", cpu_.pc};
-            step();
-        }
-    }
-
-    u8* track_memory(u32 address, u32 bytes) {
-        if (auto* buffer = ram_.span(address, bytes)) return buffer;
-        throw FatalError{"track loader buffer is outside its storage range", address};
-    }
-
-    void step() {
-        last_native_entry_ = cpu_.pc;
-        try {
-            if (!xtr_race_live_step(&race_) && !xtr_frontend_live_step(&front_menu_))
-                throw FatalError{"no native XTR handler at original entry", cpu_.pc};
-        } catch (const MemoryFault&) {
-            std::fprintf(stderr, "Guest PC $%08x (native entry $%08x)\n", cpu_.pc, last_native_entry_);
-            throw;
-        } catch (const FatalError&) {
-            std::fprintf(stderr, "Guest PC $%08x, native entry $%08x, return $%08x, A0 $%08x, D0 $%08x\n",
-                         cpu_.pc, last_native_entry_, ram_.peek32(cpu_.a[7]), cpu_.a[0], cpu_.d[0]);
-            throw;
-        }
+    u32 read32(u32 at) const {
+        if (at & 1u) throw MemoryFault{at, true};
+        if (const auto* p = xtr_storage_read_span(&game_->storage, at, 4))
+            return HostStorage::longword(p);
+        const u32 high = read16(at);
+        return high << 16 | read16(at + 2);
     }
 
     static constexpr u32 menu_preferences = XTR_BOOT_PREFERENCES;
-
     static constexpr u32 module_choice = menu_preferences + 0x12;
-
-    HostStorage ram_;
-    CallbackIO runtime_;
-    xtr::FrontendArtOwner art_;
-    fs::path art_path_;
-    CallbackFrame cpu_{};
-    std::unique_ptr<xtr::FrontendServices> services_;
-    XtrRaceImage race_image_{};
-    bool race_started_ = false;
-    bool awaiting_race_release_ = true;
-    bool awaiting_menu_confirm_release_ = false;
+    std::unique_ptr<XtrGame, decltype(&xtr_game_close)> game_{nullptr, xtr_game_close};
     bool trace_items_ = false;
-    u32 last_native_entry_ = 0;
-    XtrControlEditor control_editor_{};
-    XtrInputFrame input_{};
-    xtr::RaceAudio race_audio_;
-    MenuLiveOwner front_menu_;
-    XtrMusic race_music_{};
-    xtr::Palette race_palette_{};
-    std::optional<xtr::LiveRaceDisplay> race_display_;
-    xtr::RacePixels race_frame_{};
-    std::size_t race_frame_size_ = 0;
-    unsigned race_frames_ = 0;
-    XtrRaceContactTrace contact_trace_{};
-    bool trace_contacts_ = false;
-    XtrRaceDriverStats driver_stats_{};
-    bool trace_ai_ = false;
-    bool trace_renderer_ = false;
-    XtrRaceRenderer renderer_{};
-    bool trace_standings_ = false;
-    XtrRaceProgressStats progress_stats_{};
-    XtrRaceLive race_{};
-    XtrCompetitionTrace competition_trace_{};
-    unsigned race_exports_ = 0, deferred_drivers_ = 0;
 };
 
 std::array<char, 3> screen_rgb(u32 colour) {
@@ -949,8 +764,8 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         music_state.open(output / "music-state.txt", std::ios::binary);
         if (!music_state) throw std::runtime_error("Could not create XTR music-state capture");
     }
-    auto write_pcm = [](std::ofstream& stream, const xtr::RaceAudio::Field& pcm) {
-        std::array<u16, xtr::RaceAudio::Field{}.size()> bytes;
+    auto write_pcm = [](std::ofstream& stream, const PcmField& pcm) {
+        std::array<u16, PcmField{}.size()> bytes;
         std::transform(pcm.begin(), pcm.end(), bytes.begin(), [](auto sample) {
             return SDL_Swap16LE(static_cast<u16>(sample));
         });
@@ -1058,57 +873,9 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                 frontend.race_frames());
 }
 
-// Keep C++ game errors inside the adapter while the C loop owns SDL resources.
-struct SdlGame {
-    Frontend& frontend;
-    xtr::Screen screen;
-    std::exception_ptr error;
-
-    XtrSdlRunState state() const {
-        return {frontend.race_frames(), frontend.exited(), frontend.race_started(), frontend.race_paused()};
-    }
-
-    template<class Fn>
-    bool call(Fn action) noexcept {
-        try {
-            action();
-            return true;
-        } catch (...) {
-            error = std::current_exception();
-            return false;
-        }
-    }
-};
-
 void play(Frontend& frontend, unsigned limit) {
-    SdlGame game{frontend, {}, {}};
-    const XtrSdlRunHooks hooks{
-        &game, game.state(),
-        [](void* context, const XtrInputFrame* input, XtrSdlRunState* state) {
-            auto& game = *static_cast<SdlGame*>(context);
-            return game.call([&] {
-                game.frontend.tick(*input);
-                *state = game.state();
-            });
-        },
-        [](void* context, std::int16_t* effects, std::int16_t* music) {
-            auto& game = *static_cast<SdlGame*>(context);
-            return game.call([&] {
-                game.frontend.mix_race_audio(effects);
-                game.frontend.mix_music(music);
-            });
-        },
-        [](void* context) -> const std::uint32_t* {
-            auto& game = *static_cast<SdlGame*>(context);
-            return game.call([&] { game.frontend.compose(game.screen); }) ? game.screen.data() : nullptr;
-        },
-        [](void* context) {
-            auto& game = *static_cast<SdlGame*>(context);
-            return game.call([&] { game.frontend.shutdown(); });
-        },
-    };
-    const auto result = xtr_sdl_run(&hooks, xtr::width, xtr::screen_height, limit);
-    if (game.error) std::rethrow_exception(game.error);
+    const auto result = xtr_sdl_play(frontend.native_game(), limit);
+    frontend.check_game();
     if (result.status == XTR_SDL_RUN_OK) return;
     const char* reason = result.status == XTR_SDL_RUN_CREATE_ERROR ? "Create XTR display" :
                          result.status == XTR_SDL_RUN_PRESENT_ERROR ? "Present chunky XTR frame" :

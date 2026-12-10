@@ -30,7 +30,7 @@ static void pop(XtrFrontendLive *h, bool packed)
 
 static void require_service(XtrFrontendLive *h, XtrFrontServiceFault fault)
 {
-    if (fault.reason || fault.file != XTR_FILE_OK) h->service_fault(&fault);
+    if (fault.reason || fault.file != XTR_FILE_OK) h->service_fault(h->draw.memory.context, &fault);
 }
 
 static void require_file(XtrFrontendLive *h, XtrFileStatus status, const char *path, uint32_t address)
@@ -42,7 +42,7 @@ static void require_file(XtrFrontendLive *h, XtrFileStatus status, const char *p
         fault.name[size] = path[size];
         ++size;
     }
-    h->service_fault(&fault);
+    h->service_fault(h->draw.memory.context, &fault);
 }
 
 static void require_art(XtrFrontendLive *h, XtrArtFault fault)
@@ -52,7 +52,7 @@ static void require_art(XtrFrontendLive *h, XtrArtFault fault)
 
 static void require_text(XtrFrontendLive *h, XtrMenuTextFault fault)
 {
-    if (fault.reason) h->fatal(fault.reason, fault.address);
+    if (fault.reason) h->fatal(h->draw.memory.context, fault.reason, fault.address);
 }
 
 static uint16_t entropy(void *ctx)
@@ -83,7 +83,7 @@ static void request_theme(XtrFrontendLive *h)
                          module, 0x86d246);
         call(h, RESET_MENU_INPUT);
         if (!xtr_menu_theme_request(&h->theme, h->theme_file.bytes, h->theme_file.size, suppress_theme(h)))
-            h->fatal("invalid XTR FrontEnd theme", 0x86d246);
+            h->fatal(h->draw.memory.context, "invalid XTR FrontEnd theme", 0x86d246);
     }
     xtr_callback_test(h->draw.frame, 32, 1);
 }
@@ -91,7 +91,7 @@ static void request_theme(XtrFrontendLive *h)
 static void restart_theme(XtrFrontendLive *h)
 {
     if (!xtr_menu_theme_restart(&h->theme, suppress_theme(h)))
-        h->fatal("invalid XTR FrontEnd theme restart", 0x87452e);
+        h->fatal(h->draw.memory.context, "invalid XTR FrontEnd theme restart", 0x87452e);
 }
 
 static void open_title(XtrFrontendLive *h)
@@ -149,7 +149,7 @@ static void activate_option(XtrFrontendLive *h, uint32_t entry)
     f->a[0] = option.callback;
     if (option.menu == MAIN_MENU && !option.adjustment &&
         !xtr_frontend_art_buttons(h->draw.art, option.selected, 2))
-        h->fatal("unsupported selected FrontEnd button", option.menu);
+        h->fatal(h->draw.memory.context, "unsupported selected FrontEnd button", option.menu);
     f->d[0] = option.callback;
     xtr_callback_test(f, 32, option.callback);
     if (option.callback) {
@@ -191,7 +191,7 @@ static bool course_preview(void *ctx, bool layout, uint32_t filename)
     char name[XTR_FRONT_ASSET_NAME] = {0};
     if (filename) {
         const char *error = xtr_front_asset_name(h->services->memory.data, filename, true, name);
-        if (error) h->fatal(error, filename);
+        if (error) h->fatal(h->draw.memory.context, error, filename);
     }
     bool ready = false;
     require_art(h, xtr_frontend_art_preview(h->draw.art, name, layout, &ready));
@@ -218,7 +218,7 @@ static void race_module(XtrFrontendLive *h, bool release)
     const XtrFrontMusicFault fault = release ? xtr_front_music_release(h->draw.frame, &host) :
                                               xtr_front_music_load(h->draw.frame, &host);
     require_service(h, xtr_front_service_heap_fault(fault.heap, fault.address));
-    if (fault.reason) h->fatal(fault.reason, fault.address);
+    if (fault.reason) h->fatal(h->draw.memory.context, fault.reason, fault.address);
     require_file(h, fault.file, fault.path, fault.address);
 }
 
@@ -277,7 +277,7 @@ void xtr_frontend_live_boot(XtrFrontendLive *h)
     const XtrFrontendBoot host = {{h, modal_span}, h->services->roots, read_setting,
                                   entropy, allocate_display, modal_call};
     const XtrBootFault fault = xtr_frontend_boot(h->draw.frame, &host);
-    if (fault.reason) h->fatal(fault.reason, fault.address);
+    if (fault.reason) h->fatal(h->draw.memory.context, fault.reason, fault.address);
     require_file(h, fault.file, fault.path, fault.address);
 }
 
@@ -289,11 +289,11 @@ void xtr_frontend_live_compose(XtrFrontendLive *h, uint32_t screen[XTR_MENU_PIXE
         const uint16_t first = xtr_menu_read16(m, 0x877aea);
         grid.count = xtr_menu_read16(m, 0x877aec);
         if (first % 2 || grid.count > XTR_DRIVER_PADS || first / 2u + grid.count > XTR_DRIVER_COUNT)
-            h->fatal("invalid original driver selection table", 0x877aea);
+            h->fatal(h->draw.memory.context, "invalid original driver selection table", 0x877aea);
         for (unsigned i = 0; i < XTR_DRIVER_PADS && i < grid.count; ++i) {
             const uint32_t address = 0x877af4 + first + 2 * i;
             const unsigned driver = xtr_menu_read16(m, address);
-            if (driver >= XTR_DRIVER_COUNT) h->fatal("invalid original driver index", address);
+            if (driver >= XTR_DRIVER_COUNT) h->fatal(h->draw.memory.context, "invalid original driver index", address);
             grid.players[i].driver = driver;
             grid.players[i].confirmed = xtr_menu_read8(m, 0x877b0c + first + i) != 0;
         }
@@ -356,7 +356,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     case XTR_MENU_OPEN_ENTRY: case XTR_MENU_UP_ENTRY: case XTR_MENU_DOWN_ENTRY: {
         const bool open = entry == XTR_MENU_OPEN_ENTRY;
         if (!xtr_menu_cursor_frame(f, m, open, entry == XTR_MENU_DOWN_ENTRY))
-            h->fatal("invalid FrontEnd menu cursor", f->a[0]);
+            h->fatal(h->draw.memory.context, "invalid FrontEnd menu cursor", f->a[0]);
         if (open) {
             xtr_frontend_art_clear_text(art);
             xtr_callback_test(f, 32, 0);
@@ -407,7 +407,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     }
     case XTR_MENU_DRAW_ENTRY: xtr_frontend_live_redraw(h); break;
     case XTR_MENU_MEASURE_ENTRY:
-        if (!xtr_menu_measure_frame(f, m)) h->fatal("unterminated FrontEnd text", f->a[0]);
+        if (!xtr_menu_measure_frame(f, m)) h->fatal(h->draw.memory.context, "unterminated FrontEnd text", f->a[0]);
         break;
     case XTR_MENU_CENTER_ENTRY: xtr_menu_center_frame(f, m); break;
     case XTR_MENU_PRINT_ENTRY: {
@@ -437,14 +437,14 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     case XTR_COMPETITION_OPEN_SCRIPT: case XTR_COMPETITION_SELECT_COURSE:
     case XTR_COMPETITION_COURSE_PICKER: case XTR_COMPETITION_PREVIEW: case XTR_COMPETITION_ADVANCE:
         if (!xtr_menu_competition_frame(f, m))
-            h->fatal("invalid competition sequence", f->pc);
+            h->fatal(h->draw.memory.context, "invalid competition sequence", f->pc);
         return true;
     case XTR_DRIVER_OPEN_ENTRY:
         call(h, MENU_DISPLAY_BOUNDARY);
         xtr_frontend_art_background(art, XTR_SCENE_DRIVER);
         call(h, RESET_MENU_INPUT);
         if (!xtr_driver_setup(m))
-            h->fatal("invalid original driver setup", XTR_DRIVER_LOCAL_COUNT);
+            h->fatal(h->draw.memory.context, "invalid original driver setup", XTR_DRIVER_LOCAL_COUNT);
         xtr_callback_test(f, 32, 0xd66c);
         pop(h, true);
         return true;
@@ -457,7 +457,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
         return true;
     case XTR_DRIVER_POLL_ENTRY:
         if (!xtr_driver_input_frame(f, m))
-            h->fatal("invalid original driver selection", XTR_DRIVER_SELECTED);
+            h->fatal(h->draw.memory.context, "invalid original driver selection", XTR_DRIVER_SELECTED);
         break;
     case XTR_DRIVER_COMPUTER_ENTRY:
         xtr_finish_computer_driver_list(f, xtr_fill_computer_drivers(m));
@@ -466,14 +466,14 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     case 0x8701de: case 0x8701f0: case 0x870202: case 0x870212: case 0x870218:
     case 0x87022a: case 0x870230: case 0x870232: case 0x870244: case 0x87024a: case 0x87025e:
         if (!xtr_driver_menu_frame(f, m))
-            h->fatal("invalid original driver selection", XTR_DRIVER_SELECTED);
+            h->fatal(h->draw.memory.context, "invalid original driver selection", XTR_DRIVER_SELECTED);
         return true;
     case XTR_COURSE_PREVIEW_BEGIN: case XTR_COURSE_PREVIEW_WAIT:
     case 0x870932: case 0x870a2a: case 0x870a6e: case 0x871216:
     case 0x870ee6: case 0x871018: case 0x87109e: case 0x8710ae: case 0x87118c: {
         const XtrCourseMenuHost host = {m, h, modal_call, course_background, course_preview, modal_text, modal_glyph};
         const XtrCourseMenuFault fault = xtr_course_menu_step(f, &host, h->awaiting_confirm_release);
-        if (fault.reason) h->fatal(fault.reason, fault.address);
+        if (fault.reason) h->fatal(h->draw.memory.context, fault.reason, fault.address);
         return true;
     }
     case 0x8861f8: case 0x886402: case 0x87309a: case 0x873042:
@@ -485,7 +485,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     case 0x873dba: case 0x873dde: case 0x873e2c: case 0x873e56: case 0x873e84: case 0x873e88:
     case 0x873e8c: case 0x873e8e: case 0x873ea2: case 0x873ed0: case 0x873ede: case 0x873eea: {
         const XtrCompetitionFault fault = xtr_run_competition(f, m, h->trace, h->awaiting_confirm_release);
-        if (fault.reason) h->fatal(fault.reason, fault.address);
+        if (fault.reason) h->fatal(h->draw.memory.context, fault.reason, fault.address);
         return true;
     }
     case 0x86e68e: case 0x86e6a4: case 0x86e6b8: case 0x86e6cc: {
@@ -581,7 +581,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
         break;
     case XTR_DRIVER_START_GRID_ENTRY:
         if (!xtr_start_driver_grid(f, m))
-            h->fatal("invalid XTR race roster selection", XTR_DRIVER_SELECTED);
+            h->fatal(h->draw.memory.context, "invalid XTR race roster selection", XTR_DRIVER_SELECTED);
         return true;
     case XTR_DRIVER_START_GRID_RETURN: pop(h, true); return true;
     case 0x8729b2: case 0x8730ea: case 0x873284:
@@ -590,7 +590,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     case 0x8719c4: case 0x871a02: case 0x871a40: case 0x871a7e: case 0x871ac0: case 0x871b08: {
         const XtrMenuPanelHost host = {m, h, modal_call, panel_art, modal_text, modal_glyph, save_lap_times};
         const XtrMenuPanelFault fault = xtr_menu_panel_step(&h->panels, f, &host);
-        if (fault.reason) h->fatal(fault.reason, fault.address);
+        if (fault.reason) h->fatal(h->draw.memory.context, fault.reason, fault.address);
         return true;
     }
     case XTR_MENU_RACE_PREPARE: case XTR_MENU_RACE_START: case XTR_MENU_RACE_RESUME:
@@ -607,7 +607,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     }
     case 0x87bfaa: {
         const uint16_t limit = (uint16_t)(f->d[0]);
-        if (!limit) h->fatal("invalid zero bound for XTR FrontEnd random word", f->pc);
+        if (!limit) h->fatal(h->draw.memory.context, "invalid zero bound for XTR FrontEnd random word", f->pc);
         const XtrFrontendRandom draw = xtr_frontend_random(m, entropy(h), limit);
         f->d[0] = (f->d[0] & 0xffff0000u) | draw.value;
         f->x = draw.carry;
@@ -642,7 +642,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
         break;
     case XTR_RACING_LIBRARY - 0x4e: {
         if (f->a[0] == XTR_BOOT_MENU_ART) xtr_frontend_art_background(art, XTR_SCENE_MENU);
-        else h->fatal("unknown native FrontEnd background source", f->a[0]);
+        else h->fatal(h->draw.memory.context, "unknown native FrontEnd background source", f->a[0]);
         break;
     }
     case 0x87b5ce: { // Standalone glyph writes used by a few original callers.
@@ -650,7 +650,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
         const uint32_t style = xtr_menu_read32(m, 0x87b5ca) - font;
         if (style % 0xa00 || !xtr_frontend_art_glyph(art, (uint8_t)(f->d[0]),
                 (uint16_t)(f->d[1]), (uint16_t)(f->d[2]), style / 0xa00))
-            h->fatal("unsupported native FrontEnd glyph", f->pc);
+            h->fatal(h->draw.memory.context, "unsupported native FrontEnd glyph", f->pc);
         break;
     }
     case 0x87b6e2:
@@ -659,7 +659,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
         break;
     case 0x86f118:
         if (!xtr_frontend_art_buttons(art, (uint16_t)(f->d[0]), (uint16_t)(f->d[1])))
-            h->fatal("unsupported native FrontEnd button", f->pc);
+            h->fatal(h->draw.memory.context, "unsupported native FrontEnd button", f->pc);
         break;
     case XTR_FRONT_EXEC_BASE - 0x27c: // No guest instruction cache.
     case 0x870d8c: // Track preview title frame.

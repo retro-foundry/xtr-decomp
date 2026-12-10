@@ -20,7 +20,7 @@ enum {
 
 static void fault(XtrRaceLive *r, const char *reason, uint32_t address)
 {
-    r->program_fault((XtrRaceProgramFault){reason, address, false});
+    r->program_fault(r->program.memory.context, (XtrRaceProgramFault){reason, address, false});
 }
 
 static void require_effect(XtrRaceLive *r, XtrEffectFault error)
@@ -30,7 +30,7 @@ static void require_effect(XtrRaceLive *r, XtrEffectFault error)
 
 static void require_service(XtrRaceLive *r, XtrFrontServiceFault error)
 {
-    if (error.reason || error.file != XTR_FILE_OK) r->service_fault(&error);
+    if (error.reason || error.file != XTR_FILE_OK) r->service_fault(r->program.memory.context, &error);
 }
 
 static XtrEffectMemory effects(XtrRaceLive *r)
@@ -247,7 +247,7 @@ bool xtr_race_live_step(XtrRaceLive *r)
     case XTR_RACE_RUNSEG_ENTER: case XTR_RACE_RUNSEG_RETURN: {
         const XtrRaceProgramFault error = entry == XTR_RACE_RUNSEG_ENTER ?
             xtr_race_program_start(&r->program) : xtr_race_program_return(&r->program);
-        if (error.reason || error.out_of_memory) r->program_fault(error);
+        if (error.reason || error.out_of_memory) r->program_fault(r->program.memory.context, error);
         return true;
     }
     case XTR_RACE_IMAGE_ENTRY: case XTR_RACE_LIFECYCLE_ENTER: case XTR_RACE_LIFECYCLE_RETURN: {

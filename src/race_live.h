@@ -18,8 +18,8 @@ typedef struct {
     XtrFrontServices *services;
     XtrMusic *music;
     /* Report a failure without returning. The host owns the fatal diagnostics. */
-    void (*program_fault)(XtrRaceProgramFault);
-    void (*service_fault)(const XtrFrontServiceFault *);
+    void (*program_fault)(void *, XtrRaceProgramFault);
+    void (*service_fault)(void *, const XtrFrontServiceFault *);
     uint16_t joystick;
     bool fire;
 } XtrRaceLive;

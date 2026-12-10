@@ -21,8 +21,8 @@ typedef struct {
     XtrCompetitionTrace *trace;
     void (*push_packed)(void *, uint32_t continuation);
     uint32_t (*pop)(void *, bool packed);
-    void (*fatal)(const char *reason, uint32_t address);
-    void (*service_fault)(const XtrFrontServiceFault *);
+    void (*fatal)(void *, const char *reason, uint32_t address);
+    void (*service_fault)(void *, const XtrFrontServiceFault *);
     void (*art_fault)(void *, const XtrArtFault *);
     XtrMenuPanels panels;
     XtrAssetFile theme_file;
