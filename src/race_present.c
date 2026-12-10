@@ -11,7 +11,7 @@ enum {
     RASTER_PROFILE = 0x8e1440, TALL_VIEW = 0x8e1432, DRAW_BANK = 0x902344, VIEW_STRIDE = 0x8e1514,
     PUBLISHED_FIELD = 0x91cd90, TRACK_DESCRIPTOR = 0x8e1fa2,
     SKY_RAMP = 0x900f2c, GROUND_RAMP = 0x900f30, HORIZON_EXTENT = 0x8e14da,
-    START_PHASE = 0x90ecc4, LIGHT_FRAME = 0x90d8c2, LIGHT_LEFT = 0x91b722, PAUSED = 0x8e151c,
+    START_PHASE = 0x90ecc4, LIGHT_FRAME = 0x90d8c2, LIGHT_POSITION = 0x91b722, PAUSED = 0x8e151c,
     CAR_BASE = 0x8e16da, CAR_STRIDE = 0xe2,
 };
 
@@ -124,12 +124,25 @@ static void draw_light(uint32_t *frame, int pitch, const XtrRaceArt *art, XtrChu
     const uint8_t *pixels = art->lights + light * XTR_LIGHT_WIDTH * XTR_LIGHT_HEIGHT;
     const int first = max(0, view.left - left);
     const int end = min(XTR_LIGHT_WIDTH, view.left + view.width - left);
-    for (int y = 0; y < XTR_LIGHT_HEIGHT && top + y < view.top + view.height; ++y)
+    for (int y = max(0, view.top - top); y < XTR_LIGHT_HEIGHT && top + y < view.top + view.height; ++y)
         for (int x = first; x < end; ++x) {
             const unsigned colour = pixels[y * XTR_LIGHT_WIDTH + x];
             if (colour && colour < XTR_LIGHT_COLOURS)
                 frame[(top + y) * pitch + left + x] = 0xff000000u | art->light_palette[colour];
         }
+}
+
+static void draw_start_light(uint32_t *frame, int pitch, const XtrRaceArt *art, XtrChunkyBox view,
+                             unsigned light, int slide, bool wide, bool split)
+{
+    const int centre = view.left + (view.width - XTR_LIGHT_WIDTH) / 2;
+    if (wide) {
+        /* Keep the original slide phase, but bring the lights down from
+           the top of this viewport rather than across the track. */
+        draw_light(frame, pitch, art, view, light, centre, view.top + 8 + min(0, slide));
+    } else {
+        draw_light(frame, pitch, art, view, light, split ? centre : slide, split ? view.top + view.height / 4 : 64);
+    }
 }
 
 static void score_digit(uint32_t *frame, int pitch, const uint8_t *digits, XtrChunkyBox view,
@@ -268,6 +281,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
     const int phase = (int16_t)xtr_storage_peek16(state, START_PHASE);
     const unsigned light = xtr_storage_peek16(state, LIGHT_FRAME);
     const bool show_light = phase >= -1 && phase <= 4 && light < XTR_LIGHT_FRAMES;
+    const int slide = ((int)xtr_storage_peek8(state, LIGHT_POSITION) - 0x40) * 2;
     const int horizon = xtr_storage_peek16(state, HORIZON_EXTENT);
     if (count > 1) {
         if (!canvas && bytes != XTR_CHUNKY_PIXELS)
@@ -295,8 +309,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
                 raster_row(frame + start, box.width, src, double_x, palette, state, sky, ground, (int)y - y_horizon);
             }
             if (show_light)
-                draw_light(frame, pitch, art, box, light, box.left + (box.width - XTR_LIGHT_WIDTH) / 2,
-                           box.top + box.height / 4);
+                draw_start_light(frame, pitch, art, box, light, slide, canvas != NULL, true);
             if (i < local)
                 draw_car(frame, pitch, palette, state, art, CAR_BASE + (first + i) * CAR_STRIDE, box, phase);
         }
@@ -313,8 +326,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
             raster_row(frame + y * pitch, pitch, y < top ? NULL : pixels + (y - top) * pitch,
                        false, palette, state, sky, ground, y - sky_rows);
         if (show_light)
-            draw_light(frame, pitch, art, box, light,
-                       (pitch - WIDTH) / 2 + ((int)xtr_storage_peek8(state, LIGHT_LEFT) - 0x40) * 2, 64);
+            draw_start_light(frame, pitch, art, box, light, slide, canvas != NULL, false);
         draw_car(frame, pitch, palette, state, art, CAR_BASE, box, phase);
     }
     if (xtr_storage_peek16(state, PAUSED) == 1) draw_options(frame, pitch, state);

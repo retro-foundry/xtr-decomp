@@ -135,13 +135,57 @@ static void split(XtrNativeStorage *s)
     CHECK(xtr_race_present_capture(s, captured, &bytes).error && bytes == 123 && captured[0] == 0xee);
 }
 
+static void wide_countdown(XtrNativeStorage *s)
+{
+    enum { pitch = 912, left = (pitch - XTR_LIGHT_WIDTH) / 2, panel = H / 4 };
+    static uint8_t pixels[pitch * H];
+    static uint32_t wide[pitch * H];
+    const uint32_t lamp = 0xff5aa5ccu;
+    const XtrRaceCanvas single_view = {pixels, pitch, H, 1, pitch};
+    const XtrRaceCanvas split_views = {pixels, pitch / 2, panel, 4, pitch};
+    memset(art.lights, 0, sizeof art.lights);
+    art.light_palette[1] = lamp & 0xffffffu;
+    art.lights[0] = art.lights[12 * XTR_LIGHT_WIDTH] = art.lights[31 * XTR_LIGHT_WIDTH] = 1;
+    put16(s, 0x90d8c2, 0);
+    put16(s, 0x90ecc4, 3);
+    put16(s, 0x8e151c, 0);
+    put16(s, 0x8e1ecc, 0);
+    put16(s, 0x8e141c, 1);
+    put16(s, 0x8e1428, W);
+    put16(s, 0x8e142a, H);
+    fill(s, 0x91b722, 1, 0x40);
+    CHECK(!xtr_race_present_draw_canvas(s, &art, single_view, palette, wide).error);
+    CHECK(wide[8 * pitch + left] == lamp && wide[39 * pitch + left] == lamp);
+    CHECK(wide[64 * pitch + (pitch - W) / 2] != lamp);
+
+    put16(s, 0x8e141c, 4);
+    put16(s, 0x8e1428, W / 2);
+    put16(s, 0x8e142a, panel);
+    CHECK(!xtr_race_present_draw_canvas(s, &art, split_views, palette, wide).error);
+    for (unsigned i = 0; i < 4; ++i) CHECK(wide[(i * panel + 8) * pitch + left] == lamp);
+
+    /* The slide begins above each panel. Draw the visible tail only,
+       without touching the viewport above. */
+    put16(s, 0x90ecc4, 4);
+    fill(s, 0x91b722, 1, 0x36);
+    CHECK(!xtr_race_present_draw_canvas(s, &art, split_views, palette, wide).error);
+    for (unsigned i = 0; i < 4; ++i) {
+        CHECK(wide[i * panel * pitch + left] == lamp);
+        CHECK(wide[((i + 1) * panel - 1) * pitch + left] != lamp);
+    }
+    put16(s, 0x90ecc4, 0xfffe);
+    CHECK(!xtr_race_present_draw_canvas(s, &art, split_views, palette, wide).error);
+    CHECK(wide[left] != lamp && wide[19 * pitch + left] != lamp);
+}
+
 int main(void)
 {
     XtrNativeStorage storage;
     CHECK(xtr_storage_create(&storage));
     single(&storage);
     split(&storage);
+    wide_countdown(&storage);
     xtr_storage_destroy(&storage);
-    puts("Solo and split rows, gradients, clipped lights, scores, items, and the pause overlay passed");
+    puts("Solo and split rows, gradients, classic and wide lights, scores, items, and the pause overlay passed");
     return EXIT_SUCCESS;
 }
