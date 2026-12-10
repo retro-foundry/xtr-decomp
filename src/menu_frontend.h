@@ -62,6 +62,7 @@ void xtr_process_menu_raw_key(XtrMenuMemory memory, uint8_t key);
 XtrMenuPoll xtr_poll_menu(XtrMenuMemory memory);
 XtrMenuFirePoll xtr_poll_menu_fire(XtrMenuMemory memory, XtrMenuFireContext context);
 bool xtr_open_menu(XtrMenuMemory memory, uint32_t menu, XtrMenuCursor *cursor);
+void xtr_hide_menu_option(XtrMenuMemory memory, uint32_t menu, unsigned row);
 bool xtr_move_menu_cursor(XtrMenuMemory memory, bool down, XtrMenuCursor *cursor);
 XtrMenuOption xtr_menu_option(XtrMenuMemory memory, bool set_adjustment, uint16_t adjustment);
 

@@ -101,7 +101,7 @@ void xtr_frontend_art_close(XtrFrontendArt *art)
 void xtr_frontend_art_background(XtrFrontendArt *art, XtrMenuScene scene)
 {
     art->scene = scene;
-    art->overlay = (XtrMenuOverlay){0};
+    art->overlay = (XtrMenuOverlay){.hidden_buttons = art->overlay.hidden_buttons};
     art->has_world = art->has_layout = art->last_layout_ready = false;
     art->last_layout[0] = 0;
     art->controls_icon = 0;
@@ -223,6 +223,12 @@ bool xtr_frontend_art_glyph(XtrFrontendArt *art, unsigned ch, unsigned col, unsi
 bool xtr_frontend_art_buttons(XtrFrontendArt *art, unsigned selected, unsigned mode)
 {
     return xtr_menu_select_button(&art->overlay, selected, mode);
+}
+
+void xtr_frontend_art_hide_button(XtrFrontendArt *art, unsigned button)
+{
+    if (button < XTR_MENU_BUTTONS)
+        art->overlay.hidden_buttons |= (uint8_t)(1u << button);
 }
 
 unsigned xtr_frontend_art_cup_place(const XtrFrontendArt *art)

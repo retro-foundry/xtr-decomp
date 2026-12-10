@@ -73,7 +73,9 @@ void xtr_menu_draw_buttons(const XtrMenuOverlay *overlay, uint32_t screen[XTR_ME
     const uint32_t palette[XTR_MENU_PALETTE_COLORS])
 {
     for (unsigned i = 0; i < 3; ++i)
-        draw_button(screen + 4 * XTR_MENU_WIDTH + 32 + i * 96, palette, standard, 45, 3, i, overlay->modes[i]);
+        if (!(overlay->hidden_buttons & (1u << i)))
+            draw_button(screen + 4 * XTR_MENU_WIDTH + 32 + i * 96, palette, standard, 45, 3, i, overlay->modes[i]);
     for (unsigned i = 0; i < 2; ++i)
-        draw_button(screen + 221 * XTR_MENU_WIDTH + 32 + i * 192, palette, small, 31, 2, i, overlay->modes[i + 3]);
+        if (!(overlay->hidden_buttons & (1u << (i + 3))))
+            draw_button(screen + 221 * XTR_MENU_WIDTH + 32 + i * 192, palette, small, 31, 2, i, overlay->modes[i + 3]);
 }

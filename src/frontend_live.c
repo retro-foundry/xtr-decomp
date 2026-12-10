@@ -9,7 +9,7 @@
 
 enum {
     RESET_MENU_INPUT = 0x86c674, MENU_DISPLAY_BOUNDARY = 0x86c65a, MENU_ADJUSTMENT = 0x876a76,
-    MAIN_MENU = 0x876a80, PLAYER_COUNT_MENU = 0x876ac8, LINK_UP_MENU = 0x876b10, SETUP_MENU = 0x876b84,
+    MAIN_MENU = 0x876a80, PLAYER_COUNT_MENU = 0x876ac8, SETUP_MENU = 0x876b84, MAIN_LINK_UP_ROW = 2,
     CUP_MENU = 0x876ccc, SINGLE_RACE_MENU = 0x876d8c, TITLE_EXIT = 0x8773f2,
     MENU_DISPLAY_TOKEN = 0xdff000, OPT_APPLIED = 0x86e5dc,
 };
@@ -300,6 +300,10 @@ void xtr_frontend_live_boot(XtrFrontendLive *h)
     const XtrBootFault fault = xtr_frontend_boot(h->draw.frame, &host);
     if (fault.reason) h->fatal(h->draw.memory.context, fault.reason, fault.address);
     require_file(h, fault.file, fault.path, fault.address);
+    // $876a80 row 2 was the Amiga serial link. WebRTC and local split-screen
+    // use the ordinary player-count menu instead.
+    xtr_hide_menu_option(h->draw.memory, MAIN_MENU, MAIN_LINK_UP_ROW);
+    xtr_frontend_art_hide_button(h->draw.art, MAIN_LINK_UP_ROW);
 }
 
 void xtr_frontend_live_compose(XtrFrontendLive *h, uint32_t screen[XTR_MENU_PIXELS])
@@ -392,7 +396,6 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
         f->pc = XTR_MENU_DRAW_ENTRY;
         return true;
     case 0x86e612: case 0x86ee34: open_menu_on_confirm(h, PLAYER_COUNT_MENU); break;
-    case 0x86e62a: open_menu_on_confirm(h, LINK_UP_MENU); break;
     case 0x86e642: open_menu_on_confirm(h, SETUP_MENU); break;
     case 0x86e73e: case 0x86ebde: open_menu_on_confirm(h, MAIN_MENU); break;
     case 0x86ebc2:

@@ -151,6 +151,7 @@ def main():
             if not args.saves_only:
                 verify_menu_pixels(browser, url)
                 verify_menu_exits(browser, site, url)
+                verify_no_linkup(browser, site, url)
             verify_remap(browser, site, url)
             verify_setup_save(browser, site, url)
             verify_display_save(browser, site, url)
@@ -322,10 +323,38 @@ def replay_pad(page, site, name, until):
             }} else pad.buttons[buttons[button]].pressed = !!down;
           }}
           sample.call(this, mod);
-          window.xtrSaveTest = {{ field, fs: mod.FS, racing: mod._xtr_web_racing() }};
+          window.xtrSaveTest = {{ field, mod, fs: mod.FS, racing: mod._xtr_web_racing() }};
         }};
     """
     page.route('**/input.js', lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+
+
+def verify_no_linkup(browser, site, url):
+    page = browser.new_page(viewport={'width': 640, 'height': 512})
+    replay_pad(page, site, 'main_menu_no_linkup.input', 2356)
+    page.goto(url)
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrSaveTest?.field >= 1900', timeout=45000)
+    assert page.evaluate("""() => {
+      const {mod, fs} = xtrSaveTest;
+      const start = mod._xtr_web_draw(0), pitch = mod._xtr_web_pitch();
+      const image = new Uint32Array(mod.HEAPU8.buffer, start, pitch * 256);
+      const backdrop = fs.readFile('/game/art/menu.idx');
+      const rgb = fs.readFile('/game/art/menu.rgb');
+      for (let y = 4; y < 49; ++y) for (let x = 224; x < 288; ++x) {
+        const i = 3 * backdrop[320 * y + x];
+        const color = rgb[i] * 65536 + rgb[i + 1] * 256 + rgb[i + 2];
+        if ((image[pitch * y + x] & 0xffffff) !== color) return false;
+      }
+      return true;
+    }"""), 'Serial Link-Up button is visible'
+    page.wait_for_function('window.xtrSaveTest?.field >= 2140')
+    assert page.evaluate("xtrSaveTest.fs.analyzePath('/save/.laptimes').exists"), 'Down did not reach Save'
+    page.wait_for_function('window.xtrSaveTest?.field >= 2380')
+    assert page.evaluate("xtrSaveTest.fs.readFile('/save/.preferences')[5]") == 6, 'Up did not reach Setup'
+    assert page.locator('#screen').is_visible()
+    page.close()
+    print('The serial Link-Up button is hidden. Navigation skips it in both directions.')
 
 
 def verify_remap(browser, site, url):

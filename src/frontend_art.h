@@ -27,6 +27,7 @@ void xtr_frontend_art_clear_icon(XtrFrontendArt *);
 void xtr_frontend_art_clear_text(XtrFrontendArt *);
 bool xtr_frontend_art_glyph(XtrFrontendArt *, unsigned ch, unsigned col, unsigned row, unsigned style);
 bool xtr_frontend_art_buttons(XtrFrontendArt *, unsigned selected, unsigned mode);
+void xtr_frontend_art_hide_button(XtrFrontendArt *, unsigned button);
 unsigned xtr_frontend_art_cup_place(const XtrFrontendArt *);
 void xtr_frontend_art_compose(const XtrFrontendArt *, uint32_t screen[XTR_MENU_PIXELS], const XtrDriverGrid *);
 

@@ -22,6 +22,7 @@ typedef struct {
 typedef struct {
     XtrMenuCell text[XTR_MENU_GRID * XTR_MENU_GRID];
     uint8_t modes[XTR_MENU_BUTTONS];
+    uint8_t hidden_buttons;
 } XtrMenuOverlay;
 
 void xtr_menu_clear_text(XtrMenuOverlay *overlay);

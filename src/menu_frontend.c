@@ -192,6 +192,13 @@ bool xtr_open_menu(XtrMenuMemory m, uint32_t menu, XtrMenuCursor *cursor)
     return true;
 }
 
+void xtr_hide_menu_option(XtrMenuMemory m, uint32_t menu, unsigned row)
+{
+    const uint32_t item = longword(m, longword(m, menu + LABELS) + 4u * row);
+    set_word(m, item, LABEL_DISABLED << 8); /* Empty label, skipped by both cursor directions. */
+    set_long(m, longword(m, menu + ACTIONS) + 4u * row, 0);
+}
+
 bool xtr_move_menu_cursor(XtrMenuMemory m, bool down, XtrMenuCursor *cursor)
 {
     const uint32_t menu = longword(m, ACTIVE_MENU);
