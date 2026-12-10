@@ -29,9 +29,15 @@ static void publish_menu_controls(const XtrFrontendField *field, const XtrInputF
 {
     const XtrMenuMemory m = field->memory;
     unsigned controls = input->navigation & MENU_DIRECTIONS_AND_FIRE;
+    const bool cancel = course_menu && ((input->navigation & (XTR_INPUT_ESCAPE | XTR_INPUT_PAUSE)) ||
+                                        (input->port[1] & XTR_PAD_EAST));
     if (!(controls & FIRE)) *field->wait_confirm_release = false;
-    else if (*field->wait_confirm_release) controls &= ~FIRE;
-    const bool cancel = course_menu && (input->navigation & XTR_INPUT_ESCAPE);
+    else if (*field->wait_confirm_release || cancel) {
+        /* If the right face button cancels, don't confirm on the next screen
+           while it is still held. Outside course menus it still means Fire. */
+        *field->wait_confirm_release = true;
+        controls &= ~FIRE;
+    }
     const bool layout = course_menu && (input->navigation & XTR_INPUT_HELP);
     xtr_menu_write32(m, MENU_INPUT, controls | (cancel ? COURSE_CANCEL : 0) | (layout ? COURSE_ALTERNATE_VIEW : 0));
 

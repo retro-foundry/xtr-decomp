@@ -151,6 +151,7 @@ def main():
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
             ])
             if not args.saves_only:
+                verify_course_gamepad_cancel(browser, site, url)
                 verify_four_local_pads(browser, site, url)
                 verify_menu_pixels(browser, url)
                 verify_menu_exits(browser, site, url)
@@ -293,6 +294,67 @@ def verify_menu_exits(browser, site, url):
     assert not page.evaluate('window.xtrExitStartedRace')
     page.close()
     print('Browser returned from player count, game type, and Cup and Single Race engine selection.')
+
+
+def verify_course_gamepad_cancel(browser, site, url):
+    # Enter Single Race the same way as the lap-record test. Then check a
+    # pure gamepad route out of each screen against the original main menu.
+    data = Path(__file__).resolve().parents[1] / 'tests/floating_city_record.input'
+    prefix = {}
+    for row in data.read_text().splitlines()[1:]:
+        _, at, _, _, button, down = row.split()
+        if int(at) <= 3408:
+            prefix[at] = [{0: 0, 5: 13}[int(button)], int(down)]
+    for confirm_track, cancel_button in ((False, 8), (True, 1)):
+        tape = dict(prefix)
+        if confirm_track:
+            tape.update({'3580': [0, 1], '3588': [0, 0]})
+        tape[str(3700 if confirm_track else 3600)] = [cancel_button, 1]
+        # Holding the right face button must not confirm past the title.
+        tape.update({'3820': [cancel_button, 0], '3850': [0, 1], '3858': [0, 0]})
+        page = browser.new_page(viewport={'width': 480, 'height': 360})
+        page.add_init_script(PAD_FIXTURE + FAST_CLOCK + "xtrAttachPad(2, 'standard', false);")
+        input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
+            const tape = {json.dumps(tape)}, sample = Controls.prototype.write;
+            const probe = window.xtrBack = {{ field: 476, screens: {{}}, raced: false }};
+            Controls.prototype.write = function(mod) {{
+              const field = ++probe.field;
+              if (tape[field]) {{
+                const [button, down] = tape[field];
+                xtrTestPads[2].buttons[button].pressed = !!down;
+              }}
+              sample.call(this, mod);
+              probe.raced ||= !!mod._xtr_web_racing();
+              if ([1900, 3500, 3595, 3800, 3950].includes(field)) {{
+                const base = mod._xtr_web_draw(0);
+                const bytes = mod.HEAPU8;
+                const pitch = mod._xtr_web_pitch() * 4;
+                let hash = 2166136261;
+                for (let y = 0; y < mod._xtr_web_height(); y++) {{
+                  const first = base + y * pitch, end = first + mod._xtr_web_width() * 4;
+                  for (let i = first; i < end; i++) hash = Math.imul(hash ^ bytes[i], 16777619);
+                }}
+                probe.screens[field] = hash;
+              }}
+            }};
+        """
+        page.route(INPUT_MODULE, lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        try:
+            page.goto(url)
+            page.get_by_role('button', name='Play XTR').click()
+            page.wait_for_function('window.xtrBack?.field >= 3950', timeout=54000)
+            record = page.evaluate('xtrBack')
+            assert not errors and not record['raced'], (errors, record)
+            screens = record['screens']
+            assert screens['3500'] != screens['1900'], record
+            assert (screens['3595'] != screens['3500']) == confirm_track, record
+            assert screens['3800'] not in (screens['1900'], screens['3500'], screens['3595']), record
+            assert screens['3950'] == screens['1900'], record
+        finally:
+            page.close()
+    print('Gamepad Back/Select cancels the track picker and the right face button cancels the preview. Fire returns to Main Options.')
 
 
 def replay_pad(page, site, name, until, *, standard_pad=False, select_for_escape=False):

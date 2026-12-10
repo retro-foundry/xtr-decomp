@@ -82,7 +82,7 @@ int main(void)
     xtr_menu_write16(m, XTR_DRIVER_SETTINGS + 0xa, 2);
     CHECK(xtr_frontend_tick(&field, &input, true));
     CHECK(f.steps == 2 && f.frame.pc == XTR_COURSE_PREVIEW_WAIT);
-    CHECK(xtr_menu_read32(m, MENU_INPUT) == (fire | 1u << 10 | 1u << 5));
+    CHECK(xtr_menu_read32(m, MENU_INPUT) == (1u << 10 | 1u << 5));
     CHECK(xtr_menu_read32(m, PLAYER_INPUT) == fire << 8);
     CHECK(xtr_menu_read16(m, TIMER) == 7 && xtr_menu_read16(m, COOLDOWN) == 6);
     CHECK(f.latched.port[1] == fire << 3); /* Binding still sees the physical button. */
@@ -105,7 +105,7 @@ int main(void)
     CHECK(xtr_menu_read32(m, MENU_INPUT) == 0 && xtr_menu_read32(m, PLAYER_INPUT) == fire << 8);
     input.navigation = XTR_INPUT_PAUSE;
     CHECK(xtr_frontend_tick(&field, &input, true) && !f.wait_release);
-    CHECK(xtr_menu_read32(m, MENU_INPUT) == 0); /* Select does not cancel the course preview. */
+    CHECK(xtr_menu_read32(m, MENU_INPUT) == 1u << 10); /* Back/Select uses the same cancel action as Esc. */
     input.navigation = fire;
     f.step_end = SAMPLE_RACE_BOUNDARY;
     CHECK(xtr_frontend_tick(&field, &input, false));

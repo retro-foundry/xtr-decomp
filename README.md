@@ -130,8 +130,10 @@ when the enhanced view draws more often.
 ### Course and camera controls
 
 Help or Insert displays the course layout in the track picker or preview.
-Escape backs out of either course screen. In the pause menu, Up and Down select an
-option, Left and Right change its value or turn pages at the top, and
+Escape, Back/Select, or the right face button (B on Xbox pads) backs out of
+either course screen. From the title screen, press Fire to return to the main
+menu. In the pause menu, Up and Down select an option, Left and Right change its
+value or turn pages at the top, and
 Space or Enter confirms. F3 switches among the off, fixed and tracking
 camera modes. F1 and F2 select the car to follow. The pause menu also
 lets you rotate or zoom the fixed camera. A second camera needs a free
