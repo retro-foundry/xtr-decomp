@@ -34,15 +34,22 @@ int main(void)
            !xtr_scene_project(camera, basis, (XtrScenePoint){550, 200}, false, &projected) &&
            !xtr_scene_project(camera, basis, (XtrScenePoint){200, 200}, true, &projected), "far clip ranges");
     const XtrScenePoint far_camera = {4000, 200};
-    expect(xtr_scene_project_range(far_camera, basis, (XtrScenePoint){3150, 200}, false, true, &projected) &&
+    expect(xtr_scene_project_range(far_camera, basis, (XtrScenePoint){3150, 200}, false, XTR_DRAW_EXTENDED, &projected) &&
            projected.depth == 852 &&
-           xtr_scene_project_range(far_camera, basis, (XtrScenePoint){2800, 200}, true, true, &projected) &&
+           xtr_scene_project_range(far_camera, basis, (XtrScenePoint){2800, 200}, true, XTR_DRAW_EXTENDED, &projected) &&
            projected.depth == 1202 &&
-           !xtr_scene_project_range(far_camera, basis, (XtrScenePoint){2300, 200}, false, true, &projected) &&
-           !xtr_scene_project_range(far_camera, basis, (XtrScenePoint){1600, 200}, true, true, &projected) &&
-           !xtr_scene_project_range(far_camera, basis, (XtrScenePoint){3987, 200}, true, true, &projected) &&
-           !xtr_scene_project_range(far_camera, basis, (XtrScenePoint){4001, 200}, true, true, &projected),
+           !xtr_scene_project_range(far_camera, basis, (XtrScenePoint){2300, 200}, false, XTR_DRAW_EXTENDED, &projected) &&
+           !xtr_scene_project_range(far_camera, basis, (XtrScenePoint){1600, 200}, true, XTR_DRAW_EXTENDED, &projected) &&
+           !xtr_scene_project_range(far_camera, basis, (XtrScenePoint){3987, 200}, true, XTR_DRAW_EXTENDED, &projected) &&
+           !xtr_scene_project_range(far_camera, basis, (XtrScenePoint){4001, 200}, true, XTR_DRAW_EXTENDED, &projected),
            "double far range respects near and rear clipping");
+    const XtrScenePoint far_corner = {8191, 6143}, near_corner = {1, 1};
+    const XtrSceneBasis diagonal = {13107, 9830};
+    expect(xtr_scene_project_range(far_corner, diagonal, near_corner, false, XTR_DRAW_FULL, &projected) &&
+           projected.depth > 10200 &&
+           xtr_scene_project_range(far_corner, diagonal, near_corner, true, XTR_DRAW_FULL, &projected) &&
+           !xtr_scene_project_range(near_corner, diagonal, far_corner, true, XTR_DRAW_FULL, &projected),
+           "full view projects the opposite map corner and still rejects behind the camera");
 
     expect(xtr_scene_slot(0, true, 0, 0) == XTR_SCENE_GAP &&
            xtr_scene_slot(0xffffu, true, 0, 0) == XTR_SCENE_END &&

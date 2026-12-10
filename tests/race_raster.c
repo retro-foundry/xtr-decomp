@@ -27,6 +27,14 @@ static const uint8_t *grid(void *context, int32_t x, int32_t z)
     return NULL;
 }
 
+static const uint8_t *jump_grid(void *context, int32_t x, int32_t z)
+{
+    Visit *visit = context;
+    if (visit->reads++ == 0 && x == 127 && z == 2) return origin;
+    if (visit->reads == 2 && x == 130 && z == -2) return after;
+    return NULL;
+}
+
 static void expect(bool passed, const char *label)
 {
     if (!passed) {
@@ -83,5 +91,15 @@ int main(void)
     expect(xtr_road_draw_linear(extended, 4, output, grid, &visit) &&
            !memcmp(output, (uint8_t[]){11,22,22,22}, sizeof output) && visit.reads == 2,
            "wide tile-grid corner without row wrap");
+    visit = (Visit){0};
+    origin[0xfcu] = 19;
+    after[0x3f00u] = 27;
+    const XtrRoadLine jump = {
+        .step_x = 3u * (1u << 22) + 256, .step_z = 2u * (1u << 22) + 256,
+        .local_x = (1u << 24) - 1024, .tile_x = 127, .tile_z = 2, .extra_fraction = 8,
+    };
+    expect(xtr_road_draw_linear(jump, 2, output, jump_grid, &visit) &&
+           output[0] == 19 && output[1] == 27 && visit.reads == 2,
+           "far scanline skips multiple tiles and preserves signed grid coordinates");
     return EXIT_SUCCESS;
 }

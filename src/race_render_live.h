@@ -41,7 +41,7 @@ typedef struct {
     uint8_t *wide_pixels;
     size_t wide_capacity;
     uint16_t output_width, output_height;
-    bool extended_distance;
+    XtrDrawDistance distance;
     bool smooth;
     XtrRaceMotion previous, current;
     bool have_motion;

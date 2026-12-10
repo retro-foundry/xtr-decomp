@@ -5,6 +5,7 @@
 
 enum { XTR_RACE_MAX_COLUMNS = 16384, XTR_RACE_MAX_ROWS = 4320, XTR_RACE_MAX_PIXELS = 7680 * 4320 };
 enum { XTR_EXTENDED_DRAW_MULTIPLIER = 2 };
+typedef enum { XTR_DRAW_ORIGINAL, XTR_DRAW_EXTENDED, XTR_DRAW_FULL } XtrDrawDistance;
 
 /* One linear indexed surface per camera. Zero output_height denotes the
  * classic-height canvas used by original widescreen replays. */

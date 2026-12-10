@@ -1,5 +1,5 @@
 #include "race_scene.h"
-#include "race_canvas.h"
+#include "track_chunks.h"
 
 static int32_t signed_word(uint16_t value)
 {
@@ -40,7 +40,7 @@ XtrScenePoint xtr_scene_effect_position(XtrScenePoint object, XtrScenePoint grap
 }
 
 bool xtr_scene_project_range(XtrScenePoint camera, XtrSceneBasis basis, XtrScenePoint point,
-                             bool car, bool extended, XtrSceneProjection *projected)
+                             bool car, XtrDrawDistance range, XtrSceneProjection *projected)
 {
     const int32_t dx = signed_word((uint16_t)(point.x - camera.x));
     const int32_t dz = signed_word((uint16_t)(point.z - camera.z));
@@ -48,7 +48,8 @@ bool xtr_scene_project_range(XtrScenePoint camera, XtrSceneBasis basis, XtrScene
     const uint32_t raw_depth = (uint32_t)(dx * bx) + (uint32_t)(dz * bz);
     /* The original signed dot-product thresholds are -1200 and -850 in
        world units, respectively. Only the far gate changes in long view. */
-    const unsigned distance = (car ? 1200u : 850u) * (extended ? XTR_EXTENDED_DRAW_MULTIPLIER : 1u);
+    const unsigned distance = range == XTR_DRAW_FULL ? XTR_TRACK_FAR_DEPTH :
+        (car ? 1200u : 850u) * (range == XTR_DRAW_EXTENDED ? XTR_EXTENDED_DRAW_MULTIPLIER : 1u);
     const uint32_t cutoff = UINT32_C(0) - ((uint32_t)distance << 14);
     if (!signed_less(cutoff, raw_depth))
         return false;
@@ -63,7 +64,7 @@ bool xtr_scene_project_range(XtrScenePoint camera, XtrSceneBasis basis, XtrScene
 bool xtr_scene_project(XtrScenePoint camera, XtrSceneBasis basis, XtrScenePoint point,
                        bool car, XtrSceneProjection *projected)
 {
-    return xtr_scene_project_range(camera, basis, point, car, false, projected);
+    return xtr_scene_project_range(camera, basis, point, car, XTR_DRAW_ORIGINAL, projected);
 }
 
 XtrSceneSlot xtr_scene_slot(uint16_t x, bool camera_owner, uint32_t field, uint32_t due)

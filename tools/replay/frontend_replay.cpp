@@ -1004,9 +1004,11 @@ extern "C" int xtr_replay_main(int argc, char** argv) {
         frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], save);
         if (const auto* option = std::getenv("XTR_TEST_DRAW_DISTANCE")) {
             const std::string_view distance(option);
-            if (distance != "original" && distance != "extended")
-                throw std::runtime_error("Invalid XTR test draw distance");
-            frontend->native_game()->renderer.extended_distance = distance == "extended";
+            auto& range = frontend->native_game()->renderer.distance;
+            if (distance == "full") range = XTR_DRAW_FULL;
+            else if (distance == "extended") range = XTR_DRAW_EXTENDED;
+            else if (distance == "original") range = XTR_DRAW_ORIGINAL;
+            else throw std::runtime_error("Invalid XTR test draw distance");
         }
         const auto* height = std::getenv("XTR_TEST_RACE_ROWS");
         const auto rows = height ? number(height) : 0;

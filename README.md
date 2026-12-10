@@ -53,10 +53,10 @@ with `--aspect 32:9` or `--aspect 6016:1080`.
 The canvas limits are 16,384 columns, 4,320 rows and 7,680×4,320 pixels
 total, subject to the SDL renderer's texture limit.
 
-The enhanced race renderer draws terrain, cars and scenery up to twice
-as far ahead. Use `--draw-distance original` to keep the old visibility
-range at the new resolution. The original 5:4 mode always keeps the
-original draw distance.
+The enhanced race view draws the full depth of the course ahead of each
+camera. The `--draw-distance extended` setting restores the previous doubled
+range, and `--draw-distance original` restores the Amiga range. The original
+5:4 mode always keeps its original draw distance.
 
 The enhanced race view follows the active monitor's refresh rate, including
 when moved to another display. If SDL does not report a refresh rate, it

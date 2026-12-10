@@ -49,6 +49,34 @@ static uint32_t in_tile(int32_t fraction, int32_t step, int32_t last)
     return UINT32_MAX;
 }
 
+static bool draw_grid_jumps(XtrRoadLine line, uint16_t width, uint8_t *output,
+                             XtrRoadGridTexture texture, void *context,
+                             int32_t step_x, int32_t step_z, int32_t limit_x, int32_t limit_z)
+{
+    /* Near the horizon a pixel may skip entire tiles. Split each step
+       once so the inner loop still wraps only its local remainder. */
+    const int32_t tiles_x = step_x / limit_x, tiles_z = step_z / limit_z;
+    step_x %= limit_x;
+    step_z %= limit_z;
+    int32_t x = (int32_t)line.local_x, z = (int32_t)line.local_z, tx = line.tile_x, tz = line.tile_z;
+    const unsigned fraction = line.extra_fraction;
+    for (unsigned i = 0; i < width; ++i) {
+        const uint8_t *texels = texture(context, tx, tz);
+        if (!texels) return false;
+        const unsigned offset = (((unsigned)z >> fraction) & 0x3f00u) | (((unsigned)x >> (8 + fraction)) & 0xfcu);
+        output[i] = texels[offset];
+        tx += tiles_x;
+        tz += tiles_z;
+        x += step_x;
+        z += step_z;
+        if (x < 0) { --tx; x += limit_x; }
+        if (x >= limit_x) { ++tx; x -= limit_x; }
+        if (z < 0) { --tz; z += limit_z; }
+        if (z >= limit_z) { ++tz; z -= limit_z; }
+    }
+    return true;
+}
+
 static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, uint8_t *output,
                       XtrRoadTexture texture, XtrRoadGridTexture grid, void *context)
 {
@@ -59,7 +87,9 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
     const int32_t limit_x = 65536 << fraction, limit_z = 16384 << fraction;
     const int32_t step_x = fraction ? signed_long(line.step_z << 2) : signed_word((uint16_t)(line.step_z << 2));
     const int32_t view_step = signed_long(line.step_x);
-    if (view_step < -limit_z || view_step > limit_z || step_x < -limit_x || step_x > limit_x) return false;
+    if (view_step < -limit_z || view_step > limit_z || step_x < -limit_x || step_x > limit_x)
+        return grid && view_step != INT32_MIN &&
+               draw_grid_jumps(line, width, output, grid, context, step_x, -view_step, limit_x, limit_z);
     const int32_t step_z = -view_step;
     int32_t x = (int32_t)line.local_x, z = (int32_t)line.local_z;
     int32_t tile = signed_word(line.tile_slot), tx = line.tile_x, tz = line.tile_z;

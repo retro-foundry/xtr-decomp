@@ -71,12 +71,20 @@ int main(void)
         fprintf(stderr, "higher-resolution depth did not sample between original scanlines\n");
         return EXIT_FAILURE;
     }
-    const XtrProjectionRow far = xtr_road_sample_depth_range(90, 192, true, 185, 256, 256, true);
+    const XtrProjectionRow far = xtr_road_sample_depth_range(90, 192, true, 185, 256, 256, XTR_DRAW_EXTENDED);
     if (xtr_road_sample_depth(90, 192, true, 185, 256, 256).distance ||
         far.distance != ((90u << 15) / 7u + 0x200u) || !far.reciprocal ||
-        xtr_road_sample_depth_range(90, 192, true, 186, 256, 256, true).distance ||
-        xtr_road_sample_depth_range(90, 192, true, 30, 256, 256, true).distance != base.distance) {
+        xtr_road_sample_depth_range(90, 192, true, 186, 256, 256, XTR_DRAW_EXTENDED).distance ||
+        xtr_road_sample_depth_range(90, 192, true, 30, 256, 256, XTR_DRAW_EXTENDED).distance != base.distance) {
         fprintf(stderr, "extended road cutoff moved the original projection or failed to add far rows\n");
+        return EXIT_FAILURE;
+    }
+    const XtrProjectionRow course = xtr_road_sample_depth_range(20, 192, true, 809, 256, 1080, XTR_DRAW_FULL);
+    if (course.distance != ((20u << 15) * 1080u / 256u + 0x200u) || course.distance < 10240u * 256u ||
+        xtr_road_sample_depth_range(20, 192, true, 810, 256, 1080, XTR_DRAW_FULL).distance ||
+        xtr_road_sample_depth_range(90, 192, true, 809, 256, 1080, XTR_DRAW_FULL).distance ||
+        xtr_road_sample_depth_range(90, 192, true, 30, 256, 256, XTR_DRAW_FULL).distance != base.distance) {
+        fprintf(stderr, "full course view cannot sample past the map diagonal safely\n");
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
