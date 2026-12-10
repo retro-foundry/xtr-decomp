@@ -3,6 +3,7 @@
 import argparse
 import gzip
 import json
+import math
 import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -146,11 +147,102 @@ def main():
                 '--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
             ])
+            verify_menu_pixels(browser, url)
             verify_remap(browser, site, url)
             verify(browser, site, url)
     finally:
         signal.shutdown()
         http.shutdown()
+
+
+def verify_menu_pixels(browser, url):
+    # Materialize the reference 12× texture and its box mips. This checks
+    # the shader's virtual mip construction as well as the Canvas2D path.
+    w = h = 4
+    source = [[((79*x + 91*y) % 256, (47*x + 61*y) % 256, (103*x + 37*y) % 256)
+               for x in range(w)] for y in range(h)]
+    bgra = [v for row in source for r, g, b in row for v in (b, g, r, 255)]
+    cases = [(8, 8, True), (9, 11, True), (7, 5, True), (9, 11, False)]
+    page = browser.new_page()
+    page.goto(url)
+    samples = page.evaluate("""async ({w, h, bgra, cases}) => {
+      const version = new URL(document.querySelector('script[type=module]').src).search;
+      const { openDisplay } = await import('./display.js' + version);
+      const heap = new Uint8Array(bgra);
+      const samples = [];
+      for (const software of [false, true]) {
+        const canvas = document.createElement('canvas');
+        if (software) {
+          const getContext = canvas.getContext.bind(canvas);
+          canvas.getContext = (type, options) => type === 'webgl2' ? null : getContext(type, options);
+        }
+        const draw = openDisplay(canvas);
+        for (const [ow, oh, menu] of cases) {
+          if (software && !menu) continue;
+          draw(heap, 0, w, h, w, ow, oh, menu);
+          let rgba;
+          if (software) rgba = canvas.getContext('2d').getImageData(0, 0, ow, oh).data;
+          else {
+            const gl = canvas.getContext('webgl2');
+            rgba = new Uint8Array(ow * oh * 4);
+            gl.readPixels(0, 0, ow, oh, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+          }
+          const rgb = [];
+          for (let y = 0; y < oh; y++) {
+            for (let x = 0; x < ow; x++) {
+              const at = 4 * ((software ? y : oh - 1 - y) * ow + x);
+              rgb.push(rgba[at], rgba[at+1], rgba[at+2]);
+            }
+          }
+          samples.push({ software, ow, oh, menu, rgb });
+        }
+      }
+      return samples;
+    }""", dict(w=w, h=h, bgra=bgra, cases=cases))
+    page.close()
+
+    mips = [[[source[y // 12][x // 12] for x in range(w * 12)] for y in range(h * 12)]]
+    for _ in range(4):
+        src = mips[-1]
+        mips.append([[tuple(sum(src[y+dy][x+dx][c] for dy in range(2) for dx in range(2)) / 4
+                            for c in range(3))
+                      for x in range(0, len(src[0]), 2)] for y in range(0, len(src), 2)])
+
+    def sample_mip(image, x, y, ow, oh, c):
+        iy, ix = len(image), len(image[0])
+        px = max(0, min(ix - 1, (x + .5) * ix / ow - .5))
+        py = max(0, min(iy - 1, (y + .5) * iy / oh - .5))
+        x0, y0 = int(px), int(py)
+        x1, y1 = min(x0 + 1, ix - 1), min(y0 + 1, iy - 1)
+        return (lerp(lerp(image[y0][x0][c], image[y0][x1][c], px-x0),
+                     lerp(image[y1][x0][c], image[y1][x1][c], px-x0), py-y0))
+
+    def lerp(a, b, t):
+        return a + (b - a) * t
+
+    for result in samples:
+        ow, oh = result['ow'], result['oh']
+        integer = ow % w == 0 and oh % h == 0
+        if integer:
+            expected = [v for y in range(oh) for x in range(ow) for v in source[y*h//oh][x*w//ow]]
+        elif result['menu']:
+            lod = math.log2(12 * max(w / ow, h / oh))
+            low = int(lod)
+            blend = round((lod - low) * 255) / 255
+            expected = [lerp(sample_mip(mips[low], x, y, ow, oh, c),
+                             sample_mip(mips[low + 1], x, y, ow, oh, c), blend)
+                        for y in range(oh) for x in range(ow) for c in range(3)]
+        else:
+            def overlap(p, span, texel, out):
+                return max(0, min((p+1)*span, (texel+1)*out) - max(p*span, texel*out))
+            expected = [
+                sum(source[sy][sx][c] * overlap(x, w, sx, ow) * overlap(y, h, sy, oh)
+                    for sy in range(h) for sx in range(w)) / (w * h)
+                for y in range(oh) for x in range(ow) for c in range(3)
+            ]
+        delta = max(abs(a - b) for a, b in zip(result['rgb'], expected, strict=True))
+        assert delta <= (0 if integer else 2), (result['software'], ow, oh, result['menu'], delta)
+    print('Menu pixels match ZXSC at fractional zoom and are exact at integer zoom. Race filtering is unchanged.')
 
 
 def verify_remap(browser, site, url):
@@ -251,17 +343,17 @@ def verify(browser, site, url):
         'export function openDisplay(', 'function openActualDisplay(', 1) + """
         export function openDisplay(canvas) {
           const draw = openActualDisplay(canvas);
-          return (heap, pixels, width, height, pitch, outWidth, outHeight) => {
+          return (heap, pixels, width, height, pitch, outWidth, outHeight, menu) => {
             const probe = window.xtrProbe;
             if (probe?.mod) {
-              if (!probe.mod._xtr_web_racing()) probe.menuUpload = [width, height, outWidth, outHeight];
-              else if (probe.raceUploads.length < 12) probe.raceUploads.push([width, height, outWidth, outHeight]);
+              if (!probe.mod._xtr_web_racing()) probe.menuUpload = [width, height, outWidth, outHeight, menu];
+              else if (probe.raceUploads.length < 12) probe.raceUploads.push([width, height, outWidth, outHeight, menu]);
             }
-            draw(heap, pixels, width, height, pitch, outWidth, outHeight);
+            draw(heap, pixels, width, height, pitch, outWidth, outHeight, menu);
           };
         }
     """
-    host.route('**/display.js', lambda route: route.fulfill(body=display_probe, content_type='text/javascript'))
+    host.route('**/display.js*', lambda route: route.fulfill(body=display_probe, content_type='text/javascript'))
     errors = []
     host.on('pageerror', lambda error: errors.append(str(error)))
     host.goto(url)
@@ -276,9 +368,9 @@ def verify(browser, site, url):
     assert host.locator('#screen').evaluate('canvas => canvas.toDataURL().length') > 10000
     host.wait_for_function('window.xtrProbe?.racing', timeout=45000)
     host.wait_for_function('window.xtrProbe.raceUploads.length === 12')
-    assert host.evaluate('window.xtrProbe.menuUpload') == [320, 256, 675, 540]
+    assert host.evaluate('window.xtrProbe.menuUpload') == [320, 256, 675, 540, True]
     uploads = host.evaluate('window.xtrProbe.raceUploads')
-    assert uploads == [[960, 540, 960, 540]] * 12, uploads
+    assert uploads == [[960, 540, 960, 540, False]] * 12, uploads
     print('Menu retains 5:4, and the race renders at 960×540 from its first frame.')
     host.wait_for_function('window.xtrProbe.field >= 3540')
     host.evaluate('window.xtrFast = false')

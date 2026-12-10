@@ -39,6 +39,10 @@ the current site. Desktop saves are separate, under
 
 ## Browser build
 
+Menus use [ZXSC-style supersampling](https://binaryfoundry.github.io/Retro-Supersampling/)
+at fractional sizes and retain exact pixel copies at integer zoom.
+The race view keeps its existing scaling.
+
 Activate the Emscripten SDK (tested with 5.0.0) and build the static site
 with CMake and Ninja.
 

@@ -83,7 +83,8 @@ if(EMSCRIPTEN)
         "${CMAKE_CURRENT_SOURCE_DIR}/web/display.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/input.js"
         "${CMAKE_CURRENT_SOURCE_DIR}/web/launch.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/netplay.js"
         "${CMAKE_CURRENT_SOURCE_DIR}/web/pcm-worklet.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/retro-foundry.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/web/style.css" "${CMAKE_BINARY_DIR}/site")
+        "${CMAKE_CURRENT_SOURCE_DIR}/web/style.css" "${CMAKE_CURRENT_SOURCE_DIR}/web/zxsc-LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/site")
 endif()
 
 if(XTR_BUILD_TESTS)

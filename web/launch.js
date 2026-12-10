@@ -1,4 +1,4 @@
-import { openDisplay } from './display.js';
+import { openDisplay } from './display.js?v=6';
 import { Controls } from './input.js';
 import { Netplay, newRoom, validRoom } from './netplay.js';
 
@@ -244,7 +244,7 @@ function frame(now) {
         const pixels = mod._xtr_web_draw(Math.round(65536 * elapsed / fieldMs));
         if (!pixels) throw new Error(errorText('XTR could not compose the frame.'));
         draw(mod.HEAPU8, pixels, mod._xtr_web_width(), mod._xtr_web_height(),
-             mod._xtr_web_pitch(), outputWidth, outputHeight);
+             mod._xtr_web_pitch(), outputWidth, outputHeight, !racing);
         drawDirty = false;
       }
     }
