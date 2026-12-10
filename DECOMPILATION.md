@@ -1,6 +1,10 @@
 # XTR decompilation status
 
 The standalone game now builds and runs without translated game code.
+The default SDL entry point in `src/main.c` and runtime in
+`src/game_runtime.c` build without C++. The opt-in replay executable
+uses the same runtime to drive fields and read frame, audio and state
+witnesses. The older translated block counts below are historical.
 The C implementations are authoritative at the addresses in
 `recomp/lifts.toml`. The standalone builder checks those addresses are not
 emitted as runnable blocks. The original banks remain unchanged as evidence
@@ -289,8 +293,8 @@ after elimination. The main fragment fell from 9,736 to 9,571 entries.
 
 ## Race power-ups
 
-`race_ports.hpp` routes Fire to the same original joystick as the SDL
-direction inputs. `race_display.hpp` draws the staged 16×15 indexed icon
+`src/race_match_control.c` routes Fire to the same original joystick as the SDL
+direction inputs. `src/race_present.c` draws the staged 16×15 indexed icon
 directly in the chunky HUD. The atlas contains both original icon banks.
 The held slot selects the icon while rolling and when ready. After use,
 the original field phase controls the activated icon's blink.

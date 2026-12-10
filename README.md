@@ -8,8 +8,9 @@ framework, starting from its verified Windows build at `c91177a0`.
 This recompilation-first port now builds the SDL game without generating
 or linking translated 68000 code. It does not run a CPU interpreter or
 Amiga chipset, and the game no longer needs the Amiga framework to build.
-Its C storage and rules still use the original data layouts behind a C++
-bridge. Whole-game coverage is outstanding.
+The SDL executable, host runtime and gameplay use C. They retain the
+original data layouts. C++ is used only for the optional replay tools
+and original-code comparison tests. Whole-game coverage is outstanding.
 
 The SDL window, direct chunky menu and race presentation, and keyboard mapping live in C,
 as do the starting lights,
@@ -21,13 +22,13 @@ car impacts and the race random streams. See
 
 ## Build and play
 
-Use Python 3.11 or newer, CMake 3.20 or newer, Ninja, a C/C++20 toolchain,
+Use Python 3.11 or newer, CMake 3.20 or newer, Ninja, a C11 compiler,
 and an installed SDL3 development package (3.2 or newer). Windows builds
 use MinGW with the matching SDL3 SDK. For example:
 
 ```powershell
 git config --local core.hooksPath .githooks
-python scripts/build_native.py --cc gcc --cxx g++ --sdl3-dir C:/SDL3/lib/cmake/SDL3
+python scripts/build_native.py --cc gcc --sdl3-dir C:/SDL3/lib/cmake/SDL3
 build/native/xtr_frontend.exe
 ```
 
@@ -46,7 +47,9 @@ Drive over a question-mark square
 and let the icon at the upper left settle before using the pickup. Season
 coins are cash, not power-ups.
 Pass `--test` to run the C unit tests and the original-code comparison
-tests. Only the comparison tests require the recompiler.
+tests. Only the comparison tests require the recompiler. Pass `--with-replay`
+to include the replay and controller probes without building the tests.
+Both options need a C++20 compiler and leave live play on the same C runtime.
 
 If the game catches a fatal error, it saves the latest diagnostic as
 `last-crash.txt` in its save directory. On Windows this is

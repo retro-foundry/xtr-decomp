@@ -1,5 +1,4 @@
 #include "native_callback.hpp"
-#include "art_io.hpp"
 #include "game_runtime.h"
 #include "lap_record.h"
 #include "race_pause.h"
@@ -17,11 +16,8 @@
 #include "season_flow.h"
 #include "race_view.hpp"
 #include "sdl_view.h"
-#include "sdl_game.h"
 
 #include <SDL3/SDL.h>
-#define SDL_MAIN_HANDLED
-#include <SDL3/SDL_main.h>
 
 #include <algorithm>
 #include <array>
@@ -33,7 +29,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <random>
 #include <span>
 #include <sstream>
 #include <string>
@@ -44,32 +39,35 @@ namespace {
 using namespace xtr::abi;
 namespace fs = std::filesystem;
 
+std::string path_utf8(const fs::path& path) {
+    const auto bytes = path.generic_u8string();
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
 using PcmField = std::array<std::int16_t, XTR_RACE_PCM_SAMPLES>;
 
 class Frontend {
 public:
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
-             bool deterministic, const fs::path& save_dir) {
+             const fs::path& save_dir) {
         const auto asset_path = fs::canonical(assets);
-        const auto program = xtr::path_utf8(program_path);
-        const auto race = xtr::path_utf8(program_path.parent_path() / "Race.xtrp");
-        const auto root = xtr::path_utf8(asset_path);
-        const auto packed = xtr::path_utf8(asset_path.parent_path() / "packed");
-        const auto art_path = xtr::path_utf8(art);
-        const auto save = xtr::path_utf8(save_dir);
+        const auto program = path_utf8(program_path);
+        const auto race = path_utf8(program_path.parent_path() / "Race.xtrp");
+        const auto root = path_utf8(asset_path);
+        const auto packed = path_utf8(asset_path.parent_path() / "packed");
+        const auto art_path = path_utf8(art);
+        const auto save = path_utf8(save_dir);
         const XtrGamePaths paths{program.c_str(), race.c_str(), root.c_str(), packed.c_str(),
                                  art_path.c_str(), save.c_str()};
         unsigned trace = 0;
-        if (deterministic) {
-            if (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"))
-                trace |= XTR_GAME_TRACE_CONTACTS;
-            if (std::getenv("XTR_TEST_AI_TRACE")) trace |= XTR_GAME_TRACE_AI;
-            if (std::getenv("XTR_TEST_RENDER_TRACE")) trace |= XTR_GAME_TRACE_RENDER;
-            if (std::getenv("XTR_TEST_STANDINGS_TRACE")) trace |= XTR_GAME_TRACE_STANDINGS;
-            trace_items_ = std::getenv("XTR_TEST_ITEMS") != nullptr;
-        }
+        if (std::getenv("XTR_TEST_COLLISION_TRACE") || std::getenv("XTR_TEST_WALL_TRACE"))
+            trace |= XTR_GAME_TRACE_CONTACTS;
+        if (std::getenv("XTR_TEST_AI_TRACE")) trace |= XTR_GAME_TRACE_AI;
+        if (std::getenv("XTR_TEST_RENDER_TRACE")) trace |= XTR_GAME_TRACE_RENDER;
+        if (std::getenv("XTR_TEST_STANDINGS_TRACE")) trace |= XTR_GAME_TRACE_STANDINGS;
+        trace_items_ = std::getenv("XTR_TEST_ITEMS") != nullptr;
         XtrGameError error{};
-        game_.reset(xtr_game_open(&paths, deterministic ? 0x585452u : std::random_device{}(), trace, &error));
+        game_.reset(xtr_game_open(&paths, 0x585452u, trace, &error));
         if (!game_) {
             if (error.kind == XTR_GAME_NO_MEMORY) throw std::bad_alloc{};
             if (error.kind == XTR_GAME_FAULT) {
@@ -95,10 +93,6 @@ public:
         if (!xtr_game_tick(game_.get(), &input)) check_game();
     }
 
-    void shutdown() {
-        if (!xtr_game_shutdown(game_.get())) check_game();
-    }
-
     void compose(xtr::Screen& screen) {
         if (!xtr_game_compose(game_.get(), screen.data())) check_game();
     }
@@ -121,7 +115,6 @@ public:
     u16 state() { return read16(0x876894); }
     u32 pc() const noexcept { return game_->frame.pc; }
     bool race_started() const noexcept { return game_->racing; }
-    bool exited() const noexcept { return xtr_game_exited(game_.get()); }
     bool race_paused() const { return xtr_game_paused(game_.get()); }
     unsigned race_frames() const noexcept { return game_->race_frames; }
     void report_race_probes() const {
@@ -216,37 +209,9 @@ public:
     }
 
     std::string course_name() const {
-        std::string course;
-        const u32 name = peek32(0x878556);
-        if (name >= 0x200000 && name < 0xa00000 - 32) {
-            for (unsigned i = 0; i < 32; ++i) {
-                const auto ch = peek8(name + i);
-                if (!ch || ch < 32 || ch >= 127 || ch == '"' || ch == '\\') break;
-                course.push_back(static_cast<char>(ch));
-            }
-        }
+        char course[XTR_GAME_COURSE_NAME_BYTES];
+        xtr_game_course_name(game_.get(), course);
         return course;
-    }
-
-    void write_crash_context(std::ostream& out) const {
-        const auto course = course_name();
-        out << "Course: " << (course.empty() ? "(none)" : course) << '\n'
-            << "Engine class: " << peek16(0x8785f4) << "  Menu state: " << peek16(0x876894) << '\n'
-            << "Guest PC: $" << std::hex << game_->frame.pc << "  Last native entry: $" << game_->last_entry << '\n'
-            << "A4: $" << game_->frame.a[4] << "  A7: $" << game_->frame.a[7]
-            << "  Stack top: $" << peek32(game_->frame.a[7]) << std::dec << '\n';
-        if (!game_->racing) return;
-        out << "Race field: " << peek32(0x8e14b6) << "  Published frames: " << game_->race_frames << '\n';
-        const auto count = std::min<unsigned>(8, peek16(0x8e1422));
-        for (unsigned i = 0; i < count; ++i) {
-            const u32 car = 0x8e16da + i * 0xe2;
-            out << "Car " << i + 1 << (peek16(car + 2) ? " human" : " CPU")
-                << "  mode " << peek16(car + 4) << "  surface effect " << peek16(car + 0x34)
-                << "  height " << static_cast<std::int16_t>(peek16(car + 6))
-                << "  item " << static_cast<std::int16_t>(peek16(car + 0x2c))
-                << "  position $" << std::hex << peek32(car + 0x6c)
-                << ",$" << peek32(car + 0x70) << std::dec << '\n';
-        }
     }
 
     void controller_probe(unsigned field) const {
@@ -647,33 +612,8 @@ fs::path utf8_path(std::string_view bytes) {
     return fs::path(std::u8string(bytes.begin(), bytes.end()));
 }
 
-fs::path persistent_save_dir() {
-    const std::unique_ptr<char, decltype(&SDL_free)> path(SDL_GetPrefPath("Retro Foundry", "XTR"), SDL_free);
-    if (!path) {
-        std::fprintf(stderr, "Could not locate XTR's save directory - %s\n", SDL_GetError());
-        return {};
-    }
-    return utf8_path(path.get());
-}
-
-void retain_crash_report(const fs::path& directory, const Frontend* frontend,
-                          std::string_view reason, std::optional<u32> address = {}) noexcept {
-    if (directory.empty() || !frontend) return;
-    try {
-        fs::create_directories(directory);
-        const auto path = directory / "last-crash.txt";
-        std::ofstream out(path, std::ios::trunc);
-        out << "XTR crash report (v1)\n" << "Error: " << reason;
-        if (address) out << " at $" << std::hex << *address << std::dec;
-        out << '\n';
-        frontend->write_crash_context(out);
-        out.close();
-        if (!out) throw std::runtime_error("could not write last-crash.txt");
-        const auto display_path = path.u8string();
-        std::fprintf(stderr, "Saved XTR crash report to %s\n", reinterpret_cast<const char*>(display_path.c_str()));
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "Could not save XTR crash report - %s\n", error.what());
-    }
+void retain_crash_report(const Frontend* frontend, const char* reason, std::optional<u32> address = {}) {
+    if (frontend) xtr_game_save_crash(frontend->native_game(), reason, address.has_value(), address.value_or(0));
 }
 
 class SdlView {
@@ -873,16 +813,6 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                 frontend.race_frames());
 }
 
-void play(Frontend& frontend, unsigned limit) {
-    const auto result = xtr_sdl_play(frontend.native_game(), limit);
-    frontend.check_game();
-    if (result.status == XTR_SDL_RUN_OK) return;
-    const char* reason = result.status == XTR_SDL_RUN_CREATE_ERROR ? "Create XTR display" :
-                         result.status == XTR_SDL_RUN_PRESENT_ERROR ? "Present chunky XTR frame" :
-                         "Run XTR game field";
-    throw std::runtime_error(std::string(reason) + " - " + result.detail);
-}
-
 void probe_controller(Frontend& frontend, unsigned start, unsigned end, bool present) {
     if (end <= start) throw std::runtime_error("Invalid XTR controller probe field range");
     xtr::Screen screen;
@@ -910,49 +840,34 @@ void probe_controller(Frontend& frontend, unsigned start, unsigned end, bool pre
 }
 }
 
-int main(int argc, char** argv) {
-    SDL_SetMainReady(); // Keep the console entry point used by the replay tools.
+extern "C" int xtr_replay_main(int argc, char** argv) {
     const bool present = argc > 1 && std::string_view(argv[argc - 1]) == "--present";
     if (present) --argc;
-    const bool bundled = argc == 1 || (argc == 3 && std::string_view(argv[1]) == "--window-frames");
-    const bool window = bundled || argc == 4 || (argc == 6 && std::string_view(argv[4]) == "--window-frames");
     const bool playback = argc >= 9 && std::string_view(argv[4]) == "--replay";
     const bool probe = argc == 7 && std::string_view(argv[4]) == "--controller-probe";
-    if ((!window && !playback && !probe) || (present && !playback && !probe)) {
-        std::fputs("Usage: xtr_frontend [FrontEnd.xtrp ASSET_DIR ART_DIR] "
-                   "[--window-frames N | --replay INPUT START OUTPUT FIELD ... [--present] | "
+    if (!playback && !probe) {
+        std::fputs("Usage: xtr_frontend FrontEnd.xtrp ASSET_DIR ART_DIR "
+                   "[--replay INPUT START OUTPUT FIELD ... [--present] | "
                    "--controller-probe START END [--present]]\n", stderr);
         return 2;
     }
-    fs::path save;
     std::unique_ptr<Frontend> frontend;
     try {
-        if (bundled) {
-            const char* base = SDL_GetBasePath();
-            if (!base) throw sdl_error("Find bundled XTR data");
-            const fs::path data = utf8_path(base) / "data";
-            if (argc == 1) save = persistent_save_dir();
-            frontend = std::make_unique<Frontend>(data / "FrontEnd.xtrp", data / "assets", data / "art", false, save);
-            play(*frontend, argc == 3 ? number(argv[2]) : 0);
-            return 0;
-        }
-        if (playback || probe) {
-            if (const auto* path = std::getenv("XTR_TEST_SAVE_DIR")) save = utf8_path(path);
-        } else if (window && argc == 4) save = persistent_save_dir();
-        frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], playback || probe, save);
+        fs::path save;
+        if (const auto* path = std::getenv("XTR_TEST_SAVE_DIR")) save = utf8_path(path);
+        frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], save);
         if (playback) replay(*frontend, argc, argv, present);
-        else if (probe) probe_controller(*frontend, number(argv[5]), number(argv[6]), present);
-        else play(*frontend, argc == 6 ? number(argv[5]) : 0);
+        else probe_controller(*frontend, number(argv[5]), number(argv[6]), present);
         return 0;
     } catch (const FatalError& error) {
         std::fprintf(stderr, "%s at $%08x\n", error.reason, error.address);
-        retain_crash_report(save, frontend.get(), error.reason, error.address);
+        retain_crash_report(frontend.get(), error.reason, error.address);
     } catch (const MemoryFault& fault) {
         std::fprintf(stderr, "Unexpected FrontEnd memory access at $%08x\n", fault.address);
-        retain_crash_report(save, frontend.get(), fault.read ? "Invalid guest read" : "Invalid guest write", fault.address);
+        retain_crash_report(frontend.get(), fault.read ? "Invalid guest read" : "Invalid guest write", fault.address);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
-        retain_crash_report(save, frontend.get(), error.what());
+        retain_crash_report(frontend.get(), error.what());
     }
     return 1;
 }

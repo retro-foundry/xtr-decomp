@@ -107,10 +107,12 @@ def build_native(args):
     build = args.build_dir.resolve()
     suffix = '.exe' if os.name == 'nt' else ''
     jobs = str(args.jobs)
+    replay = args.test or args.with_replay
     compilers = [f'-DCMAKE_{lang}_COMPILER={shutil.which(name) or name}'
-                 for lang, name in (('C', args.cc), ('CXX', args.cxx)) if name]
+                 for lang, name in (('C', args.cc), ('CXX', args.cxx if replay else None)) if name]
     native = build / 'native'
-    options = [f'-DXTR_BUILD_TESTS={"ON" if args.test else "OFF"}']
+    options = [f'-DXTR_BUILD_TESTS={"ON" if args.test else "OFF"}',
+               f'-DXTR_WITH_REPLAY={"ON" if replay else "OFF"}']
     if args.test:
         framework = framework_source(build, args.framework_dir)
         options.append(f'-DXTR_FRAMEWORK_DIR={framework}')
@@ -180,6 +182,7 @@ def main():
     parser.add_argument('--cc', help='C compiler passed to CMake')
     parser.add_argument('--cxx', help='C++ compiler passed to CMake')
     parser.add_argument('--test', action='store_true', help='Also run the lifted C unit tests')
+    parser.add_argument('--with-replay', action='store_true', help='Include replay and controller diagnostics without building the tests')
     parser.add_argument('--jobs', type=int, default=min(os.cpu_count() or 1, 12))
     args = parser.parse_args()
     if args.jobs < 1:

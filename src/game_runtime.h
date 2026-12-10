@@ -29,6 +29,7 @@ typedef struct {
 enum {
     XTR_GAME_TRACE_CONTACTS = 1, XTR_GAME_TRACE_AI = 2,
     XTR_GAME_TRACE_RENDER = 4, XTR_GAME_TRACE_STANDINGS = 8,
+    XTR_GAME_COURSE_NAME_BYTES = 33,
 };
 
 /* Runtime ownership is C. The replay tools also read the same state for
@@ -74,6 +75,8 @@ bool xtr_game_paused(const XtrGame *);
 bool xtr_game_exited(const XtrGame *);
 void xtr_game_mix_effects(XtrGame *, int16_t out[XTR_RACE_PCM_SAMPLES]);
 void xtr_game_mix_music(XtrGame *, int16_t out[XTR_RACE_PCM_SAMPLES]);
+void xtr_game_course_name(const XtrGame *, char out[XTR_GAME_COURSE_NAME_BYTES]);
+void xtr_game_save_crash(const XtrGame *, const char *reason, bool has_address, uint32_t address);
 
 #ifdef __cplusplus
 }
