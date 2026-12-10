@@ -2,6 +2,7 @@
 #define XTR_RACE_RENDER_LIVE_H
 
 #include "callback_state.h"
+#include "race_canvas.h"
 #include "race_effects.h"
 #include "race_scene.h"
 
@@ -22,6 +23,10 @@ typedef struct {
     size_t scene_capacity;
     uint16_t *ground_columns;
     size_t ground_stride;
+    uint8_t *wide_pixels;
+    size_t wide_capacity;
+    uint16_t output_width;
+    XtrRaceCanvas canvas;
     XtrRenderStats stats;
 } XtrRaceRenderer;
 

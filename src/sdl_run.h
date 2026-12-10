@@ -3,6 +3,7 @@
 
 #include "control_editor.h"
 #include "race_audio.h"
+#include "sdl_aspect.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,8 +20,10 @@ typedef struct {
     XtrSdlRunState state;
     bool (*tick)(void *, const XtrInputFrame *, XtrSdlRunState *);
     bool (*audio)(void *, int16_t *effects, int16_t *music);
-    const uint32_t *(*compose)(void *);
+    const uint32_t *(*compose)(void *, unsigned *columns);
     bool (*shutdown)(void *);
+    XtrAspect aspect;
+    void (*set_columns)(void *, unsigned columns);
 } XtrSdlRunHooks;
 
 typedef enum {

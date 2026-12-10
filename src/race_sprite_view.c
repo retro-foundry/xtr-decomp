@@ -28,7 +28,7 @@ static uint32_t swap_halves(uint32_t value)
     return (value << 16) | (value >> 16);
 }
 
-XtrSpritePlacement xtr_project_sprite(XtrSpriteView view, XtrSpritePose sprite)
+static XtrSpritePlacement project_sprite(XtrSpriteView view, XtrSpritePose sprite, bool wide)
 {
     XtrSpritePlacement result = {.dirty_bottom = view.dirty_bottom, .visibility = XTR_SPRITE_HIDDEN};
     const uint16_t factor = divide_word((uint32_t)sprite.depth * 64u, 85);
@@ -53,13 +53,14 @@ XtrSpritePlacement xtr_project_sprite(XtrSpriteView view, XtrSpritePose sprite)
         return result;
     }
     const uint16_t center = signed_divide_word(64 * signed_word(side), depth);
-    uint16_t left = (uint16_t)(center - (width >> 1) + (view.width >> 1));
-    uint16_t right = (uint16_t)(left + width - 1);
-    if (signed_word(right) < 0) return result;
-    if (signed_word(right) >= signed_word(view.width)) right = (uint16_t)(view.width - 1);
-    const uint16_t skip_x = signed_word(left) < 0 ? (uint16_t)(0u - left) : 0;
+    int32_t left = signed_word(center) - (width >> 1) + (view.width >> 1);
+    if (!wide) left = signed_word((uint16_t)left);
+    int32_t right = left + width - 1;
+    if (!wide) right = signed_word((uint16_t)right);
+    if (right < 0 || left >= view.width) return result;
+    if (right >= view.width) right = view.width - 1;
+    const uint32_t skip_x = left < 0 ? (uint32_t)-left : 0;
     if (skip_x) left = 0;
-    if (signed_word(left) >= signed_word(view.width)) return result;
 
     const uint16_t height_last = (uint16_t)(sprite.height - 1);
     uint16_t height = divide_word((uint32_t)height_last * 64u, scale);
@@ -107,7 +108,7 @@ XtrSpritePlacement xtr_project_sprite(XtrSpriteView view, XtrSpritePose sprite)
     }
     const uint32_t horizontal_step = ((uint32_t)sprite.width << 16) / width;
     const uint32_t row_step = swap_halves(vertical_step);
-    result.x = left;
+    result.x = (uint16_t)left;
     result.y = top;
     result.visibility = XTR_SPRITE_VISIBLE;
     result.blit = (XtrSpriteBlit){
@@ -119,4 +120,14 @@ XtrSpritePlacement xtr_project_sprite(XtrSpriteView view, XtrSpritePose sprite)
         .mirror = sprite.mirror,
     };
     return result;
+}
+
+XtrSpritePlacement xtr_project_sprite(XtrSpriteView view, XtrSpritePose sprite)
+{
+    return project_sprite(view, sprite, false);
+}
+
+XtrSpritePlacement xtr_project_wide_sprite(XtrSpriteView view, XtrSpritePose sprite)
+{
+    return project_sprite(view, sprite, true);
 }

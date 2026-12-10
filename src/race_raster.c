@@ -1,5 +1,7 @@
 #include "race_raster.h"
 
+#include <stddef.h>
+
 unsigned xtr_road_pair_gap(uint32_t walker)
 {
     switch (walker) {
@@ -47,8 +49,8 @@ static uint32_t in_tile(int32_t fraction, int32_t step, int32_t last)
     return UINT32_MAX;
 }
 
-bool xtr_road_draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order,
-                        uint8_t *output, XtrRoadTexture texture, void *context)
+static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, uint8_t *output,
+                      XtrRoadTexture texture, XtrRoadGridTexture grid, void *context)
 {
     /* X uses two extra fraction bits to address four-byte texture entries.
      * The scan walks against the X component of the view vector in Z. */
@@ -57,9 +59,9 @@ bool xtr_road_draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order,
     if (view_step < -16384 || view_step > 16384) return false;
     const int32_t step_z = -view_step;
     int32_t x = (int32_t)line.local_x, z = (int32_t)line.local_z;
-    int32_t tile = signed_word(line.tile_slot);
+    int32_t tile = signed_word(line.tile_slot), tx = line.tile_x, tz = line.tile_z;
     for (unsigned pixel = 0; pixel < width;) {
-        const uint8_t *texels = texture(context, tile);
+        const uint8_t *texels = grid ? grid(context, tx, tz) : texture(context, tile);
         if (!texels) return false;
         const uint32_t across_x = in_tile(x, step_x, 65532);
         const uint32_t across_z = in_tile(z, step_z, 16383);
@@ -69,14 +71,26 @@ bool xtr_road_draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order,
         const unsigned stop = pixel + count;
         for (; pixel < stop; ++pixel) {
             const unsigned offset = ((unsigned)z & 0x3f00u) | (((unsigned)x >> 8) & 0xfcu);
-            output[order[pixel]] = texels[offset];
+            output[order ? order[pixel] : pixel] = texels[offset];
             x += step_x;
             z += step_z;
         }
-        if (x < 0) { --tile; x += 65536; }
-        if (x >= 65536) { ++tile; x -= 65536; }
-        if (z < 0) { tile -= 128; z += 16384; }
-        if (z >= 16384) { tile += 128; z -= 16384; }
+        if (x < 0) { --tile; --tx; x += 65536; }
+        if (x >= 65536) { ++tile; ++tx; x -= 65536; }
+        if (z < 0) { tile -= 128; --tz; z += 16384; }
+        if (z >= 16384) { tile += 128; ++tz; z -= 16384; }
     }
     return true;
+}
+
+bool xtr_road_draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order,
+                        uint8_t *output, XtrRoadTexture texture, void *context)
+{
+    return draw_line(line, width, order, output, texture, NULL, context);
+}
+
+bool xtr_road_draw_linear(XtrRoadLine line, uint16_t width, uint8_t *output,
+                          XtrRoadGridTexture texture, void *context)
+{
+    return draw_line(line, width, NULL, output, NULL, texture, context);
 }

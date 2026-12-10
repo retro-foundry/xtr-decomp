@@ -70,6 +70,8 @@ XtrGame *xtr_game_open(const XtrGamePaths *, uint32_t entropy_seed, unsigned tra
 void xtr_game_close(XtrGame *);
 bool xtr_game_tick(XtrGame *, const XtrInputFrame *);
 bool xtr_game_compose(XtrGame *, uint32_t screen[XTR_CHUNKY_PIXELS]);
+unsigned xtr_game_frame_width(const XtrGame *);
+bool xtr_game_compose_frame(XtrGame *, uint32_t *screen, unsigned width);
 bool xtr_game_shutdown(XtrGame *);
 bool xtr_game_paused(const XtrGame *);
 bool xtr_game_exited(const XtrGame *);

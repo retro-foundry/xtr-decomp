@@ -6,8 +6,9 @@ struct XtrSdlView {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
-    int pitch;
-    bool gamepads;
+    SDL_Texture *wide_texture;
+    int width, height, wide_columns;
+    bool gamepads, wide_active;
     SDL_Gamepad *pad[XTR_CONTROL_SLOTS];
 };
 
@@ -18,6 +19,7 @@ void xtr_sdl_view_destroy(XtrSdlView *view)
         if (view->pad[i]) SDL_CloseGamepad(view->pad[i]);
     if (view->gamepads) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     if (view->texture) SDL_DestroyTexture(view->texture);
+    if (view->wide_texture) SDL_DestroyTexture(view->wide_texture);
     if (view->renderer) SDL_DestroyRenderer(view->renderer);
     if (view->window) SDL_DestroyWindow(view->window);
     SDL_free(view);
@@ -44,7 +46,8 @@ XtrSdlView *xtr_sdl_view_create(const char *title, int width, int height)
                                       SDL_TEXTUREACCESS_STREAMING, width, height);
     if (!view->texture || !SDL_SetTextureScaleMode(view->texture, SDL_SCALEMODE_NEAREST) ||
         !SDL_SetRenderDrawColor(view->renderer, 0, 0, 0, 255)) goto fail;
-    view->pitch = width * (int)sizeof(uint32_t);
+    view->width = width;
+    view->height = height;
     view->gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     if (view->gamepads) {
         int count;
@@ -67,9 +70,62 @@ fail: {
 
 bool xtr_sdl_view_present(const XtrSdlView *view, const uint32_t *pixels)
 {
-    return SDL_UpdateTexture(view->texture, NULL, pixels, view->pitch) &&
+    return SDL_UpdateTexture(view->texture, NULL, pixels, view->width * (int)sizeof(uint32_t)) &&
            SDL_RenderClear(view->renderer) &&
            SDL_RenderTexture(view->renderer, view->texture, NULL, NULL) &&
+           SDL_RenderPresent(view->renderer);
+}
+
+bool xtr_sdl_view_prepare_aspect(XtrSdlView *view, XtrAspect aspect)
+{
+    if (aspect.mode == XTR_ASPECT_ORIGINAL) return true;
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(view->window);
+    const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(display);
+    SDL_Rect usable;
+    if (!mode || !SDL_GetDisplayUsableBounds(display, &usable)) return false;
+    if (aspect.mode == XTR_ASPECT_AUTO)
+        aspect = (XtrAspect){XTR_ASPECT_FIXED, (uint32_t)mode->w, (uint32_t)mode->h};
+    if (aspect.width * (uint64_t)view->height <= aspect.height * (uint64_t)view->width) return true;
+    int height = view->height * 3;
+    /* Leave room for the decorated windows used in windowed mode. */
+    if (height > usable.h - 64) height = usable.h - 64;
+    if (height < view->height) height = view->height;
+    int width = usable.w > view->width + 32 ? usable.w - 32 : view->width;
+    const XtrDisplayRect desired = xtr_aspect_fit(aspect, width, height);
+    return SDL_SetWindowSize(view->window, desired.width, desired.height);
+}
+
+bool xtr_sdl_view_size(const XtrSdlView *view, int *width, int *height)
+{
+    return SDL_GetRenderOutputSize(view->renderer, width, height);
+}
+
+bool xtr_sdl_view_fullscreen(XtrSdlView *view)
+{
+    return SDL_SetWindowFullscreen(view->window, !(SDL_GetWindowFlags(view->window) & SDL_WINDOW_FULLSCREEN));
+}
+
+bool xtr_sdl_view_present_canvas(XtrSdlView *view, const uint32_t *pixels, int columns, XtrDisplayRect dest)
+{
+    const bool wide = columns != view->width;
+    if (wide != view->wide_active) {
+        if (!SDL_SetRenderLogicalPresentation(view->renderer, wide ? 0 : view->width, wide ? 0 : view->height,
+            wide ? SDL_LOGICAL_PRESENTATION_DISABLED : SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)) return false;
+        view->wide_active = wide;
+    }
+    if (!wide) return xtr_sdl_view_present(view, pixels);
+    if (columns != view->wide_columns) {
+        SDL_DestroyTexture(view->wide_texture);
+        view->wide_texture = SDL_CreateTexture(view->renderer, SDL_PIXELFORMAT_ARGB8888,
+                                               SDL_TEXTUREACCESS_STREAMING, columns, view->height);
+        view->wide_columns = 0;
+        if (!view->wide_texture || !SDL_SetTextureScaleMode(view->wide_texture, SDL_SCALEMODE_NEAREST)) return false;
+        view->wide_columns = columns;
+    }
+    const SDL_FRect dst = {(float)dest.x, (float)dest.y, (float)dest.width, (float)dest.height};
+    return SDL_UpdateTexture(view->wide_texture, NULL, pixels, columns * (int)sizeof(uint32_t)) &&
+           SDL_RenderClear(view->renderer) &&
+           SDL_RenderTexture(view->renderer, view->wide_texture, NULL, &dst) &&
            SDL_RenderPresent(view->renderer);
 }
 

@@ -28,6 +28,7 @@ typedef struct {
 } XtrSpritePlacement;
 
 XtrSpritePlacement xtr_project_sprite(XtrSpriteView view, XtrSpritePose sprite);
+XtrSpritePlacement xtr_project_wide_sprite(XtrSpriteView view, XtrSpritePose sprite);
 
 #ifdef __cplusplus
 }

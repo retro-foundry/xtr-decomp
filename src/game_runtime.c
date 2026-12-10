@@ -251,7 +251,8 @@ static void require_present(XtrGame *g, XtrRacePresentResult status)
 static void publish(void *ctx)
 {
     XtrGame *g = ctx;
-    require_present(g, xtr_race_present_capture(&g->storage, g->indices, &g->indexed_bytes));
+    if (!g->renderer.canvas.pixels)
+        require_present(g, xtr_race_present_capture(&g->storage, g->indices, &g->indexed_bytes));
     ++g->race_frames;
 }
 
@@ -401,9 +402,14 @@ bool xtr_game_tick(XtrGame *g, const XtrInputFrame *input)
     return true;
 }
 
-bool xtr_game_compose(XtrGame *g, uint32_t screen[XTR_CHUNKY_PIXELS])
+unsigned xtr_game_frame_width(const XtrGame *g)
 {
-    if (g->error.kind) return false;
+    return g->racing && g->renderer.canvas.pixels ? g->renderer.canvas.output_width : XTR_CHUNKY_WIDTH;
+}
+
+bool xtr_game_compose_frame(XtrGame *g, uint32_t *screen, unsigned width)
+{
+    if (g->error.kind || width != xtr_game_frame_width(g)) return false;
     if (setjmp(g->unwind)) return false;
     if (!g->racing) xtr_frontend_live_compose(&g->front, screen);
     else {
@@ -412,10 +418,17 @@ bool xtr_game_compose(XtrGame *g, uint32_t screen[XTR_CHUNKY_PIXELS])
             art_fault(g, &art);
             g->race_art_loaded = true;
         }
-        require_present(g, xtr_race_present_draw(&g->storage, &g->race_art, g->indices, g->indexed_bytes,
-                                                g->palette, screen));
+        const XtrRacePresentResult result = g->renderer.canvas.pixels ?
+            xtr_race_present_draw_canvas(&g->storage, &g->race_art, g->renderer.canvas, g->palette, screen) :
+            xtr_race_present_draw(&g->storage, &g->race_art, g->indices, g->indexed_bytes, g->palette, screen);
+        require_present(g, result);
     }
     return true;
+}
+
+bool xtr_game_compose(XtrGame *g, uint32_t screen[XTR_CHUNKY_PIXELS])
+{
+    return xtr_game_compose_frame(g, screen, XTR_CHUNKY_WIDTH);
 }
 
 bool xtr_game_shutdown(XtrGame *g)

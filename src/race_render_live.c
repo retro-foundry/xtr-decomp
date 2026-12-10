@@ -1,9 +1,12 @@
 #include "race_render_live.h"
+#include "chunky_frame.h"
 #include "race_backdrop.h"
+#include "race_display_config.h"
 #include "race_ram.h"
 #include "race_raster.h"
 #include "race_sprite_art.h"
 #include "race_view_pose.h"
+#include "track_chunks.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +31,12 @@ static uint8_t *span(XtrEffectMemory m, uint32_t at, uint32_t size)
     return m.memory(m.context, at, size);
 }
 
+typedef struct {
+    uint8_t *pixels;
+    uint16_t width, height;
+    bool linear;
+} Target;
+
 static void finish_callback(XtrCallbackState *f, XtrEffectMemory m)
 {
     f->a[6] = LEGACY_DISPLAY;
@@ -39,6 +48,7 @@ void xtr_race_renderer_release(XtrRaceRenderer *r)
 {
     free(r->scene);
     free(r->ground_columns);
+    free(r->wide_pixels);
     *r = (XtrRaceRenderer){0};
 }
 
@@ -79,7 +89,7 @@ const char *xtr_render_snapshot(XtrCallbackState *f, XtrEffectMemory m)
     return NULL;
 }
 
-static const char *draw_backdrop(XtrEffectMemory m, XtrRenderStats *stats, uint32_t dst, uint32_t camera,
+static const char *draw_backdrop(XtrEffectMemory m, XtrRenderStats *stats, Target dest, uint32_t camera,
                                  uint16_t previous)
 {
     const uint16_t width = xtr_ram_read16(m, VIEW_WIDTH), height = xtr_ram_read16(m, VIEW_HEIGHT);
@@ -88,21 +98,27 @@ static const char *draw_backdrop(XtrEffectMemory m, XtrRenderStats *stats, uint3
     const XtrBackdropBand band = xtr_backdrop_band(width, height, previous, xtr_ram_read16(m, DIRTY_BOTTOM),
                                                     xtr_ram_read16(m, ROAD_ROWS), panorama, tall);
     if (panorama) xtr_ram_write16(m, DIRTY_BOTTOM, band.bottom);
-    if (band.clear_bytes) {
-        memset(span(m, dst + band.clear_offset, band.clear_bytes), XTR_SKY_INDEX, band.clear_bytes);
+    if (dest.linear || band.clear_bytes) {
+        memset(dest.pixels + (dest.linear ? 0 : band.clear_offset), XTR_SKY_INDEX,
+               dest.linear ? (size_t)dest.width * dest.height : band.clear_bytes);
         if (stats) ++stats->clears;
     }
     if (panorama) {
         const bool dense = xtr_ram_read16(m, VIEW_DENSE) != 0;
         const XtrPanorama plot = xtr_panorama_plan(width, xtr_ram_read16(m, SKY_ROWS),
                                                    xtr_ram_read16(m, camera + 0x8c), dense, tall);
-        const uint32_t pixels = (uint32_t)width * height;
-        const uint64_t source_size = xtr_panorama_source_size(plot);
-        if (source_size > UINT32_MAX) return "XTR panorama exceeds its storage range";
-        uint8_t *target = span(m, dst, pixels);
-        const uint8_t *source = span(m, xtr_ram_read32(m, PANORAMA_PIXELS), (uint32_t)source_size);
-        const uint8_t *steps = span(m, xtr_ram_read32(m, COLUMN_STEPS), 4u * width);
-        if (!xtr_panorama_draw(plot, target, pixels, source, (size_t)source_size, steps))
+        const uint32_t address = xtr_ram_read32(m, PANORAMA_PIXELS);
+        bool drawn;
+        if (dest.linear) {
+            drawn = xtr_panorama_draw_linear(plot, dest.width, dest.height, dest.pixels, span(m, address, 360u * 30));
+        } else {
+            const uint64_t source_size = xtr_panorama_source_size(plot);
+            if (source_size > UINT32_MAX) return "XTR panorama exceeds its storage range";
+            const uint8_t *source = span(m, address, (uint32_t)source_size);
+            const uint8_t *steps = span(m, xtr_ram_read32(m, COLUMN_STEPS), 4u * width);
+            drawn = xtr_panorama_draw(plot, dest.pixels, (uint32_t)width * height, source, (size_t)source_size, steps);
+        }
+        if (!drawn)
             return "XTR panorama columns exceed the viewport";
         if (stats) {
             ++stats->panoramas;
@@ -115,7 +131,7 @@ static const char *draw_backdrop(XtrEffectMemory m, XtrRenderStats *stats, uint3
 
 typedef struct {
     XtrEffectMemory memory;
-    uint32_t tiles;
+    uint32_t tiles, margin;
 } TrackTextures;
 
 static const uint8_t *road_texture(void *context, int32_t tile)
@@ -124,13 +140,21 @@ static const uint8_t *road_texture(void *context, int32_t tile)
     return span(t->memory, xtr_ram_read32(t->memory, t->tiles + 4u * (uint32_t)tile), 0x4000);
 }
 
+static const uint8_t *road_grid_texture(void *context, int32_t x, int32_t z)
+{
+    const TrackTextures *t = context;
+    if (x < 0 || x >= XTR_TRACK_TILE_COLUMNS || z < 0 || z >= XTR_TRACK_TILE_ROWS)
+        return span(t->memory, t->margin, 0x4000);
+    return road_texture(context, z * XTR_TRACK_TILE_COLUMNS + x);
+}
+
 static uint32_t yaw_index(XtrEffectMemory m, uint32_t camera)
 {
     return m.vectors + 2u * xtr_ram_word_index((uint16_t)(720u - xtr_ram_read16(m, camera + 0x8c)));
 }
 
-static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats, uint32_t dst,
-                               uint32_t camera)
+static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats, Target dest,
+                               uint32_t dst, uint32_t camera)
 {
     const uint32_t angle = yaw_index(m, camera);
     const XtrRoadView pose = xtr_road_view(xtr_ram_read16(m, camera + 0x96), xtr_ram_read16(m, camera + 0x98),
@@ -146,35 +170,46 @@ static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderS
     xtr_ram_write16(m, 0x8e1f5e, width);
     const uint32_t stride = xtr_ram_read32(m, 0x8e1f5c);
     const bool half_step = xtr_ram_read16(m, VIEW_DENSE) != 0;
-    const uint8_t *lanes = span(m, xtr_ram_read32(m, 0x91089e), (width / 2u) * 4u);
+    const uint8_t *lanes = dest.linear ? NULL : span(m, xtr_ram_read32(m, 0x91089e), (width / 2u) * 4u);
     const unsigned gaps[] = {
         xtr_road_pair_gap(xtr_ram_read32(m, 0x910896)), xtr_road_pair_gap(xtr_ram_read32(m, 0x91089a)),
         xtr_road_pair_gap(xtr_ram_read32(m, 0x91088e)), xtr_road_pair_gap(xtr_ram_read32(m, 0x910892)),
     };
-    TrackTextures textures = {m, xtr_ram_read32(m, ROAD_TILE_TABLE)};
-    if (width > r->ground_stride) {
+    const uint32_t tiles = xtr_ram_read32(m, ROAD_TILE_TABLE);
+    /* XHDR's border tile is already resolved in the padded map. It is
+       distinct from the descriptor's replacement tile for pickups. */
+    TrackTextures textures = {m, tiles, dest.linear ? xtr_ram_read32(m, tiles - 4u) : 0};
+    if (!dest.linear && width > r->ground_stride) {
         uint16_t *next = realloc(r->ground_columns, (size_t)width * 3u * sizeof *next);
         if (!next) return "unable to allocate XTR ground scanline order";
         r->ground_columns = next;
         r->ground_stride = width;
     }
     bool ready[3] = {false, false, false};
+    unsigned row = dest.height;
     for (uint32_t depth = ROW_DEPTHS;; depth += 8) {
         const uint32_t distance = xtr_ram_read32(m, depth);
         if (!xtr_road_has_line(distance)) break;
         XtrRoadLine line;
-        if (!xtr_road_project_line(pose, distance, xtr_ram_read32(m, depth + 4), width, half_step, &line))
+        if (!row || !xtr_road_project_line(pose, distance, xtr_ram_read32(m, depth + 4), dest.width, half_step, &line))
             return "XTR ground perspective divisor is zero";
-        const unsigned quadrant = ((line.step_z << 2) & 0x8000u ? 2u : 0u) | (line.step_x >> 31);
-        const unsigned gap = gaps[quadrant];
-        if (!gap) return "Unknown XTR ground byte layout";
-        const unsigned layout = gap == 2 ? 0 : gap == 4 ? 1 : 2;
-        uint16_t *order = r->ground_columns + layout * r->ground_stride;
-        if (!ready[layout]) {
-            if (!xtr_road_column_order(width, gap, lanes, order)) return "XTR ground columns exceed the viewport";
-            ready[layout] = true;
+        uint8_t *pixels = dest.pixels + (size_t)(--row) * dest.width;
+        bool drawn;
+        if (dest.linear) {
+            drawn = xtr_road_draw_linear(line, dest.width, pixels, road_grid_texture, &textures);
+        } else {
+            const unsigned quadrant = ((line.step_z << 2) & 0x8000u ? 2u : 0u) | (line.step_x >> 31);
+            const unsigned gap = gaps[quadrant];
+            if (!gap) return "Unknown XTR ground byte layout";
+            const unsigned layout = gap == 2 ? 0 : gap == 4 ? 1 : 2;
+            uint16_t *order = r->ground_columns + layout * r->ground_stride;
+            if (!ready[layout]) {
+                if (!xtr_road_column_order(width, gap, lanes, order)) return "XTR ground columns exceed the viewport";
+                ready[layout] = true;
+            }
+            drawn = xtr_road_draw_line(line, width, order, span(m, output, width), road_texture, &textures);
         }
-        if (!xtr_road_draw_line(line, width, order, span(m, output, width), road_texture, &textures))
+        if (!drawn)
             return "XTR ground step exceeds one texture tile";
         output -= stride;
         if (stats) ++stats->ground_rows;
@@ -279,11 +314,11 @@ static uint32_t art_long(void *context, uint32_t at)
     return xtr_ram_read32(*(const XtrEffectMemory *)context, at);
 }
 
-static const char *draw_scene(const Scene *s, XtrRenderStats *stats, uint32_t dst, uint32_t camera)
+static const char *draw_scene(const Scene *s, XtrRenderStats *stats, Target dest, uint32_t camera)
 {
     XtrEffectMemory m = s->memory;
     XtrSpriteView view = {
-        xtr_ram_read16(m, VIEW_WIDTH), xtr_ram_read16(m, VIEW_HEIGHT), xtr_ram_read16(m, VIEW_GROUND_HEIGHT),
+        dest.width, dest.height, xtr_ram_read16(m, VIEW_GROUND_HEIGHT),
         xtr_ram_read16(m, VIEW_ORIGIN), xtr_ram_read16(m, DIRTY_BOTTOM),
         xtr_ram_read16(m, VIEW_TALL) != 0, xtr_ram_read16(m, VIEW_DENSE) != 0,
     };
@@ -299,21 +334,21 @@ static const char *draw_scene(const Scene *s, XtrRenderStats *stats, uint32_t ds
         const XtrSpriteArt sprite = xtr_race_sprite_art(reader, banks, s->renderer->scene[i]);
         if (sprite.status == XTR_ART_INVALID_FRAME) return "XTR race object frame is outside the original frame range";
         if (sprite.status == XTR_ART_SKIP) continue;
-        XtrSpritePlacement position = xtr_project_sprite(view, sprite.pose);
+        XtrSpritePlacement position = dest.linear ? xtr_project_wide_sprite(view, sprite.pose) :
+                                                    xtr_project_sprite(view, sprite.pose);
         if (position.visibility == XTR_SPRITE_INVALID_PROJECTION) return "XTR projected sprite divisor is zero";
         view.dirty_bottom = position.dirty_bottom;
         if (position.visibility != XTR_SPRITE_VISIBLE) continue;
 
         const uint16_t x = position.x;
         XtrSpriteBlit draw = position.blit;
-        draw.before_first_pixel = (uint32_t)(view.height - position.y) * view.width +
-                                  xtr_ram_word_index((uint16_t)(x & 0xffe0u)) +
-                                  xtr_ram_read32(m, table - 128u + (x & 31u) * 4u);
+        const uint32_t column = dest.linear ? x : xtr_ram_word_index((uint16_t)(x & 0xffe0u)) +
+                                                 xtr_ram_read32(m, table - 128u + (x & 31u) * 4u);
+        draw.before_first_pixel = (uint32_t)(view.height - position.y) * view.width + column;
         const uint32_t target_size = (uint32_t)view.width * view.height;
-        uint8_t *output = span(m, dst, target_size);
         const uint8_t *texture = span(m, sprite.pixels, (uint32_t)draw.source_width * draw.source_height);
-        const uint8_t *columns = span(m, table + (uint32_t)x * 4u, draw.columns * 4u);
-        const XtrSpriteResult result = xtr_draw_sprite(draw, output, target_size, texture, columns);
+        const uint8_t *columns = dest.linear ? NULL : span(m, table + (uint32_t)x * 4u, draw.columns * 4u);
+        const XtrSpriteResult result = xtr_draw_sprite(draw, dest.pixels, target_size, texture, columns);
         if (result != XTR_SPRITE_OK) {
             if (stats) {
                 const uint32_t object = s->renderer->scene[i].object;
@@ -338,7 +373,7 @@ static const char *draw_scene(const Scene *s, XtrRenderStats *stats, uint32_t ds
     return NULL;
 }
 
-static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats, uint32_t dst,
+static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats, Target dest,
                                 uint32_t view)
 {
     const char *allocation_failure = "unable to allocate XTR scene draw list";
@@ -393,7 +428,7 @@ static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRender
         stats->objects += (unsigned)(scene.count - cars_and_effects);
     }
     xtr_scene_sort(r->scene, scene.count);
-    return draw_scene(&scene, stats, dst, view);
+    return draw_scene(&scene, stats, dest, view);
 }
 
 const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEffectMemory m, bool trace)
@@ -401,6 +436,30 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
     XtrRenderStats *stats = trace ? &r->stats : NULL;
     const uint32_t bank = xtr_ram_read32(m, DRAWING_BANK);
     uint32_t dst = bank;
+    const uint16_t width = xtr_ram_read16(m, VIEW_WIDTH), height = xtr_ram_read16(m, VIEW_HEIGHT);
+    const unsigned count = xtr_ram_read16(m, LOCAL_VIEWS) + (xtr_ram_read16(m, EXTRA_ENABLED) != 0);
+    const bool wide = r->output_width > XTR_CHUNKY_WIDTH;
+    /* With width expansion, the native draw owners write a linear canvas
+       instead of the old lane buffer. Restore all old banks on return. */
+    if (!wide && r->canvas.pixels) xtr_display_reset_dirty_rows(m, (uint16_t)(height - 1u));
+    r->canvas = (XtrRaceCanvas){0};
+    uint16_t columns = width;
+    if (wide) {
+        columns = (uint16_t)(r->output_width / (count > 1 && width <= XTR_CHUNKY_WIDTH / 2 ? 2u : 1u));
+        if (!count || count > 4 || !width || !height || height > XTR_CHUNKY_HEIGHT ||
+            columns < width || (columns & 1u) || r->output_width > XTR_RACE_MAX_COLUMNS)
+            return "Unsupported XTR wide race canvas";
+        const size_t bytes = (size_t)columns * height * count;
+        if (bytes > r->wide_capacity) {
+            uint8_t *next = realloc(r->wide_pixels, bytes);
+            if (!next) return "Unable to allocate XTR wide race canvas";
+            r->wide_pixels = next;
+            r->wide_capacity = bytes;
+        }
+        r->canvas = (XtrRaceCanvas){r->wide_pixels, columns, height, (uint16_t)count, r->output_width};
+    }
+    const uint32_t view_bytes = (uint32_t)columns * height;
+    unsigned index = 0;
     const uint16_t first = xtr_ram_read16(m, LINK_ORDER) ? xtr_ram_read16(m, LINK_FIRST_COUNT) : 0;
     XtrViewportCursor views = xtr_first_viewport(xtr_ram_read16(m, LOCAL_VIEWS), first,
                                                   xtr_ram_read16(m, EXTRA_ENABLED) != 0);
@@ -414,14 +473,17 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
         const uint16_t previous = xtr_ram_read16(m, band + 2);
         xtr_ram_write16(m, band, previous);
         xtr_ram_write16(m, DIRTY_BOTTOM, (uint16_t)(xtr_ram_read16(m, ROAD_ROWS) - 1u));
-        const char *error = draw_backdrop(m, stats, dst, camera, previous);
-        if (!error) error = draw_ground(r, m, stats, dst, camera);
-        if (!error) error = render_scene(r, m, stats, dst, camera);
+        const Target surface = {wide ? r->wide_pixels + index * view_bytes : span(m, dst, view_bytes),
+                                columns, height, wide};
+        const char *error = draw_backdrop(m, stats, surface, camera, previous);
+        if (!error) error = draw_ground(r, m, stats, surface, dst, camera);
+        if (!error) error = render_scene(r, m, stats, surface, camera);
         if (error) return error;
         const uint16_t bottom = xtr_ram_read16(m, DIRTY_BOTTOM);
         xtr_ram_write16(m, band + 2, bottom);
         xtr_ram_write16(m, band, xtr_viewport_dirty_extent(previous, bottom));
         dst += xtr_ram_read32(m, VIEW_STRIDE);
+        ++index;
         xtr_ram_write32(m, VIEW_CURSOR, dst);
         const bool next = xtr_next_viewport(&views);
         xtr_ram_write32(m, ACTIVE_CAMERA, ROSTER + views.camera_offset);

@@ -64,7 +64,7 @@ static void game_error(const XtrGame *g, const XtrGameError *error)
     }
 }
 
-static int play(int argc, char **argv, bool bundled, unsigned limit)
+static int play(int argc, char **argv, bool bundled, unsigned limit, XtrAspect aspect)
 {
     char *program = NULL, *assets = NULL, *art = NULL, *race = NULL, *packed = NULL, *save = NULL;
     int result = 1;
@@ -100,7 +100,7 @@ static int play(int argc, char **argv, bool bundled, unsigned limit)
     XtrGame *game = xtr_game_open(&paths, (uint32_t)(entropy ^ (entropy >> 32)), 0, &error);
     if (!game) game_error(NULL, &error);
     else {
-        const XtrSdlRunResult played = xtr_sdl_play(game, limit);
+        const XtrSdlRunResult played = xtr_sdl_play(game, limit, aspect);
         if (game->error.kind) game_error(game, &game->error);
         else if (played.status != XTR_SDL_RUN_OK) {
             const char *problem = played.status == XTR_SDL_RUN_CREATE_ERROR ? "Create XTR display" :
@@ -134,12 +134,26 @@ int main(int argc, char **argv)
         return 2;
 #endif
     }
+    XtrAspect aspect = {XTR_ASPECT_AUTO, 0, 0};
+    int option = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--aspect")) { option = i; break; }
+    }
+    if (option) {
+        if (option + 1 >= argc || !xtr_aspect_parse(argv[option + 1], &aspect) ||
+            !xtr_aspect_columns(aspect, XTR_CHUNKY_WIDTH, XTR_CHUNKY_HEIGHT)) {
+            fputs("Invalid XTR aspect. Use auto, original, or a ratio within the canvas limit.\n", stderr);
+            return 2;
+        }
+        memmove(argv + option, argv + option + 2, (size_t)(argc - option - 1) * sizeof *argv);
+        argc -= 2;
+    }
     const bool bundled_limit = argc == 3 && !strcmp(argv[1], "--window-frames");
     const bool explicit_limit = argc == 6 && !strcmp(argv[4], "--window-frames");
     const bool bundled = argc == 1 || bundled_limit;
     const bool limited = bundled_limit || explicit_limit;
     if (!bundled && argc != 4 && !explicit_limit) {
-        fputs("Usage: xtr_frontend [FrontEnd.xtrp ASSET_DIR ART_DIR] [--window-frames N]\n", stderr);
+        fputs("Usage: xtr_frontend [FrontEnd.xtrp ASSET_DIR ART_DIR] [--window-frames N] [--aspect auto|original|W:H]\n", stderr);
         return 2;
     }
     unsigned limit = 0;
@@ -147,5 +161,5 @@ int main(int argc, char **argv)
         fputs("Invalid XTR window field limit\n", stderr);
         return 2;
     }
-    return play(argc, argv, bundled, limit);
+    return play(argc, argv, bundled, limit, aspect);
 }

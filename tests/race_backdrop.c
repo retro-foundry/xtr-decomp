@@ -46,5 +46,12 @@ int main(void)
     expect(!xtr_panorama_draw(sample, pixels, sizeof pixels, source, sizeof source - 1, steps) &&
            !xtr_panorama_draw(sample, pixels, sizeof pixels - 1, source, sizeof source, steps),
            "invalid framebuffer and source bounds");
+    uint8_t panorama[360 * 30] = {0}, wide[12] = {0};
+    for (unsigned col = 0; col < 360; ++col)
+        panorama[col * 30u + 29u] = (uint8_t)(col % 90u + 1u);
+    const XtrPanorama centered = {29, 0, 1, 4, 1, 30};
+    expect(xtr_panorama_draw_linear(centered, 12, 1, wide, panorama) &&
+           !memcmp(wide, (uint8_t[]){87,88,89,90,1,2,3,4,5,6,7,8}, sizeof wide),
+           "wider panorama preserves centre and wraps added columns");
     return EXIT_SUCCESS;
 }

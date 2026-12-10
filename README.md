@@ -40,6 +40,15 @@ The startup project runs the C game with the bundled data in this checkout.
 
 On Linux with SDL3 installed in the standard location, run
 `python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
+
+Races follow the window's shape by default. Maximize the window or press
+**F11** for fullscreen. Wider views show more track and scenery in the
+same renderer, with the same camera and sprite scale. Menus keep their
+original proportions. Use `--aspect original` for the 320×256 view or pin
+a ratio with, for example, `--aspect 32:9` or `--aspect 6016:1080`.
+There is no preset list. The canvas supports up to 16,384 source columns,
+subject to the SDL renderer's texture limit.
+
 The output keeps the game data and, on Windows with the shared SDK,
 `SDL3.dll` beside the executable. Arrow keys steer
 and accelerate. Space or Enter confirms in menus and uses an equipped
@@ -50,8 +59,8 @@ option, Left and Right change its value or turn pages at the top, and
 Space or Enter confirms. F3 switches among the off, fixed and tracking
 camera modes. F1 and F2 select the car to follow. The pause menu also
 lets you rotate or zoom the fixed camera. A second camera needs a free
-viewport, and tracking needs authored trackside points. Original Amiga
-screen and pixel modes are replaced by the SDL window's integer scaling.
+viewport, and tracking needs authored trackside points. The SDL window uses
+nearest-neighbour scaling, with integer scaling in the original view.
 Drive over a question-mark square
 and let the icon at the upper left settle before using the pickup. Season
 coins are cash, not power-ups.

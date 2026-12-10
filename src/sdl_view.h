@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "control_editor.h"
+#include "sdl_aspect.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,6 +15,11 @@ typedef struct XtrSdlView XtrSdlView;
 XtrSdlView *xtr_sdl_view_create(const char *title, int width, int height);
 void xtr_sdl_view_destroy(XtrSdlView *view);
 bool xtr_sdl_view_present(const XtrSdlView *view, const uint32_t *pixels);
+bool xtr_sdl_view_prepare_aspect(XtrSdlView *, XtrAspect);
+bool xtr_sdl_view_size(const XtrSdlView *, int *width, int *height);
+bool xtr_sdl_view_fullscreen(XtrSdlView *);
+bool xtr_sdl_view_present_canvas(XtrSdlView *, const uint32_t *pixels, int columns,
+                                 XtrDisplayRect destination);
 uint8_t xtr_sdl_game_keys(void);
 uint8_t xtr_sdl_raw_key(int scancode);
 void xtr_sdl_gamepad_change(XtrSdlView *, uint32_t id, bool added);

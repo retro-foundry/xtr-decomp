@@ -19,6 +19,14 @@ static const uint8_t *texture(void *context, int32_t tile)
     return NULL;
 }
 
+static const uint8_t *grid(void *context, int32_t x, int32_t z)
+{
+    Visit *visit = context;
+    if (visit->reads++ == 0 && x == 127 && z == 4) return origin;
+    if (visit->reads == 2 && x == 128 && z == 5) return after;
+    return NULL;
+}
+
 static void expect(bool passed, const char *label)
 {
     if (!passed) {
@@ -68,5 +76,12 @@ int main(void)
     expect(xtr_road_draw_line(flat, 4, order, output, texture, &visit) &&
            !memcmp(output, (uint8_t[]){9,9,9,9}, sizeof output) && visit.reads == 1,
            "stationary sample");
+    visit = (Visit){0};
+    XtrRoadLine extended = rising;
+    extended.tile_x = 127;
+    extended.tile_z = 4;
+    expect(xtr_road_draw_linear(extended, 4, output, grid, &visit) &&
+           !memcmp(output, (uint8_t[]){11,22,22,22}, sizeof output) && visit.reads == 2,
+           "wide tile-grid corner without row wrap");
     return EXIT_SUCCESS;
 }

@@ -3,6 +3,7 @@
 
 #include "chunky_frame.h"
 #include "native_storage.h"
+#include "race_canvas.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,6 +32,8 @@ XtrRacePresentResult xtr_race_present_capture(const XtrNativeStorage *state,
 XtrRacePresentResult xtr_race_present_draw(const XtrNativeStorage *state, const XtrRaceArt *art,
                                            const uint8_t *pixels, size_t bytes, const uint32_t palette[256],
                                            uint32_t frame[XTR_CHUNKY_PIXELS]);
+XtrRacePresentResult xtr_race_present_draw_canvas(const XtrNativeStorage *state, const XtrRaceArt *art,
+                                                 XtrRaceCanvas canvas, const uint32_t palette[256], uint32_t *frame);
 
 #ifdef __cplusplus
 }

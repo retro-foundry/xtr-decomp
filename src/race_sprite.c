@@ -40,7 +40,7 @@ XtrSpriteResult xtr_draw_sprite(XtrSpriteBlit draw, uint8_t *destination, size_t
             carry = (uint32_t)(next >> 32);
         }
         column += column_step;
-        dest += read_step(column_steps + x * 4u);
+        dest += column_steps ? read_step(column_steps + x * 4u) : 1u;
     }
     return XTR_SPRITE_OK;
 }

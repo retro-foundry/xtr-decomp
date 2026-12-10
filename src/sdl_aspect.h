@@ -1,0 +1,23 @@
+#ifndef XTR_SDL_ASPECT_H
+#define XTR_SDL_ASPECT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum { XTR_ASPECT_ORIGINAL, XTR_ASPECT_AUTO, XTR_ASPECT_FIXED } XtrAspectMode;
+typedef struct { XtrAspectMode mode; uint32_t width, height; } XtrAspect;
+typedef struct { int x, y, width, height; } XtrDisplayRect;
+
+bool xtr_aspect_parse(const char *, XtrAspect *);
+/* Zero indicates that the requested canvas exceeds the native renderer limit. */
+unsigned xtr_aspect_columns(XtrAspect, int output_width, int output_height);
+XtrDisplayRect xtr_aspect_fit(XtrAspect, int output_width, int output_height);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -88,6 +88,11 @@ bool xtr_road_project_line(XtrRoadView view, uint32_t distance, uint32_t scale,
         .step_x = step_x, .step_z = step_z,
         .local_x = (left_x & 0x3fffu) << 2, .local_z = left_z & 0x3fffu,
         .tile_slot = tile_slot,
+        /* The lane raster addresses a word-sized map slot. A very wide
+           native scan can start beyond that window, so keep its signed
+           two-dimensional coordinates before the original word wrap. */
+        .tile_x = (int32_t)(view.tile_x + signed_long(asr_long(left_x, 14))),
+        .tile_z = (int32_t)(view.tile_z + signed_long(asr_long(left_z, 14))),
     };
     return true;
 }

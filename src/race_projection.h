@@ -17,6 +17,7 @@ typedef struct {
     uint32_t step_x, step_z;
     uint32_t local_x, local_z;
     uint16_t tile_slot;
+    int32_t tile_x, tile_z;
 } XtrRoadLine;
 
 enum { XTR_PROJECTION_MAX_HORIZON = 256, XTR_PROJECTION_END = 0x753000 };

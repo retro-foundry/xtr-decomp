@@ -23,6 +23,8 @@ typedef struct { int left, top, width, height; } XtrChunkyBox;
 void xtr_chunky_read_lanes(uint8_t *dest, const uint8_t *source, size_t bytes);
 void xtr_chunky_draw_hud(uint32_t frame[XTR_CHUNKY_PIXELS], const uint8_t art[XTR_HUD_ART_BYTES],
                          XtrHudValues hud, int lap_times, XtrChunkyBox view);
+void xtr_chunky_draw_canvas_hud(uint32_t *frame, int pitch, const uint8_t art[XTR_HUD_ART_BYTES],
+                                XtrHudValues hud, int lap_times, XtrChunkyBox view);
 
 #ifdef __cplusplus
 }

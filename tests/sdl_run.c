@@ -75,12 +75,13 @@ static bool mix(void *context, int16_t *effects, int16_t *music)
     return game->mode != AUDIO_FAILURE;
 }
 
-static const uint32_t *compose(void *context)
+static const uint32_t *compose(void *context, unsigned *columns)
 {
     Game *game = context;
     CHECK(game->mixed == game->ticks);
     CHECK(game->mode != FIELD_LIMIT || game->ticks != 3);
     ++game->shown;
+    *columns = WIDTH;
     return game->screen;
 }
 
@@ -110,6 +111,62 @@ static void exercise(enum Mode mode, unsigned shown, unsigned shutdowns)
     if (mode == FIELD_LIMIT) CHECK(SDL_GetTicks() - game.first_tick >= 75);
 }
 
+typedef struct { unsigned tick, columns, uploads; } Resize;
+
+static bool resize_tick(void *context, const XtrInputFrame *input, XtrSdlRunState *state)
+{
+    (void)input;
+    Resize *run = context;
+    int count;
+    SDL_Window **windows = SDL_GetWindows(&count);
+    CHECK(windows && count == 1);
+    ++run->tick;
+    if (run->tick == 1) CHECK(SDL_SetWindowSize(windows[0], 1731, 469));
+    if (run->tick == 3) CHECK(SDL_SetWindowSize(windows[0], 640, 700));
+    SDL_free(windows);
+    state->racing = true;
+    state->race_frames = 1; /* Still re-present after a resize. */
+    return true;
+}
+
+static void resized(void *context, unsigned columns) { ((Resize *)context)->columns = columns; }
+
+static const uint32_t *resize_compose(void *context, unsigned *columns)
+{
+    static uint32_t pixels[4096 * 256];
+    Resize *run = context;
+    CHECK(run->columns && run->columns <= 4096);
+    *columns = run->columns;
+    if (run->tick == 2) CHECK(*columns == 944);
+    if (run->tick == 4) CHECK(*columns == 320);
+    ++run->uploads;
+    return pixels;
+}
+
+static bool resize_mix(void *context, int16_t *effects, int16_t *music)
+{
+    (void)context;
+    for (unsigned i = 0; i < XTR_RACE_PCM_SAMPLES; ++i) effects[i] = music[i] = 0;
+    return true;
+}
+
+static void exercise_wide(void)
+{
+    XtrAspect aspect;
+    CHECK(xtr_aspect_parse("43:18", &aspect) && xtr_aspect_columns(aspect, 3440, 1440) == 612);
+    XtrDisplayRect fit = xtr_aspect_fit(aspect, 3440, 1440);
+    CHECK(fit.width == 3440 && fit.height == 1440 && !fit.x && !fit.y);
+    CHECK(xtr_aspect_parse("6016:1080", &aspect) && xtr_aspect_columns(aspect, 6016, 1080) == 1428);
+    CHECK(xtr_aspect_parse("64:1", &aspect) && xtr_aspect_columns(aspect, 100, 100) == 16384);
+    CHECK(xtr_aspect_parse("65:1", &aspect) && !xtr_aspect_columns(aspect, 100, 100));
+    CHECK(!xtr_aspect_parse("16:0", &aspect) && !xtr_aspect_parse("4294967296:1", &aspect));
+    Resize resize = {0};
+    const XtrSdlRunHooks hooks = {&resize, {0}, resize_tick, resize_mix, resize_compose, NULL,
+                                 {XTR_ASPECT_AUTO, 0, 0}, resized};
+    const XtrSdlRunResult result = xtr_sdl_run(&hooks, 320, 256, 4);
+    CHECK(result.status == XTR_SDL_RUN_OK && resize.uploads == 3);
+}
+
 int main(void)
 {
     CHECK(SDL_Init(SDL_INIT_EVENTS));
@@ -117,6 +174,7 @@ int main(void)
     exercise(GAME_EXIT, 1, 0);
     exercise(WINDOW_CLOSE, 1, 1);
     exercise(AUDIO_FAILURE, 0, 0);
+    exercise_wide();
     SDL_Quit();
     return 0;
 }

@@ -54,6 +54,32 @@ uint64_t xtr_panorama_source_size(XtrPanorama plot)
                         (uint64_t)(plot.width - 1u) * plot.source_column_step + 1u : 0;
 }
 
+bool xtr_panorama_draw_linear(XtrPanorama plot, uint16_t width, uint16_t height,
+                              uint8_t *destination, const uint8_t *source)
+{
+    /* The two 360-column halves of the background are identical. Keep
+     * the original centre sample, then wrap the added columns at 360. */
+    if (!plot.width || width < plot.width) return false;
+    const unsigned bottom = plot.first_destination / plot.width;
+    if (!plot.height) return true;
+    if (bottom >= height || plot.height > bottom + 1u) return false;
+    const int step = (int)(plot.source_column_step / 30u);
+    const int left = ((int)width - (int)plot.width) / 2;
+    int first = ((int)(plot.first_source / 30u) - left * step) % 360;
+    if (first < 0) first += 360;
+    for (unsigned y = 0; y < plot.height; ++y) {
+        uint8_t *row = destination + (bottom - y) * width;
+        const uint8_t *texel = source + 29u - y * plot.source_row_step;
+        int col = first;
+        for (unsigned x = 0; x < width; ++x) {
+            row[x] = texel[col * 30];
+            col += step;
+            if (col >= 360) col -= 360;
+        }
+    }
+    return true;
+}
+
 static uint32_t read_step(const uint8_t *p)
 {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];

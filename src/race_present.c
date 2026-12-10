@@ -118,7 +118,7 @@ XtrRacePresentResult xtr_race_present_capture(const XtrNativeStorage *state,
     return (XtrRacePresentResult){0};
 }
 
-static void draw_light(uint32_t *frame, const XtrRaceArt *art, XtrChunkyBox view,
+static void draw_light(uint32_t *frame, int pitch, const XtrRaceArt *art, XtrChunkyBox view,
                        unsigned light, int left, int top)
 {
     const uint8_t *pixels = art->lights + light * XTR_LIGHT_WIDTH * XTR_LIGHT_HEIGHT;
@@ -128,11 +128,11 @@ static void draw_light(uint32_t *frame, const XtrRaceArt *art, XtrChunkyBox view
         for (int x = first; x < end; ++x) {
             const unsigned colour = pixels[y * XTR_LIGHT_WIDTH + x];
             if (colour && colour < XTR_LIGHT_COLOURS)
-                frame[(top + y) * WIDTH + left + x] = 0xff000000u | art->light_palette[colour];
+                frame[(top + y) * pitch + left + x] = 0xff000000u | art->light_palette[colour];
         }
 }
 
-static void score_digit(uint32_t *frame, const uint8_t *digits, XtrChunkyBox view,
+static void score_digit(uint32_t *frame, int pitch, const uint8_t *digits, XtrChunkyBox view,
                         unsigned glyph, int x, int y, bool alternate)
 {
     const uint8_t *pixels = digits + glyph * 64u;
@@ -141,11 +141,11 @@ static void score_digit(uint32_t *frame, const uint8_t *digits, XtrChunkyBox vie
         for (int i = 0; i < 8; ++i) {
             const uint8_t c = pixels[j * 8 + i];
             if (c >= 2 && x + i >= 0 && x + i < right)
-                frame[(y + j) * WIDTH + x + i] = alternate || c == 2 ? 0xffffaa00u : 0xfff9f9f9u;
+                frame[(y + j) * pitch + x + i] = alternate || c == 2 ? 0xffffaa00u : 0xfff9f9f9u;
         }
 }
 
-static void draw_scores(uint32_t *frame, const XtrNativeStorage *state, const XtrRaceArt *art,
+static void draw_scores(uint32_t *frame, int pitch, const XtrNativeStorage *state, const XtrRaceArt *art,
                         uint32_t car, XtrChunkyBox view, int mode)
 {
     if (mode < 0) return;
@@ -153,10 +153,10 @@ static void draw_scores(uint32_t *frame, const XtrNativeStorage *state, const Xt
     const int right = view.left + view.width, top = view.top;
     const int total = (int16_t)xtr_storage_peek16(state, car + 0xe0);
     const unsigned magnitude = (unsigned)(total < 0 ? -total : total);
-    if (total < 0) score_digit(frame, digits, view, 11, right - 32, top + 1, true);
-    score_digit(frame, digits, view, magnitude / 100 % 10, right - 24, top + 1, total < 0);
-    score_digit(frame, digits, view, magnitude / 10 % 10, right - 16, top + 1, total < 0);
-    score_digit(frame, digits, view, magnitude % 10, right - 8, top + 1, total < 0);
+    if (total < 0) score_digit(frame, pitch, digits, view, 11, right - 32, top + 1, true);
+    score_digit(frame, pitch, digits, view, magnitude / 100 % 10, right - 24, top + 1, total < 0);
+    score_digit(frame, pitch, digits, view, magnitude / 10 % 10, right - 16, top + 1, total < 0);
+    score_digit(frame, pitch, digits, view, magnitude % 10, right - 8, top + 1, total < 0);
     const unsigned count = xtr_storage_peek16(state, 0x8e1422);
     if (!mode || !count || count > 8) return;
     const unsigned seat = xtr_storage_peek16(state, car + 0x32);
@@ -169,12 +169,12 @@ static void draw_scores(uint32_t *frame, const XtrNativeStorage *state, const Xt
         const int x = right - (4 - (cell & 15)) * 8;
         const int y = top + cell / 16;
         const bool empty = i == seat || (score & 0x80u);
-        score_digit(frame, digits, view, empty ? 11 : score % 10, x, y, alternate);
-        score_digit(frame, digits, view, empty ? 11 : score / 10, x - 8, y, alternate);
+        score_digit(frame, pitch, digits, view, empty ? 11 : score % 10, x, y, alternate);
+        score_digit(frame, pitch, digits, view, empty ? 11 : score / 10, x - 8, y, alternate);
     }
 }
 
-static void draw_item(uint32_t *frame, const uint32_t *palette, const XtrNativeStorage *state,
+static void draw_item(uint32_t *frame, int pitch, const uint32_t *palette, const XtrNativeStorage *state,
                       const XtrRaceArt *art, uint32_t player, XtrChunkyBox view)
 {
     const int item = (int16_t)xtr_storage_peek16(state, player + 0x2c);
@@ -186,7 +186,7 @@ static void draw_item(uint32_t *frame, const uint32_t *palette, const XtrNativeS
     for (int y = 0; y < XTR_ITEM_HEIGHT && y + 1 < view.height; ++y)
         for (int x = 0; x < XTR_ITEM_WIDTH; ++x) {
             const unsigned colour = icon[y * XTR_ITEM_WIDTH + x];
-            if (colour) frame[(view.top + y + 1) * WIDTH + view.left + 8 + x] = 0xff000000u | palette[colour];
+            if (colour) frame[(view.top + y + 1) * pitch + view.left + 8 + x] = 0xff000000u | palette[colour];
         }
 }
 
@@ -195,15 +195,16 @@ static uint8_t pause_text_byte(const void *context, uint32_t address)
     return xtr_storage_peek8(context, address);
 }
 
-static void draw_options(uint32_t *frame, const XtrNativeStorage *state)
+static void draw_options(uint32_t *frame, int pitch, const XtrNativeStorage *state)
 {
-    enum { left = 96, top = 104 };
+    enum { top = 104 };
+    const int left = (pitch - 128) / 2;
     const uint32_t dark = 0xff0f0000u, light = 0xfff0fdf0u, selected = 0xfff0a200u;
     for (int y = 0; y <= 48; ++y)
         for (int x = 0; x < 128; ++x) {
             if ((y == 0 && x == 127) || (y == 48 && x == 0)) continue;
             const bool border = y && x && (y >= 47 || y <= 2 || x <= 2 || x >= 126);
-            frame[(top + y) * WIDTH + left + x] = border ? light : dark;
+            frame[(top + y) * pitch + left + x] = border ? light : dark;
         }
     const int selection = xtr_storage_peek16(state, XTR_PAUSE_ROW);
     uint8_t cells[XTR_PAUSE_ROWS][XTR_PAUSE_COLUMNS];
@@ -223,13 +224,13 @@ static void draw_options(uint32_t *frame, const XtrNativeStorage *state)
                 const uint8_t glyph = xtr_storage_peek8(state, (uint32_t)(0x8e59f0 + y * 74 + ch - 32));
                 for (int x = 0; x < 4; ++x)
                     if (glyph & (0x80 >> x))
-                        frame[(top + row * 6 + y) * WIDTH + left + column * 4 + x] =
+                        frame[(top + row * 6 + y) * pitch + left + column * 4 + x] =
                             row == selection ? selected : light;
             }
         }
 }
 
-static void raster_row(uint32_t *dest, int count, const uint8_t *pixel, const uint32_t *palette,
+static void raster_row(uint32_t *dest, int count, const uint8_t *pixel, bool double_x, const uint32_t *palette,
                        const XtrNativeStorage *state, uint32_t sky, uint32_t ground, int distance)
 {
     const uint32_t gradient = distance >= 0 && ground ?
@@ -237,12 +238,12 @@ static void raster_row(uint32_t *dest, int count, const uint8_t *pixel, const ui
         sky ? xtr_storage_peek32(state, sky + (uint32_t)clamp(-distance - 1, 0, 255) * 4u) : palette[PALETTE_SKY];
     const uint32_t backdrop = 0xff000000u | (gradient & 0xffffffu);
     for (int x = 0; x < count; ++x) {
-        const unsigned index = pixel ? pixel[x] : PALETTE_SKY;
+        const unsigned index = pixel ? pixel[x >> double_x] : PALETTE_SKY;
         dest[x] = index == PALETTE_SKY ? backdrop : 0xff000000u | palette[index];
     }
 }
 
-static void draw_car(uint32_t *frame, const uint32_t *palette, const XtrNativeStorage *state,
+static void draw_car(uint32_t *frame, int pitch, const uint32_t *palette, const XtrNativeStorage *state,
                      const XtrRaceArt *art, uint32_t car, XtrChunkyBox view, int phase)
 {
     const bool arena = (xtr_storage_peek16(state, XTR_PAUSE_RACE_TYPE) & 0x8000u) != 0;
@@ -251,24 +252,25 @@ static void draw_car(uint32_t *frame, const uint32_t *palette, const XtrNativeSt
         (int16_t)xtr_storage_peek16(state, car + 0x9a), (int16_t)xtr_storage_peek16(state, car + 0x9c),
         xtr_storage_peek16(state, car + 0xaa), xtr_storage_peek16(state, car + 0xa2),
     };
-    xtr_chunky_draw_hud(frame, art->hud, hud, arena ? -1 : mode, view);
-    if (arena) draw_scores(frame, state, art, car, view, mode);
+    xtr_chunky_draw_canvas_hud(frame, pitch, art->hud, hud, arena ? -1 : mode, view);
+    if (arena) draw_scores(frame, pitch, state, art, car, view, mode);
     if (phase <= -2 && (int16_t)xtr_storage_peek16(state, car + 0xb2) >= 0)
-        draw_item(frame, palette, state, art, car, view);
+        draw_item(frame, pitch, palette, state, art, car, view);
 }
 
-XtrRacePresentResult xtr_race_present_draw(const XtrNativeStorage *state, const XtrRaceArt *art,
-                                           const uint8_t *pixels, size_t bytes, const uint32_t palette[256],
-                                           uint32_t frame[XTR_CHUNKY_PIXELS])
+static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrRaceArt *art,
+                                      const uint8_t *pixels, size_t bytes, const XtrRaceCanvas *canvas,
+                                      const uint32_t palette[256], uint32_t *frame)
 {
     const unsigned count = view_count(state);
+    const int pitch = canvas ? canvas->output_width : WIDTH;
     const uint32_t sky = xtr_storage_peek32(state, SKY_RAMP), ground = xtr_storage_peek32(state, GROUND_RAMP);
     const int phase = (int16_t)xtr_storage_peek16(state, START_PHASE);
     const unsigned light = xtr_storage_peek16(state, LIGHT_FRAME);
     const bool show_light = phase >= -1 && phase <= 4 && light < XTR_LIGHT_FRAMES;
     const int horizon = xtr_storage_peek16(state, HORIZON_EXTENT);
     if (count > 1) {
-        if (bytes != XTR_CHUNKY_PIXELS)
+        if (!canvas && bytes != XTR_CHUNKY_PIXELS)
             return (XtrRacePresentResult){"invalid XTR split-screen frame", PUBLISHED_FIELD};
         SplitView view;
         if (!split_view(state, count, &view))
@@ -277,34 +279,59 @@ XtrRacePresentResult xtr_race_present_draw(const XtrNativeStorage *state, const 
         const int y_horizon = (int)view.panel_height * sky_rows / (int)view.rows;
         const unsigned local = xtr_storage_peek16(state, LOCAL_CAMERAS);
         const unsigned first = xtr_storage_peek16(state, 0x8e1416) ? xtr_storage_peek16(state, 0x8e1418) : 0;
-        for (unsigned i = 0; i < XTR_CHUNKY_PIXELS; ++i) frame[i] = 0xff000000u;
+        const bool double_x = canvas && canvas->columns * 2u == canvas->output_width;
+        if (canvas && (canvas->count != count || canvas->rows != view.rows ||
+                       ((unsigned)canvas->columns << double_x) != canvas->output_width))
+            return (XtrRacePresentResult){"invalid XTR wide split-screen canvas", PUBLISHED_FIELD};
+        for (int i = 0; i < pitch * HEIGHT; ++i) frame[i] = 0xff000000u;
         for (unsigned i = 0; i < view.count; ++i) {
             const unsigned top = view.top + i * view.panel_height;
-            const XtrChunkyBox box = {(int)view.left, (int)top, (int)view.panel_width, (int)view.panel_height};
+            const XtrChunkyBox box = {canvas ? 0 : (int)view.left, (int)top,
+                                      canvas ? pitch : (int)view.panel_width, (int)view.panel_height};
             for (unsigned y = 0; y < view.panel_height; ++y) {
-                const unsigned start = (top + y) * WIDTH + view.left;
-                raster_row(frame + start, box.width, pixels + start, palette, state, sky, ground, (int)y - y_horizon);
+                const unsigned start = (top + y) * (unsigned)pitch + (unsigned)box.left;
+                const unsigned row = y * view.rows / view.panel_height;
+                const uint8_t *src = canvas ? canvas->pixels + (i * view.rows + row) * canvas->columns : pixels + start;
+                raster_row(frame + start, box.width, src, double_x, palette, state, sky, ground, (int)y - y_horizon);
             }
             if (show_light)
-                draw_light(frame, art, box, light, box.left + (box.width - XTR_LIGHT_WIDTH) / 2,
+                draw_light(frame, pitch, art, box, light, box.left + (box.width - XTR_LIGHT_WIDTH) / 2,
                            box.top + box.height / 4);
             if (i < local)
-                draw_car(frame, palette, state, art, CAR_BASE + (first + i) * CAR_STRIDE, box, phase);
+                draw_car(frame, pitch, palette, state, art, CAR_BASE + (first + i) * CAR_STRIDE, box, phase);
         }
     } else {
-        if (bytes > XTR_CHUNKY_PIXELS || bytes % WIDTH)
+        if (!canvas && (bytes > XTR_CHUNKY_PIXELS || bytes % WIDTH))
             return (XtrRacePresentResult){"invalid XTR single-screen frame", PUBLISHED_FIELD};
         const int height = xtr_storage_peek16(state, VIEW_HEIGHT);
         const int sky_rows = (height - horizon) * (xtr_storage_peek16(state, TALL_VIEW) ? 1 : 2);
-        const int top = HEIGHT - (int)(bytes / WIDTH);
-        const XtrChunkyBox box = {0, 0, WIDTH, HEIGHT};
+        if (canvas && (canvas->count != 1 || canvas->columns != pitch || canvas->rows != height))
+            return (XtrRacePresentResult){"invalid XTR wide single-screen canvas", PUBLISHED_FIELD};
+        const int top = HEIGHT - (canvas ? canvas->rows : (int)(bytes / WIDTH));
+        const XtrChunkyBox box = {0, 0, pitch, HEIGHT};
         for (int y = 0; y < HEIGHT; ++y)
-            raster_row(frame + y * WIDTH, WIDTH, y < top ? NULL : pixels + (y - top) * WIDTH,
-                       palette, state, sky, ground, y - sky_rows);
+            raster_row(frame + y * pitch, pitch, y < top ? NULL : pixels + (y - top) * pitch,
+                       false, palette, state, sky, ground, y - sky_rows);
         if (show_light)
-            draw_light(frame, art, box, light, ((int)xtr_storage_peek8(state, LIGHT_LEFT) - 0x40) * 2, 64);
-        draw_car(frame, palette, state, art, CAR_BASE, box, phase);
+            draw_light(frame, pitch, art, box, light,
+                       (pitch - WIDTH) / 2 + ((int)xtr_storage_peek8(state, LIGHT_LEFT) - 0x40) * 2, 64);
+        draw_car(frame, pitch, palette, state, art, CAR_BASE, box, phase);
     }
-    if (xtr_storage_peek16(state, PAUSED) == 1) draw_options(frame, state);
+    if (xtr_storage_peek16(state, PAUSED) == 1) draw_options(frame, pitch, state);
     return (XtrRacePresentResult){0};
+}
+
+XtrRacePresentResult xtr_race_present_draw(const XtrNativeStorage *state, const XtrRaceArt *art,
+                                           const uint8_t *pixels, size_t bytes, const uint32_t palette[256],
+                                           uint32_t frame[XTR_CHUNKY_PIXELS])
+{
+    return draw_frame(state, art, pixels, bytes, NULL, palette, frame);
+}
+
+XtrRacePresentResult xtr_race_present_draw_canvas(const XtrNativeStorage *state, const XtrRaceArt *art,
+                                                 XtrRaceCanvas canvas, const uint32_t palette[256], uint32_t *frame)
+{
+    if (!canvas.pixels || canvas.output_width <= WIDTH || canvas.output_width > XTR_RACE_MAX_COLUMNS)
+        return (XtrRacePresentResult){"invalid XTR wide canvas width", PUBLISHED_FIELD};
+    return draw_frame(state, art, canvas.pixels, 0, &canvas, palette, frame);
 }

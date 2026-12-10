@@ -1,6 +1,8 @@
 #include "sdl_run.h"
 #include "sdl_view.h"
 
+#include "race_canvas.h"
+
 #include <SDL3/SDL.h>
 #include <stdio.h>
 
@@ -73,13 +75,20 @@ static XtrSdlRunResult display_error(XtrSdlRunStatus status)
 
 XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, unsigned limit)
 {
-    XtrSdlView *view = xtr_sdl_view_create("Ultimate XTreme Racing | Arrows and Space", width, height);
+    XtrSdlView *view = xtr_sdl_view_create("Ultimate XTreme Racing | Arrows and Space | F11 Fullscreen", width, height);
     if (!view) return display_error(XTR_SDL_RUN_CREATE_ERROR);
+    if (!xtr_sdl_view_prepare_aspect(view, hooks->aspect)) {
+        const XtrSdlRunResult failed = display_error(XTR_SDL_RUN_CREATE_ERROR);
+        xtr_sdl_view_destroy(view);
+        return failed;
+    }
     Playback audio = open_audio();
     XtrSdlRunResult result = {XTR_SDL_RUN_OK, {0}};
     XtrSdlRunState state = hooks->state;
     Uint64 deadline = SDL_GetTicks();
     uint8_t key_edge = 0;
+    int previous_w = 0, previous_h = 0;
+    unsigned requested = (unsigned)width;
     for (unsigned fields = 0; !state.exited && (!limit || fields < limit);) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
@@ -87,8 +96,14 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
                 if (!hooks->shutdown(hooks->context)) result.status = XTR_SDL_RUN_GAME_ERROR;
                 goto done;
             }
-            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !key_edge)
-                key_edge = xtr_sdl_raw_key(event.key.scancode);
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+                if (event.key.scancode == SDL_SCANCODE_F11) {
+                    if (!xtr_sdl_view_fullscreen(view)) {
+                        result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
+                        goto done;
+                    }
+                } else if (!key_edge) key_edge = xtr_sdl_raw_key(event.key.scancode);
+            }
             if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED)
                 xtr_sdl_gamepad_change(view, event.gdevice.which, event.type == SDL_EVENT_GAMEPAD_ADDED);
         }
@@ -97,6 +112,24 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
             const Uint64 wait = deadline - now;
             SDL_Delay((Uint32)(wait < 2 ? wait : 2));
             continue;
+        }
+        int output_w, output_h;
+        if (!xtr_sdl_view_size(view, &output_w, &output_h)) {
+            result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
+            break;
+        }
+        const bool resized = output_w != previous_w || output_h != previous_h;
+        previous_w = output_w;
+        previous_h = output_h;
+        if (resized && hooks->set_columns && output_w > 0 && output_h > 0) {
+            requested = xtr_aspect_columns(hooks->aspect, output_w, output_h);
+            if (!requested) {
+                result.status = XTR_SDL_RUN_PRESENT_ERROR;
+                snprintf(result.detail, sizeof(result.detail), "Aspect needs more than %u source columns",
+                         XTR_RACE_MAX_COLUMNS);
+                break;
+            }
+            hooks->set_columns(hooks->context, requested);
         }
         const unsigned previous_race_frame = state.race_frames;
         const XtrInputFrame input = xtr_sdl_input(view, key_edge);
@@ -108,13 +141,20 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
         deadline += FIELD_MS;
         if (deadline < now) deadline = now;
         ++fields;
-        if (state.racing && !state.paused && previous_race_frame == state.race_frames) continue;
-        const uint32_t *pixels = hooks->compose(hooks->context);
+        if (output_w <= 0 || output_h <= 0) continue;
+        if (!resized && state.racing && !state.paused && previous_race_frame == state.race_frames) continue;
+        unsigned columns = (unsigned)width;
+        const uint32_t *pixels = hooks->compose(hooks->context, &columns);
         if (!pixels) {
             result.status = XTR_SDL_RUN_GAME_ERROR;
             break;
         }
-        if (!xtr_sdl_view_present(view, pixels)) {
+        /* A resize takes effect on the next published race frame. Fit a held
+           frame at its own ratio while the simulation is paused or frame-capped. */
+        const XtrAspect aspect = columns == requested ? hooks->aspect :
+            (XtrAspect){XTR_ASPECT_FIXED, columns, (uint32_t)height};
+        const XtrDisplayRect dest = xtr_aspect_fit(aspect, output_w, output_h);
+        if (!xtr_sdl_view_present_canvas(view, pixels, (int)columns, dest)) {
             result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
             break;
         }

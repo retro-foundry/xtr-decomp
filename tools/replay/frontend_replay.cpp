@@ -46,6 +46,11 @@ std::string path_utf8(const fs::path& path) {
 
 using PcmField = std::array<std::int16_t, XTR_RACE_PCM_SAMPLES>;
 
+struct ReplayImage {
+    unsigned width = xtr::width;
+    std::vector<u32> pixels;
+};
+
 class Frontend {
 public:
     Frontend(const fs::path& program_path, const fs::path& assets, const fs::path& art,
@@ -87,8 +92,10 @@ public:
         if (!xtr_game_tick(game_.get(), &input)) check_game();
     }
 
-    void compose(xtr::Screen& screen) {
-        if (!xtr_game_compose(game_.get(), screen.data())) check_game();
+    void compose(ReplayImage& screen) {
+        screen.width = xtr_game_frame_width(game_.get());
+        screen.pixels.resize(screen.width * xtr::screen_height);
+        if (!xtr_game_compose_frame(game_.get(), screen.pixels.data(), screen.width)) check_game();
     }
     XtrGame* native_game() const { return game_.get(); }
 
@@ -268,12 +275,18 @@ public:
         std::fflush(stdout);
     }
 
-    std::span<const u8> race_frame() const { return {game_->indices, game_->indexed_bytes}; }
+    std::span<const u8> race_frame() const {
+        const auto& canvas = game_->renderer.canvas;
+        if (canvas.pixels)
+            return {canvas.pixels, static_cast<size_t>(canvas.columns) * canvas.rows * canvas.count};
+        return {game_->indices, game_->indexed_bytes};
+    }
 
     void save_race_frame(const fs::path& path) const {
-        if (!game_->indexed_bytes) return;
+        const auto bytes = race_frame();
+        if (bytes.empty()) return;
         std::ofstream out(path, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(game_->indices), game_->indexed_bytes);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         if (!out) throw std::runtime_error("Could not write native Race frame " + path.string());
     }
 
@@ -589,22 +602,22 @@ std::array<char, 3> screen_rgb(u32 colour) {
     return {static_cast<char>(colour >> 16), static_cast<char>(colour >> 8), static_cast<char>(colour)};
 }
 
-void screenshot(const fs::path& out, const xtr::Screen& screen) {
+void screenshot(const fs::path& out, const ReplayImage& screen) {
     std::ofstream file(out, std::ios::binary);
-    file << "P6\n" << xtr::width << ' ' << xtr::screen_height << "\n255\n";
-    for (const auto colour : screen) {
+    file << "P6\n" << screen.width << ' ' << xtr::screen_height << "\n255\n";
+    for (const auto colour : screen.pixels) {
         const auto rgb = screen_rgb(colour);
         file.write(rgb.data(), rgb.size());
     }
     if (!file) throw std::runtime_error("Could not write frontend screen " + out.string());
 }
 
-void digest_frames(std::ostream& out, unsigned field, const xtr::Screen& screen, std::span<const u8> road) {
+void digest_frames(std::ostream& out, unsigned field, const ReplayImage& screen, std::span<const u8> road) {
     // FNV-1a of each frame's pixels, in the same order as the raw captures.
     constexpr std::uint64_t offset = UINT64_C(0xcbf29ce484222325);
     auto byte = [](std::uint64_t hash, u8 data) { return (hash ^ data) * UINT64_C(0x100000001b3); };
     std::uint64_t rgb = offset;
-    for (const auto colour : screen)
+    for (const auto colour : screen.pixels)
         for (unsigned char channel : screen_rgb(colour)) rgb = byte(rgb, channel);
     out << std::dec << field << ' ' << std::hex << rgb;
     if (!road.empty()) {
@@ -644,8 +657,12 @@ public:
         if (!view_) throw sdl_error("Create XTR display");
     }
 
-    void show(const xtr::Screen& screen) {
-        if (!xtr_sdl_view_present(view_.get(), screen.data()))
+    void show(const ReplayImage& screen) {
+        int width = 0, height = 0;
+        const XtrAspect aspect{XTR_ASPECT_FIXED, screen.width, xtr::screen_height};
+        if (!xtr_sdl_view_size(view_.get(), &width, &height) ||
+            !xtr_sdl_view_present_canvas(view_.get(), screen.pixels.data(), static_cast<int>(screen.width),
+                                         xtr_aspect_fit(aspect, width, height)))
             throw sdl_error("Present chunky XTR frame");
     }
 
@@ -692,7 +709,14 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         frames.push_back(field);
     }
     XtrInputFrame controls{};
-    xtr::Screen screen;
+    ReplayImage screen;
+    const auto* resize_at = std::getenv("XTR_TEST_RESIZE_FIELD");
+    const auto* resize_to = std::getenv("XTR_TEST_RESIZE_COLUMNS");
+    if (!!resize_at != !!resize_to) throw std::runtime_error("Both test resize settings are required");
+    const unsigned resize_field = resize_at ? number(resize_at) : 0;
+    const unsigned resize_columns = resize_to ? number(resize_to) : xtr::width;
+    if (resize_columns < xtr::width || resize_columns > XTR_RACE_MAX_COLUMNS || resize_columns % 4)
+        throw std::runtime_error("Invalid XTR test resize columns");
     unsigned i = 0, race_presents = 0;
     std::optional<SdlView> view;
     if (present) view.emplace();
@@ -734,6 +758,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         if (!stream) throw std::runtime_error("Could not write XTR PCM capture");
     };
     for (unsigned field = start + 1; i < frames.size(); ++field) {
+        if (field == resize_field) frontend.native_game()->renderer.output_width = static_cast<u16>(resize_columns);
         const auto [first, past] = events.equal_range(field);
         controls.pressed_key = 0;
         for (auto event = first; event != past; ++event) {
@@ -836,7 +861,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
 
 void probe_controller(Frontend& frontend, unsigned start, unsigned end, bool present) {
     if (end <= start) throw std::runtime_error("Invalid XTR controller probe field range");
-    xtr::Screen screen;
+    ReplayImage screen;
     std::optional<SdlView> view;
     if (present) view.emplace();
     frontend.controller_probe(start);
@@ -899,6 +924,12 @@ extern "C" int xtr_replay_main(int argc, char** argv) {
         fs::path save;
         if (const auto* path = std::getenv("XTR_TEST_SAVE_DIR")) save = utf8_path(path);
         frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], save);
+        if (const auto* width = std::getenv("XTR_TEST_RACE_COLUMNS")) {
+            const auto columns = number(width);
+            if (columns < xtr::width || columns > XTR_RACE_MAX_COLUMNS || columns % 4)
+                throw std::runtime_error("Invalid XTR test race columns");
+            frontend->native_game()->renderer.output_width = static_cast<u16>(columns);
+        }
         if (playback) replay(*frontend, argc, argv, present);
         else probe_controller(*frontend, number(argv[5]), number(argv[6]), present);
         return 0;
