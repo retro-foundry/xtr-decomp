@@ -106,8 +106,12 @@ championship points in the garage. The full Cup and bonus Season runs
 used the game's built-in qualification override to reach the bonus
 tracks. Normal Tortoise Cup victory and Kiwi Cup elimination were tested
 separately without it.
-The Save button persists Setup and lap
-records, and the two autosave options apply independently on exit.
+Use **Set-up Options → Save** to save settings, controls and lap records
+immediately. The bundled profile saves settings on a normal quit or window
+close. Confirming the initials for a new lap record writes it immediately.
+The two autosave options independently control which files are also written
+on exit. These files are stored in the same save directory as the crash
+report, outside the game installation.
 Change Controls can rebind the five driving actions. Use Enter to
 confirm Redefine Controls when changing to keyboard input.
 Local split-screen Single Race starts with two, three, and four players
