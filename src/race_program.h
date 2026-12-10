@@ -18,6 +18,7 @@ typedef struct {
     XtrNativeStorage *storage;
     XtrRaceAudio *audio;
     bool *racing, *awaiting_release;
+    void (*load_sound)(void *);
     void (*step)(void *);
     void (*publish)(void *);
 } XtrRaceProgram;

@@ -11,6 +11,11 @@ XtrRaceProgramFault xtr_race_program_start(const XtrRaceProgram *program)
     const XtrImageFault installed = xtr_race_image_install(program->image, program->heap, program->storage);
     if (installed.reason || installed.file != XTR_FILE_OK)
         return (XtrRaceProgramFault){installed.reason, f->pc, installed.file == XTR_FILE_NO_MEMORY};
+
+    /* The menu has released its display allocation. Reserve the fixed
+       Race image before loading samples into the newly free low arena.
+       Without a resident MOD, the sound bank can otherwise occupy it. */
+    program->load_sound(m.context);
     const XtrRaceAudioResult audio = xtr_race_audio_install(program->audio, program->storage);
     if (audio.error) return (XtrRaceProgramFault){.reason = audio.error, .address = audio.address};
 

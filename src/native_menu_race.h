@@ -22,6 +22,7 @@ typedef struct {
 } XtrNativeMenuRace;
 
 bool xtr_native_menu_race_service(const XtrNativeMenuRace *, XtrMenuRaceOperation);
+void xtr_native_menu_race_load_sound(const XtrNativeMenuRace *);
 bool xtr_native_menu_race_step(const XtrNativeMenuRace *);
 
 #ifdef __cplusplus

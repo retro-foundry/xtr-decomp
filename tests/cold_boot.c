@@ -25,6 +25,8 @@ typedef struct {
     const XtrRaceProgram *program;
     bool course_valid;
     unsigned entered, published, closed;
+    unsigned sound_banks;
+    uint32_t sample_buffer;
 } Game;
 
 static uint8_t *span(void *context, uint32_t base, uint32_t size)
@@ -135,13 +137,34 @@ static void step_start(void *context)
 
 static void publish(void *context) { ++((Game *)context)->published; }
 
+enum { TEST_SAMPLE_BYTES = 0x1800 };
+
+static void load_sound(void *context)
+{
+    Game *g = context;
+    const XtrMenuMemory m = {g, span};
+    CHECK(!g->sample_buffer);
+    CHECK(xtr_front_heap_contains(&g->heap, XTR_RACE_LOW_BASE, XTR_RACE_LOW_BYTES));
+    CHECK(xtr_front_heap_allocate_track(&g->heap, m, XTR_COURSE_SAMPLES,
+                                        TEST_SAMPLE_BYTES, &g->sample_buffer) == XTR_FRONT_HEAP_OK);
+    CHECK(g->sample_buffer == XTR_RACE_LOW_BASE + XTR_RACE_LOW_BYTES);
+    ++g->sound_banks;
+}
+
+static void release_test_sound(Game *g)
+{
+    XtrCallbackState scratch = {0};
+    CHECK(xtr_front_heap_release(&g->heap, &scratch, g->sample_buffer, TEST_SAMPLE_BYTES) == XTR_FRONT_HEAP_OK);
+    g->sample_buffer = 0;
+}
+
 static void exercise_entry(Game *g, const XtrRaceImage *race)
 {
     const XtrMenuMemory m = {g, span};
     XtrRaceAudio audio = {0};
     bool racing = false, release = false;
     const XtrRaceProgram program = {m, &g->frame, race, &g->heap, &g->storage,
-                                    &audio, &racing, &release, step_start, publish};
+                                    &audio, &racing, &release, load_sound, step_start, publish};
     g->program = &program;
     for (unsigned i = 0; i < 8; ++i) g->frame.d[i] = 0x11220000 + i;
     for (unsigned i = 0; i < 7; ++i) g->frame.a[i] = 0x33440000 + i;
@@ -161,6 +184,8 @@ static void exercise_entry(Game *g, const XtrRaceImage *race)
     CHECK(!racing && g->closed == 1 && g->frame.pc == 0x874194);
     CHECK(!memcmp(g->frame.d, original.d, sizeof original.d));
     CHECK(!memcmp(g->frame.a, original.a, sizeof original.a));
+    CHECK(g->sound_banks == 1);
+    release_test_sound(g);
 
     /* If the course callback declines the race, return without publishing
        a frame or taking display ownership a second time. */
@@ -173,6 +198,8 @@ static void exercise_entry(Game *g, const XtrRaceImage *race)
     CHECK(g->entered == 1 && g->published == 1 && g->closed == 1);
     CHECK(!memcmp(g->frame.d, original.d, sizeof original.d));
     CHECK(!memcmp(g->frame.a, original.a, sizeof original.a));
+    CHECK(g->sound_banks == 2);
+    release_test_sound(g);
     CHECK(xtr_front_heap_contains(&g->heap, XTR_RACE_FAST_BASE, XTR_RACE_FAST_BYTES));
     CHECK(!xtr_front_heap_contains(&g->heap, XTR_RACE_LOW_BASE, XTR_RACE_LOW_BYTES));
     xtr_race_audio_destroy(&audio);

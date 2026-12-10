@@ -112,7 +112,7 @@ static bool phase(void *context, XtrMenuRaceOperation operation)
     return xtr_native_menu_race_service(context, operation);
 }
 
-static void start_prepared(const XtrNativeMenuRace *h)
+void xtr_native_menu_race_load_sound(const XtrNativeMenuRace *h)
 {
     XtrCallbackState *f = h->frame;
     f->d[0] = (uint32_t)xtr_menu_read16(h->memory, SOUND_SET) * SOUND_NAME_BYTES;
@@ -121,8 +121,12 @@ static void start_prepared(const XtrNativeMenuRace *h)
     f->d[1] = 0x87856c;
     f->d[2] = f->d[3] = 0;
     xtr_callback_test(f, 32, 0);
+}
+
+static void start_prepared(const XtrNativeMenuRace *h)
+{
     /* RunSeg skips the displaced sound-release call on return. */
-    xtr_menu_call_then(f, h->memory, XTR_RACE_RUNSEG_ENTER, XTR_MENU_RACE_RESUME - 4);
+    xtr_menu_call_then(h->frame, h->memory, XTR_RACE_RUNSEG_ENTER, XTR_MENU_RACE_RESUME - 4);
 }
 
 static void show_error(const XtrNativeMenuRace *h)

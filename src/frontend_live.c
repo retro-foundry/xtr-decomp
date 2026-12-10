@@ -236,6 +236,12 @@ static XtrNativeMenuRace menu_race(XtrFrontendLive *h)
     return (XtrNativeMenuRace){{h, modal_span}, h->draw.frame, modal_call, load_race_module};
 }
 
+void xtr_frontend_live_load_race_sound(XtrFrontendLive *h)
+{
+    const XtrNativeMenuRace host = menu_race(h);
+    xtr_native_menu_race_load_sound(&host);
+}
+
 void xtr_frontend_live_bind(XtrFrontendLive *h)
 {
     h->panels = (XtrMenuPanels){.result_page = XTR_POST_UNSUPPORTED};

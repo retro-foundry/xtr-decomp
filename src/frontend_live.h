@@ -34,6 +34,7 @@ void xtr_frontend_live_bind(XtrFrontendLive *);
 void xtr_frontend_live_close(XtrFrontendLive *);
 bool xtr_frontend_live_shutdown(XtrFrontendLive *);
 void xtr_frontend_live_boot(XtrFrontendLive *);
+void xtr_frontend_live_load_race_sound(XtrFrontendLive *);
 bool xtr_frontend_live_step(XtrFrontendLive *);
 void xtr_frontend_live_redraw(XtrFrontendLive *);
 void xtr_frontend_live_compose(XtrFrontendLive *, uint32_t screen[XTR_MENU_PIXELS]);

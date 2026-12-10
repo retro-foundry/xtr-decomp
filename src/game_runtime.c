@@ -291,6 +291,12 @@ static void shutdown_live(void *ctx)
     if (xtr_frontend_live_shutdown(&g->front)) xtr_music_stop(&g->music);
 }
 
+static void load_race_sound(void *ctx)
+{
+    XtrGame *g = ctx;
+    xtr_frontend_live_load_race_sound(&g->front);
+}
+
 static void bind(XtrGame *g)
 {
     const XtrMenuMemory m = {g, menu_span};
@@ -313,7 +319,7 @@ static void bind(XtrGame *g)
             .progress = standings ? &g->progress_trace : NULL, .trace_renderer = (g->trace & XTR_GAME_TRACE_RENDER) != 0,
         },
         .program = {m, &g->frame, &g->image, &g->services.heap, &g->storage, &g->audio,
-                    &g->racing, &g->awaiting_release, step, publish},
+                    &g->racing, &g->awaiting_release, load_race_sound, step, publish},
         .loop = {g, &g->frame, read16, read32, write16, write32, push_packed, pop, phase,
                  race_stage, race_input, returned_to_menu, step},
         .services = &g->services, .music = &g->music, .program_fault = program_fault, .service_fault = service_fault,
