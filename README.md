@@ -1,21 +1,66 @@
-# Ultimate XTreme Racing native port
+# Ultimate XTreme Racing
 
-XTR builds and runs as a standalone SDL3 game with bundled race data,
-art and sounds. No LHA, ADF, Kickstart ROM, emulator or file picker is
-needed to play. This is the native submodule for the Amiga decompilation
-framework, starting from its verified Windows build at `c91177a0`.
+**[Play XTR in your browser](https://retro-foundry.github.io/xtr/)**
 
-This recompilation-first port now builds the SDL game without generating
-or linking translated 68000 code. It does not run a CPU interpreter or
-Amiga chipset, and the game no longer needs the Amiga framework to build.
-The SDL executable, host runtime and gameplay use C. They retain the
-original data layouts. C++ is used only for the optional replay tools
-and original-code comparison tests.
+A standalone C port of the Amiga game for SDL3 desktop and WebAssembly.
+Both builds bundle the tracks, artwork, music and sound effects. There is
+no ADF or LHA to upload and no Kickstart ROM or emulator to install.
 
-The [XTR research notes](https://github.com/retro-foundry/amiga-decomp/tree/main/projects/xtr/analysis)
-in the parent framework record the decompilation and original-game comparisons.
+The port keeps the original 50 Hz game clock. Widescreen racing shows
+more of the track, and the renderer interpolates camera and car motion
+at the display's refresh rate without changing gameplay speed.
 
-## Build and play
+## Play and configure controls
+
+Choose **Play XTR** to start the browser game. The top-right toolbar has
+volume, fullscreen options, on-screen touch controls and multiplayer.
+
+On keyboard, use the arrow keys to drive and Space to use a power-up.
+Space or Enter confirms menu choices. Esc pauses a race. The browser
+supports standard gamepads and basic USB pads with two axes and four
+buttons. With the game tab active, press a button to activate the pad.
+
+The default **1 BUTTON** profile maps all four face buttons to Fire.
+To assign them separately, highlight **Type** in **Change Controls**,
+use Left/Right to select **4 BUTTON**, then choose **Redefine Controls**.
+Pressing an extra face button during redefinition also enables the
+four-button profile. Fire 1 can accelerate while Fire 4 fires the weapon.
+Esc cancels redefinition and restores the previous bindings.
+
+For online play, open **Multiplayer** in the toolbar and share an invite.
+Select **2 Players** in XTR and start a race. The host runs both
+split-screen views and the guest controls Player 2 over WebRTC. The
+guest does not download the game bundle. Keep the host tab visible.
+
+Use **Save Setup + Lap Times** in the game's main menu to save settings,
+controls and records immediately. Browser saves stay in IndexedDB on
+the current site. Desktop saves are separate, under
+`%APPDATA%\Retro Foundry\XTR` on Windows.
+
+## Browser build
+
+Activate the Emscripten SDK (tested with 5.0.0) and build the static site
+with CMake and Ninja.
+
+```console
+emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/web --target xtr_web
+python -m http.server 8000 --bind 127.0.0.1 --directory build/web/site
+```
+
+Open [localhost:8000](http://localhost:8000) to try the solo build.
+For deployment, publish the contents of `build/web/site/`. The game data
+bundle `xtr-game.data` is about 47 MiB before HTTP compression. Use a
+build directory outside the checkout if the local build cache is close
+to its size limit.
+
+The default Tiny Signal relay accepts the Retro Foundry site origin, not
+localhost. For a different host, set
+`-DXTR_WEB_SIGNALING=https://your-signal-host.example` at configure time
+and allow your site's origin on that service. Direct WebRTC needs HTTPS
+or localhost and can fail on networks that require a TURN relay.
+
+## Desktop build
 
 Use Python 3.11 or newer, CMake 3.20 or newer, Ninja, a C11 compiler,
 and an installed SDL3 development package (3.2 or newer) for the build script.
@@ -40,6 +85,10 @@ The startup project runs the C game with the bundled data in this checkout.
 
 On Linux with SDL3 installed in the standard location, run
 `python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
+On Windows with the shared SDK, the build stages `SDL3.dll` beside the
+executable and bundled data.
+
+### Display options
 
 Races follow the window's shape by default. Maximize the window or press
 **F11** to toggle borderless fullscreen. Wider views show more of the track. Larger
@@ -72,12 +121,10 @@ compare with the original cap without giving up widescreen or higher resolution.
 The inherited FPS line in Pause counts original frame publications, even
 when the enhanced view draws more often.
 
-The output keeps the game data and, on Windows with the shared SDK,
-`SDL3.dll` beside the executable. Arrow keys steer
-and accelerate. Space or Enter confirms in menus and uses an equipped
-power-up during a race. Help or Insert displays the course layout in
-the track picker or preview. Escape pauses during play or backs out
-of either course screen. In the pause menu, Up and Down select an
+### Course and camera controls
+
+Help or Insert displays the course layout in the track picker or preview.
+Escape backs out of either course screen. In the pause menu, Up and Down select an
 option, Left and Right change its value or turn pages at the top, and
 Space or Enter confirms. F3 switches among the off, fixed and tracking
 camera modes. F1 and F2 select the car to follow. The pause menu also
@@ -87,14 +134,25 @@ uses nearest-neighbour sampling for menu art and held frames.
 Drive over a question-mark square
 and let the icon at the upper left settle before using the pickup. Season
 coins are cash, not power-ups.
+
+## Development and testing
+
+This is the playable source submodule for the
+[Amiga decompilation framework](https://github.com/retro-foundry/amiga-decomp).
+The standalone builds do not generate or link translated 68000 code or
+use a CPU interpreter or Amiga chipset. Gameplay and its host runtime
+are C and retain the original data layouts. C++ is only used for the
+optional replay tools and original-code comparison tests.
+
 Pass `--test` to run the C unit tests and the original-code comparison
 tests. Only the comparison tests require the recompiler. Pass `--with-replay`
 to include the replay and controller probes without building the tests.
 Both options need a C++20 compiler and leave live play on the same C runtime.
 
-Game sources live in `src/`, with bundled data in `data/`. Optional
-replay code is in `tools/replay/`, with shared test helpers in
-`tools/support/`. The normal build does not use either directory.
+Game sources live in `src/`, browser code in `web/`, and bundled data
+in `data/`. Optional replay code is in `tools/replay/`, with shared test
+helpers in `tools/support/`. The normal builds do not use either tools
+directory.
 
 If the game catches a fatal error, it saves the latest diagnostic as
 `last-crash.txt` in its save directory. On Windows this is
@@ -108,6 +166,8 @@ A standalone checkout fetches the pinned `baseline-toolchain` branch
 for those tests only. Pass `--framework-dir` to use a local framework
 checkout for the comparison tests instead.
 
+The [XTR research notes](https://github.com/retro-foundry/amiga-decomp/tree/main/projects/xtr/analysis)
+record the decompilation and original-game comparisons.
 `recomp/frontend.toml` and `recomp/lifts.toml` retain the baseline
 instruction boundaries and the sites owned by native routines. The
 comparison tests check the code-bank receipts before translating the
@@ -128,46 +188,9 @@ selected frame digests in `motion-digests.txt`. The replay reports indexed
 draw and RGB composition times separately. `XTR_TEST_STORAGE_DIGESTS=1` records
 game memory at the selected fields and verifies that composition leaves it unchanged.
 
-## Browser build
-
-Activate the Emscripten SDK (tested with 5.0.0), then configure with
-Emscripten and serve the generated static site over HTTP:
-
-```console
-emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/web --target xtr_web
-python -m http.server 8000 --directory build/web/site
-```
-
-Keep CMake's build directory outside the checkout if the local build cache is
-close to its size limit. Publish only its `site/` directory. The packaged
-`xtr-game.data` is about 47 MiB uncompressed and includes the game data without
-an ADF, LHA, ROM or emulator. Guests do not fetch the bundle.
-
-Choose **Play XTR** and use the top-right volume and multiplayer controls.
-Use a standard gamepad or a basic USB pad with two axes and four buttons.
-Press a button with the game tab active so the browser can see the pad.
-With the default **1 BUTTON** profile, any of the four face buttons fires.
-For separate bindings, highlight **Type** in **Change Controls** and use
-Left/Right to select **4 BUTTON**, then choose **Redefine Controls**. Pressing
-an extra face button during redefinition also switches the profile to
-**4 BUTTON** automatically. For example, assign **Fire 1** to Accelerate and
-**Fire 4** to Fire Weapon. Esc cancels and restores the previous bindings.
-The same buttons work when playing as Player 2 over WebRTC.
-
-To play online, create an invite, choose **2 Players** in XTR and start a race.
-The host runs both original split-screen views and the guest sends Player 2
-controls. Keep the host tab visible. The default Tiny Signal service is the
-same as SWOS and accepts the Retro Foundry site origin, not localhost. To
-host elsewhere, set `-DXTR_WEB_SIGNALING=https://your-signal-host.example`
-at configure time and allow your site's origin on that service. The smoke
-test provides its own local signaling endpoint. Direct WebRTC needs HTTPS
-(or localhost) and can fail on networks that require a TURN relay.
-
-The browser build runs the same 50 Hz C simulation and interpolates the
-native renderer at the browser's display rate. Settings and lap records use
-the game's normal save paths backed by IndexedDB on that browser origin.
-The optional smoke test uses Chromium, Python Playwright and websockets 15+:
+The browser smoke test uses Chromium, Python Playwright and websockets 15+.
+It serves compressed assets and runs a local signaling endpoint to check
+loading progress, gamepad remapping, save persistence and WebRTC play.
 
 ```console
 python scripts/verify_web.py build/web/site
@@ -188,12 +211,10 @@ championship points in the garage. The full Cup and bonus Season runs
 used the game's built-in qualification override to reach the bonus
 tracks. Normal Tortoise Cup victory and Kiwi Cup elimination were tested
 separately without it.
-Use **Set-up Options → Save** to save settings, controls and lap records
-immediately. The bundled profile saves settings on a normal quit or window
+The bundled desktop profile saves settings on a normal quit or window
 close. Confirming the initials for a new lap record writes it immediately.
-The two autosave options independently control which files are also written
-on exit. These files are stored in the same save directory as the crash
-report, outside the game installation.
+The two autosave options independently control which files are also
+written on exit.
 Change Controls can rebind the five driving actions. Use Enter to
 confirm Redefine Controls when changing to keyboard input.
 Local split-screen Single Race starts with two, three, and four players
