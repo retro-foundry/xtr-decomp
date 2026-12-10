@@ -60,7 +60,9 @@ bool xtr_frontend_tick(const XtrFrontendField *field, const XtrInputFrame *input
     if (input->port[1] & XTR_PAD_EXTRA_FACE_BUTTONS) field->latched->navigation |= FIRE;
     input = field->latched;
     if (*field->racing) {
-        field->race(m.context, (uint8_t)(input->navigation & ~XTR_INPUT_HELP));
+        uint8_t controls = (uint8_t)(input->navigation & ~(XTR_INPUT_HELP | XTR_INPUT_PAUSE));
+        if (input->navigation & XTR_INPUT_PAUSE) controls |= XTR_INPUT_ESCAPE;
+        field->race(m.context, controls);
         return true;
     }
     if (field->editor->binding) {

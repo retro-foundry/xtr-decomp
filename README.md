@@ -16,7 +16,8 @@ Choose **Play XTR** to start the browser game. The top-right toolbar has
 volume, fullscreen options, on-screen touch controls and multiplayer.
 
 On keyboard, use the arrow keys to drive and Space to use a power-up.
-Space or Enter confirms menu choices. Esc pauses a race. The browser
+Space or Enter confirms menu choices. Esc or a mapped gamepad's
+Select/Back button opens the in-race pause menu. The browser
 supports standard gamepads and basic USB pads with two axes and four
 buttons. With the game tab active, press a button to activate the pad.
 

@@ -16,6 +16,8 @@ from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
 
+INPUT_MODULE = re.compile(r'/input\.js(?:\?|$)')
+
 PAD_FIXTURE = """
     window.xtrTestPads = [];
     Object.defineProperty(navigator, 'getGamepads', { value: () => window.xtrTestPads });
@@ -280,7 +282,7 @@ def verify_menu_exits(browser, site, url):
           if (mod._xtr_web_racing()) window.xtrExitStartedRace = true;
         }};
     """
-    page.route('**/input.js', lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+    page.route(INPUT_MODULE, lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
     page.goto(url)
     page.get_by_role('button', name='Play XTR').click()
     page.wait_for_function("""window.xtrExitField >= 3470 ||
@@ -291,18 +293,19 @@ def verify_menu_exits(browser, site, url):
     print('Browser returned from player count, game type, and Cup and Single Race engine selection.')
 
 
-def replay_pad(page, site, name, until):
+def replay_pad(page, site, name, until, *, select_for_escape=False):
     tape = {}
     data = Path(__file__).resolve().parents[1] / 'tests' / name
     for row in data.read_text().splitlines()[1:]:
         _, at, device, *args = row.split()
         if int(at) <= until:
             tape.setdefault(at, []).append([device, int(args[1]), int(args[-1])])
-    page.add_init_script(LOADER_PROBE + PAD_FIXTURE + FAST_CLOCK + """
-        xtrAttachPad(2, '', false);
-        Object.defineProperty(crypto, 'getRandomValues', {
-          value: array => { array[0] = 0x585452; return array; }
-        });
+    mapping = 'standard' if select_for_escape else ''
+    page.add_init_script(LOADER_PROBE + PAD_FIXTURE + FAST_CLOCK + f"""
+        xtrAttachPad(2, {json.dumps(mapping)}, false);
+        Object.defineProperty(crypto, 'getRandomValues', {{
+          value: array => {{ array[0] = 0x585452; return array; }}
+        }});
     """)
     input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
         const tape = {json.dumps(tape)};
@@ -315,7 +318,8 @@ def replay_pad(page, site, name, until):
           if (events) for (const [device, button, down] of events) {{
             const pad = window.xtrTestPads[2];
             if (device === 'K') {{
-              window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', {{ code: 'Escape' }}));
+              if ({json.dumps(select_for_escape)}) pad.buttons[8].pressed = !!down;
+              else window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', {{ code: 'Escape' }}));
             }} else if (button >= 4 && button <= 7) {{
               held[button] = down;
               pad.axes[0] = held[7] - held[6];
@@ -326,7 +330,7 @@ def replay_pad(page, site, name, until):
           window.xtrSaveTest = {{ field, mod, fs: mod.FS, racing: mod._xtr_web_racing() }};
         }};
     """
-    page.route('**/input.js', lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+    page.route(INPUT_MODULE, lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
 
 
 def verify_no_linkup(browser, site, url):
@@ -407,7 +411,7 @@ def verify_setup_save(browser, site, url):
 
 def verify_display_save(browser, site, url):
     page = browser.new_page(viewport={'width': 400, 'height': 300})
-    replay_pad(page, site, 'web_pause_autosave.input', 6348)
+    replay_pad(page, site, 'web_pause_autosave.input', 6348, select_for_escape=True)
     page.goto(url)
     page.get_by_role('button', name='Play XTR').click()
     page.wait_for_function('window.xtrSaveTest?.field >= 6360', timeout=60000)
@@ -421,7 +425,7 @@ def verify_display_save(browser, site, url):
     page.wait_for_function('window.xtrSaveTest?.field >= 510', timeout=30000)
     assert page.evaluate(read_screen_prefs) == profiles
     page.close()
-    print('Display settings changed in the pause menu survive reload without exiting the race.')
+    print('Gamepad Select opens the pause menu. Changed display settings survive reload without exiting the race.')
 
 
 def verify_lap_save(browser, site, url):
@@ -487,7 +491,7 @@ def verify(browser, site, url):
           if (field >= 3540) window.xtrProbe.seenRemote |= mod.HEAP16[at];
         }};
     """
-    host.route('**/input.js', lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+    host.route(INPUT_MODULE, lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
     display_probe = (site / 'display.js').read_text(encoding='utf8').replace(
         'export function openDisplay(', 'function openActualDisplay(', 1) + """
         export function openDisplay(canvas) {

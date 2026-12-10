@@ -44,11 +44,12 @@ int main(void)
     CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_WEST, true));
     CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_NORTH, true));
     CHECK(SDL_SetJoystickVirtualButton(two, SDL_GAMEPAD_BUTTON_DPAD_LEFT, true));
+    CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_BACK, true));
     SDL_UpdateJoysticks();
 
     const XtrInputFrame input = xtr_sdl_input(view, xtr_sdl_raw_key(SDL_SCANCODE_I));
     CHECK(input.port[1] == (1 | 16 | 32 | 64 | 128) && input.port[0] == 4);
-    CHECK(input.navigation == (1 | 16) && input.pressed_key == 0x17);
+    CHECK(input.navigation == (1 | 16 | XTR_INPUT_PAUSE) && input.pressed_key == 0x17);
     CHECK(!input.port[2] && !input.port[3]);
 
     xtr_sdl_gamepad_change(view, primary, false);
@@ -56,6 +57,11 @@ int main(void)
     CHECK(SDL_DetachVirtualJoystick(primary));
     const XtrInputFrame after = xtr_sdl_input(view, 0);
     CHECK(after.port[1] == 0 && after.port[0] == 4);
+    CHECK(!(after.navigation & XTR_INPUT_PAUSE));
+    CHECK(SDL_SetJoystickVirtualButton(two, SDL_GAMEPAD_BUTTON_BACK, true));
+    SDL_UpdateJoysticks();
+    const XtrInputFrame back = xtr_sdl_input(view, 0);
+    CHECK(back.port[0] == 4 && back.navigation == XTR_INPUT_PAUSE && back.pressed_key == 0);
 
     SDL_CloseJoystick(two);
     xtr_sdl_view_destroy(view);

@@ -355,8 +355,11 @@ XtrInputFrame xtr_sdl_input(const XtrSdlView *view, uint8_t key_edge)
             const uint8_t key = xtr_sdl_raw_key(code);
             if (key) frame.key[key] = 1;
         }
-    for (unsigned i = 0; i < XTR_CONTROL_SLOTS; ++i)
+    for (unsigned i = 0; i < XTR_CONTROL_SLOTS; ++i) {
         frame.port[i] = pad_bits(view->pad[i]);
+        if (view->pad[i] && SDL_GetGamepadButton(view->pad[i], SDL_GAMEPAD_BUTTON_BACK))
+            frame.navigation |= XTR_INPUT_PAUSE;
+    }
     if (!view->pad[1]) frame.port[1] |= frame.navigation & 31u;
     else frame.navigation |= (uint8_t)(frame.port[1] & 31u);
     return frame;

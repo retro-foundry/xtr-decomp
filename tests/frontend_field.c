@@ -103,8 +103,9 @@ int main(void)
     xtr_menu_write16(m, XTR_DRIVER_SETTINGS + 0xa, 1);
     CHECK(xtr_frontend_tick(&field, &input, false));
     CHECK(xtr_menu_read32(m, MENU_INPUT) == 0 && xtr_menu_read32(m, PLAYER_INPUT) == fire << 8);
-    input.navigation = 0;
-    CHECK(xtr_frontend_tick(&field, &input, false) && !f.wait_release);
+    input.navigation = XTR_INPUT_PAUSE;
+    CHECK(xtr_frontend_tick(&field, &input, true) && !f.wait_release);
+    CHECK(xtr_menu_read32(m, MENU_INPUT) == 0); /* Select does not cancel the course preview. */
     input.navigation = fire;
     f.step_end = SAMPLE_RACE_BOUNDARY;
     CHECK(xtr_frontend_tick(&field, &input, false));
@@ -118,6 +119,9 @@ int main(void)
     CHECK(f.race_ticks == 1 && f.race_controls == (fire | XTR_INPUT_ESCAPE));
     CHECK(f.latched.pressed_key == input.pressed_key && f.steps == 8);
     CHECK(xtr_menu_read16(m, COOLDOWN) == 2);
+    input.navigation = fire | XTR_INPUT_PAUSE;
+    CHECK(xtr_frontend_tick(&field, &input, false));
+    CHECK(f.race_ticks == 2 && f.race_controls == (fire | XTR_INPUT_ESCAPE));
 
     f.racing = false;
     f.step_end = XTR_FRONTEND_SHUTDOWN;

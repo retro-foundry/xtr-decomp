@@ -17,6 +17,7 @@ for (let i = 0; i < 10; i++) {
 const navBit = { ArrowUp: 1, ArrowDown: 2, ArrowLeft: 4, ArrowRight: 8, Space: 16, Enter: 16,
                  Escape: 32, Insert: 64 };
 const padPorts = [1, 0, 2, 3];
+const padPause = 128; // XTR_INPUT_PAUSE in src/control_editor.h, navigation only.
 
 function usablePad(pad) {
   return pad && pad.connected !== false &&
@@ -127,6 +128,7 @@ export class Controls {
 
   pollPads() {
     this.ports.fill(0);
+    this.padPause = 0;
     if (!this.scanPads || document.hidden) return;
     this.scanPads = false;
     let pads;
@@ -144,7 +146,12 @@ export class Controls {
     for (let i = 0; i < this.padSlots.length; i++) {
       if (this.padSlots[i] < 0) continue;
       this.scanPads = true;
-      this.ports[padPorts[i]] = padBits(pads[this.padSlots[i]]);
+      const pad = pads[this.padSlots[i]];
+      this.ports[padPorts[i]] = padBits(pad);
+      // Standard-mapping button 8 is Back/Select. Do not add it to the
+      // driving bits (which are also sent to the host in multiplayer).
+      if (!this.guest && pad.mapping === 'standard' && pad.buttons[8]?.pressed)
+        this.padPause = padPause;
     }
   }
 
@@ -163,7 +170,7 @@ export class Controls {
   write(mod) {
     this.pollPads();
     const at = this.address;
-    const nav = this.heldMask() | this.pending;
+    const nav = this.heldMask() | this.pending | this.padPause;
     this.raw.fill(0);
     for (const code of this.held) this.raw[this.rawByCode[code]] = 1;
     const remote = this.remote();
