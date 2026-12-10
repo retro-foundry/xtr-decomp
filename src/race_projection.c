@@ -96,3 +96,41 @@ bool xtr_road_project_line(XtrRoadView view, uint32_t distance, uint32_t scale,
     };
     return true;
 }
+
+XtrProjectionRow xtr_road_sample_depth(uint16_t camera_height, uint16_t horizon, bool tall,
+                                       unsigned row, unsigned source_rows, unsigned target_rows)
+{
+    if (horizon < 2 || !source_rows || !target_rows || row >= target_rows) return (XtrProjectionRow){0};
+    const uint32_t y = row * source_rows;
+    if (y >= (horizon - 1u) * target_rows) return (XtrProjectionRow){0};
+    /* Same perspective as $918ba0, now at fractional original scanlines. */
+    const uint64_t height = (uint64_t)camera_height << (tall ? 15 : 14);
+    const uint32_t distance = (uint32_t)(height * target_rows / (horizon * target_rows - y)) + 0x200u;
+    return xtr_road_has_line(distance) ? (XtrProjectionRow){distance, UINT32_C(0x10000000) / distance} :
+                                         (XtrProjectionRow){0};
+}
+
+bool xtr_road_project_sampled_line(XtrRoadView view, XtrProjectionRow row, unsigned width, bool half_step,
+                                   unsigned samples, unsigned output_height, XtrRoadLine *line)
+{
+    enum { fraction = 8, unit = 1 << fraction, tile = 1 << (14 + fraction) };
+    if (!row.reciprocal || !width || !output_height || !samples) return false;
+    /* Keep the original native focal scale. A regular source sample spans
+       256/output_height of a screen-height unit, or double in short splits. */
+    const int64_t divisor = (int64_t)output_height * samples;
+    const int64_t step_x = signed_long(perspective_step(view.direction_x, row.reciprocal, half_step)) *
+                           (256 * unit) / divisor;
+    const int64_t step_z = signed_long(perspective_step(view.direction_z, row.reciprocal, half_step)) *
+                           (256 * unit) / divisor;
+    const int64_t x = ((int64_t)view.center_x - signed_long(asr_long(view.direction_x * row.distance, 8))) *
+                      unit - step_z * (width / 2u);
+    const int64_t z = ((int64_t)view.center_z - signed_long(asr_long(view.direction_z * row.distance, 8))) *
+                      unit + step_x * (width / 2u);
+    const uint32_t local_x = (uint32_t)((uint64_t)x & (tile - 1));
+    const uint32_t local_z = (uint32_t)((uint64_t)z & (tile - 1));
+    *line = (XtrRoadLine){.step_x = (uint32_t)step_x, .step_z = (uint32_t)step_z,
+                          .local_x = local_x * 4u, .local_z = local_z,
+                          .tile_x = (int32_t)(view.tile_x + (x - local_x) / tile),
+                          .tile_z = (int32_t)(view.tile_z + (z - local_z) / tile), .extra_fraction = fraction};
+    return true;
+}

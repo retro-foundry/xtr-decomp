@@ -178,6 +178,24 @@ static void wide_countdown(XtrNativeStorage *s)
     CHECK(wide[left] != lamp && wide[19 * pitch + left] != lamp);
 }
 
+static void high_resolution_ui(XtrNativeStorage *s)
+{
+    enum { pitch = 1067, rows = 600, scale = 2, left = (pitch - XTR_LIGHT_WIDTH * scale) / 2 };
+    static uint8_t pixels[pitch * rows];
+    static uint32_t frame[pitch * rows];
+    const XtrRaceCanvas canvas = {pixels, pitch, rows, 1, pitch, rows, 320};
+    const uint32_t lamp = 0xff5aa5ccu;
+    put16(s, 0x8e141c, 1);
+    put16(s, 0x8e142a, H);
+    put16(s, 0x90ecc4, 3);
+    fill(s, 0x91b722, 1, 0x40);
+    CHECK(!xtr_race_present_draw_canvas(s, &art, canvas, palette, frame).error);
+    for (unsigned y = 16; y < 18; ++y)
+        for (unsigned x = left; x < left + 2; ++x) CHECK(frame[y * pitch + x] == lamp);
+    CHECK(frame[15 * pitch + left] != lamp && frame[18 * pitch + left] != lamp &&
+          frame[16 * pitch + left - 1] != lamp && frame[16 * pitch + left + 2] != lamp);
+}
+
 int main(void)
 {
     XtrNativeStorage storage;
@@ -185,6 +203,7 @@ int main(void)
     single(&storage);
     split(&storage);
     wide_countdown(&storage);
+    high_resolution_ui(&storage);
     xtr_storage_destroy(&storage);
     puts("Solo and split rows, gradients, classic and wide lights, scores, items, and the pause overlay passed");
     return EXIT_SUCCESS;

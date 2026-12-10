@@ -18,12 +18,24 @@ enum {
 
 typedef struct { int elapsed, best; unsigned rank, lap; } XtrHudValues;
 typedef struct { int left, top, width, height; } XtrChunkyBox;
+typedef struct { uint32_t *pixels; int width, height, scale; } XtrUiCanvas;
+
+/* One art texel is always a square, integer power-of-two block. */
+static inline void xtr_ui_texel(XtrUiCanvas out, XtrChunkyBox box, int x, int y, uint32_t colour)
+{
+    const int left = x < box.left ? box.left : x;
+    const int top = y < box.top ? box.top : y;
+    const int right = x + out.scale < box.left + box.width ? x + out.scale : box.left + box.width;
+    const int bottom = y + out.scale < box.top + box.height ? y + out.scale : box.top + box.height;
+    for (int j = top; j < bottom; ++j)
+        for (int i = left; i < right; ++i) out.pixels[j * out.width + i] = colour;
+}
 
 /* Copy whole groups of sixteen from Race's alternating byte lanes. */
 void xtr_chunky_read_lanes(uint8_t *dest, const uint8_t *source, size_t bytes);
 void xtr_chunky_draw_hud(uint32_t frame[XTR_CHUNKY_PIXELS], const uint8_t art[XTR_HUD_ART_BYTES],
                          XtrHudValues hud, int lap_times, XtrChunkyBox view);
-void xtr_chunky_draw_canvas_hud(uint32_t *frame, int pitch, const uint8_t art[XTR_HUD_ART_BYTES],
+void xtr_chunky_draw_canvas_hud(XtrUiCanvas, const uint8_t art[XTR_HUD_ART_BYTES],
                                 XtrHudValues hud, int lap_times, XtrChunkyBox view);
 
 #ifdef __cplusplus

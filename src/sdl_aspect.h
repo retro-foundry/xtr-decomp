@@ -10,12 +10,14 @@ extern "C" {
 
 typedef enum { XTR_ASPECT_ORIGINAL, XTR_ASPECT_AUTO, XTR_ASPECT_FIXED } XtrAspectMode;
 typedef struct { XtrAspectMode mode; uint32_t width, height; } XtrAspect;
-typedef struct { int x, y, width, height; } XtrDisplayRect;
+typedef struct { int x, y, width, height, source_width, source_height; } XtrDisplayRect;
 
 bool xtr_aspect_parse(const char *, XtrAspect *);
 /* Zero indicates that the requested canvas exceeds the native renderer limit. */
 unsigned xtr_aspect_columns(XtrAspect, int output_width, int output_height);
 XtrDisplayRect xtr_aspect_fit(XtrAspect, int output_width, int output_height);
+XtrDisplayRect xtr_aspect_race_fit(XtrAspect, int output_width, int output_height);
+XtrDisplayRect xtr_aspect_fit_ui(int source_width, int source_height, int output_width, int output_height);
 
 #ifdef __cplusplus
 }

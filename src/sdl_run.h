@@ -20,10 +20,10 @@ typedef struct {
     XtrSdlRunState state;
     bool (*tick)(void *, const XtrInputFrame *, XtrSdlRunState *);
     bool (*audio)(void *, int16_t *effects, int16_t *music);
-    const uint32_t *(*compose)(void *, unsigned *columns);
+    const uint32_t *(*compose)(void *, unsigned *columns, unsigned *rows);
     bool (*shutdown)(void *);
     XtrAspect aspect;
-    void (*set_columns)(void *, unsigned columns);
+    void (*set_canvas)(void *, unsigned columns, unsigned rows);
 } XtrSdlRunHooks;
 
 typedef enum {

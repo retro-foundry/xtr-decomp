@@ -48,6 +48,7 @@ using PcmField = std::array<std::int16_t, XTR_RACE_PCM_SAMPLES>;
 
 struct ReplayImage {
     unsigned width = xtr::width;
+    unsigned height = xtr::screen_height;
     std::vector<u32> pixels;
 };
 
@@ -94,8 +95,9 @@ public:
 
     void compose(ReplayImage& screen) {
         screen.width = xtr_game_frame_width(game_.get());
-        screen.pixels.resize(screen.width * xtr::screen_height);
-        if (!xtr_game_compose_frame(game_.get(), screen.pixels.data(), screen.width)) check_game();
+        screen.height = xtr_game_frame_height(game_.get());
+        screen.pixels.resize(screen.width * screen.height);
+        if (!xtr_game_compose_frame(game_.get(), screen.pixels.data(), screen.pixels.size())) check_game();
     }
     XtrGame* native_game() const { return game_.get(); }
 
@@ -604,7 +606,7 @@ std::array<char, 3> screen_rgb(u32 colour) {
 
 void screenshot(const fs::path& out, const ReplayImage& screen) {
     std::ofstream file(out, std::ios::binary);
-    file << "P6\n" << screen.width << ' ' << xtr::screen_height << "\n255\n";
+    file << "P6\n" << screen.width << ' ' << screen.height << "\n255\n";
     for (const auto colour : screen.pixels) {
         const auto rgb = screen_rgb(colour);
         file.write(rgb.data(), rgb.size());
@@ -659,10 +661,10 @@ public:
 
     void show(const ReplayImage& screen) {
         int width = 0, height = 0;
-        const XtrAspect aspect{XTR_ASPECT_FIXED, screen.width, xtr::screen_height};
         if (!xtr_sdl_view_size(view_.get(), &width, &height) ||
             !xtr_sdl_view_present_canvas(view_.get(), screen.pixels.data(), static_cast<int>(screen.width),
-                                         xtr_aspect_fit(aspect, width, height)))
+                                         static_cast<int>(screen.height),
+                                         xtr_aspect_fit_ui(screen.width, screen.height, width, height)))
             throw sdl_error("Present chunky XTR frame");
     }
 
@@ -712,11 +714,15 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     ReplayImage screen;
     const auto* resize_at = std::getenv("XTR_TEST_RESIZE_FIELD");
     const auto* resize_to = std::getenv("XTR_TEST_RESIZE_COLUMNS");
+    const auto* resize_rows = std::getenv("XTR_TEST_RESIZE_ROWS");
     if (!!resize_at != !!resize_to) throw std::runtime_error("Both test resize settings are required");
     const unsigned resize_field = resize_at ? number(resize_at) : 0;
     const unsigned resize_columns = resize_to ? number(resize_to) : xtr::width;
-    if (resize_columns < xtr::width || resize_columns > XTR_RACE_MAX_COLUMNS || resize_columns % 4)
-        throw std::runtime_error("Invalid XTR test resize columns");
+    const unsigned resize_height = resize_rows ? number(resize_rows) : 0;
+    if (resize_columns < xtr::width || resize_columns > XTR_RACE_MAX_COLUMNS ||
+        (resize_height ? resize_height < xtr::screen_height || resize_height > XTR_RACE_MAX_ROWS : resize_columns % 4) ||
+        resize_columns * resize_height > XTR_RACE_MAX_PIXELS)
+        throw std::runtime_error("Invalid XTR test resize dimensions");
     unsigned i = 0, race_presents = 0;
     std::optional<SdlView> view;
     if (present) view.emplace();
@@ -758,7 +764,10 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         if (!stream) throw std::runtime_error("Could not write XTR PCM capture");
     };
     for (unsigned field = start + 1; i < frames.size(); ++field) {
-        if (field == resize_field) frontend.native_game()->renderer.output_width = static_cast<u16>(resize_columns);
+        if (field == resize_field) {
+            frontend.native_game()->renderer.output_width = static_cast<u16>(resize_columns);
+            frontend.native_game()->renderer.output_height = static_cast<u16>(resize_height);
+        }
         const auto [first, past] = events.equal_range(field);
         controls.pressed_key = 0;
         for (auto event = first; event != past; ++event) {
@@ -924,11 +933,18 @@ extern "C" int xtr_replay_main(int argc, char** argv) {
         fs::path save;
         if (const auto* path = std::getenv("XTR_TEST_SAVE_DIR")) save = utf8_path(path);
         frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], save);
+        const auto* height = std::getenv("XTR_TEST_RACE_ROWS");
+        const auto rows = height ? number(height) : 0;
         if (const auto* width = std::getenv("XTR_TEST_RACE_COLUMNS")) {
             const auto columns = number(width);
-            if (columns < xtr::width || columns > XTR_RACE_MAX_COLUMNS || columns % 4)
-                throw std::runtime_error("Invalid XTR test race columns");
+            if (columns < xtr::width || columns > XTR_RACE_MAX_COLUMNS ||
+                (rows ? rows < xtr::screen_height || rows > XTR_RACE_MAX_ROWS : columns % 4) ||
+                columns * rows > XTR_RACE_MAX_PIXELS)
+                throw std::runtime_error("Invalid XTR test race dimensions");
             frontend->native_game()->renderer.output_width = static_cast<u16>(columns);
+            frontend->native_game()->renderer.output_height = static_cast<u16>(rows);
+        } else if (height) {
+            throw std::runtime_error("XTR test race rows also need columns");
         }
         if (playback) replay(*frontend, argc, argv, present);
         else probe_controller(*frontend, number(argv[5]), number(argv[6]), present);

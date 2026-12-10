@@ -25,7 +25,7 @@ typedef struct {
     size_t ground_stride;
     uint8_t *wide_pixels;
     size_t wide_capacity;
-    uint16_t output_width;
+    uint16_t output_width, output_height;
     XtrRaceCanvas canvas;
     XtrRenderStats stats;
 } XtrRaceRenderer;

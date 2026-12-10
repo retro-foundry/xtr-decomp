@@ -407,9 +407,14 @@ unsigned xtr_game_frame_width(const XtrGame *g)
     return g->racing && g->renderer.canvas.pixels ? g->renderer.canvas.output_width : XTR_CHUNKY_WIDTH;
 }
 
-bool xtr_game_compose_frame(XtrGame *g, uint32_t *screen, unsigned width)
+unsigned xtr_game_frame_height(const XtrGame *g)
 {
-    if (g->error.kind || width != xtr_game_frame_width(g)) return false;
+    return g->racing && g->renderer.canvas.output_height ? g->renderer.canvas.output_height : XTR_CHUNKY_HEIGHT;
+}
+
+bool xtr_game_compose_frame(XtrGame *g, uint32_t *screen, size_t capacity)
+{
+    if (g->error.kind || capacity < (size_t)xtr_game_frame_width(g) * xtr_game_frame_height(g)) return false;
     if (setjmp(g->unwind)) return false;
     if (!g->racing) xtr_frontend_live_compose(&g->front, screen);
     else {
@@ -428,7 +433,7 @@ bool xtr_game_compose_frame(XtrGame *g, uint32_t *screen, unsigned width)
 
 bool xtr_game_compose(XtrGame *g, uint32_t screen[XTR_CHUNKY_PIXELS])
 {
-    return xtr_game_compose_frame(g, screen, XTR_CHUNKY_WIDTH);
+    return xtr_game_compose_frame(g, screen, XTR_CHUNKY_PIXELS);
 }
 
 bool xtr_game_shutdown(XtrGame *g)

@@ -42,12 +42,14 @@ On Linux with SDL3 installed in the standard location, run
 `python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
 
 Races follow the window's shape by default. Maximize the window or press
-**F11** for fullscreen. Wider views show more track and scenery in the
-same renderer, with the same camera and sprite scale. Menus keep their
-original proportions. Use `--aspect original` for the 320×256 view or pin
-a ratio with, for example, `--aspect 32:9` or `--aspect 6016:1080`.
-There is no preset list. The canvas supports up to 16,384 source columns,
-subject to the SDL renderer's texture limit.
+**F11** for fullscreen. Wider views show more of the track. Larger
+viewports also draw it at the actual output resolution using the same
+renderer and original artwork. The HUD, countdown, pause panel and menus
+only double or halve in size, keeping their pixels sharp at odd window
+sizes. Use `--aspect original` for the 320×256 raster, or pin a ratio
+with `--aspect 32:9` or `--aspect 6016:1080`.
+The canvas limits are 16,384 columns, 4,320 rows and 7,680×4,320 pixels
+total, subject to the SDL renderer's texture limit.
 
 The output keeps the game data and, on Windows with the shared SDK,
 `SDL3.dll` beside the executable. Arrow keys steer
@@ -59,8 +61,8 @@ option, Left and Right change its value or turn pages at the top, and
 Space or Enter confirms. F3 switches among the off, fixed and tracking
 camera modes. F1 and F2 select the car to follow. The pause menu also
 lets you rotate or zoom the fixed camera. A second camera needs a free
-viewport, and tracking needs authored trackside points. The SDL window uses
-nearest-neighbour scaling, with integer scaling in the original view.
+viewport, and tracking needs authored trackside points. The SDL window
+uses nearest-neighbour sampling for menu art and held frames.
 Drive over a question-mark square
 and let the icon at the upper left settle before using the pickup. Season
 coins are cash, not power-ups.

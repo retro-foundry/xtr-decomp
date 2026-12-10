@@ -7,8 +7,8 @@ struct XtrSdlView {
     SDL_Renderer *renderer;
     SDL_Texture *texture;
     SDL_Texture *wide_texture;
-    int width, height, wide_columns;
-    bool gamepads, wide_active;
+    int width, height, wide_columns, wide_rows;
+    bool gamepads, positioned;
     SDL_Gamepad *pad[XTR_CONTROL_SLOTS];
 };
 
@@ -105,27 +105,29 @@ bool xtr_sdl_view_fullscreen(XtrSdlView *view)
     return SDL_SetWindowFullscreen(view->window, !(SDL_GetWindowFlags(view->window) & SDL_WINDOW_FULLSCREEN));
 }
 
-bool xtr_sdl_view_present_canvas(XtrSdlView *view, const uint32_t *pixels, int columns, XtrDisplayRect dest)
+bool xtr_sdl_view_present_canvas(XtrSdlView *view, const uint32_t *pixels, int columns, int rows, XtrDisplayRect dest)
 {
-    const bool wide = columns != view->width;
-    if (wide != view->wide_active) {
-        if (!SDL_SetRenderLogicalPresentation(view->renderer, wide ? 0 : view->width, wide ? 0 : view->height,
-            wide ? SDL_LOGICAL_PRESENTATION_DISABLED : SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)) return false;
-        view->wide_active = wide;
+    if (!view->positioned) {
+        if (!SDL_SetRenderLogicalPresentation(view->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED)) return false;
+        view->positioned = true;
     }
-    if (!wide) return xtr_sdl_view_present(view, pixels);
-    if (columns != view->wide_columns) {
+    const bool expanded = columns != view->width || rows != view->height;
+    if (expanded && (columns != view->wide_columns || rows != view->wide_rows)) {
         SDL_DestroyTexture(view->wide_texture);
         view->wide_texture = SDL_CreateTexture(view->renderer, SDL_PIXELFORMAT_ARGB8888,
-                                               SDL_TEXTUREACCESS_STREAMING, columns, view->height);
-        view->wide_columns = 0;
+                                               SDL_TEXTUREACCESS_STREAMING, columns, rows);
+        view->wide_columns = view->wide_rows = 0;
         if (!view->wide_texture || !SDL_SetTextureScaleMode(view->wide_texture, SDL_SCALEMODE_NEAREST)) return false;
         view->wide_columns = columns;
+        view->wide_rows = rows;
     }
+    SDL_Texture *texture = expanded ? view->wide_texture : view->texture;
     const SDL_FRect dst = {(float)dest.x, (float)dest.y, (float)dest.width, (float)dest.height};
-    return SDL_UpdateTexture(view->wide_texture, NULL, pixels, columns * (int)sizeof(uint32_t)) &&
+    const SDL_FRect src = {0, 0, (float)(dest.source_width ? dest.source_width : columns),
+                                (float)(dest.source_height ? dest.source_height : rows)};
+    return SDL_UpdateTexture(texture, NULL, pixels, columns * (int)sizeof(uint32_t)) &&
            SDL_RenderClear(view->renderer) &&
-           SDL_RenderTexture(view->renderer, view->wide_texture, NULL, &dst) &&
+           SDL_RenderTexture(view->renderer, texture, &src, &dst) &&
            SDL_RenderPresent(view->renderer);
 }
 

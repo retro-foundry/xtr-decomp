@@ -54,31 +54,34 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
 {
     /* X uses two extra fraction bits to address four-byte texture entries.
      * The scan walks against the X component of the view vector in Z. */
-    const int32_t step_x = signed_word((uint16_t)(line.step_z << 2));
+    const unsigned fraction = line.extra_fraction;
+    if (fraction > 8) return false;
+    const int32_t limit_x = 65536 << fraction, limit_z = 16384 << fraction;
+    const int32_t step_x = fraction ? signed_long(line.step_z << 2) : signed_word((uint16_t)(line.step_z << 2));
     const int32_t view_step = signed_long(line.step_x);
-    if (view_step < -16384 || view_step > 16384) return false;
+    if (view_step < -limit_z || view_step > limit_z || step_x < -limit_x || step_x > limit_x) return false;
     const int32_t step_z = -view_step;
     int32_t x = (int32_t)line.local_x, z = (int32_t)line.local_z;
     int32_t tile = signed_word(line.tile_slot), tx = line.tile_x, tz = line.tile_z;
     for (unsigned pixel = 0; pixel < width;) {
         const uint8_t *texels = grid ? grid(context, tx, tz) : texture(context, tile);
         if (!texels) return false;
-        const uint32_t across_x = in_tile(x, step_x, 65532);
-        const uint32_t across_z = in_tile(z, step_z, 16383);
+        const uint32_t across_x = in_tile(x, step_x, limit_x - 4);
+        const uint32_t across_z = in_tile(z, step_z, limit_z - 1);
         uint32_t count = width - pixel;
         if (count > across_x) count = across_x;
         if (count > across_z) count = across_z;
         const unsigned stop = pixel + count;
         for (; pixel < stop; ++pixel) {
-            const unsigned offset = ((unsigned)z & 0x3f00u) | (((unsigned)x >> 8) & 0xfcu);
+            const unsigned offset = (((unsigned)z >> fraction) & 0x3f00u) | (((unsigned)x >> (8 + fraction)) & 0xfcu);
             output[order ? order[pixel] : pixel] = texels[offset];
             x += step_x;
             z += step_z;
         }
-        if (x < 0) { --tile; --tx; x += 65536; }
-        if (x >= 65536) { ++tile; ++tx; x -= 65536; }
-        if (z < 0) { tile -= 128; --tz; z += 16384; }
-        if (z >= 16384) { tile += 128; ++tz; z -= 16384; }
+        if (x < 0) { --tile; --tx; x += limit_x; }
+        if (x >= limit_x) { ++tile; ++tx; x -= limit_x; }
+        if (z < 0) { tile -= 128; --tz; z += limit_z; }
+        if (z >= limit_z) { tile += 128; ++tz; z -= limit_z; }
     }
     return true;
 }

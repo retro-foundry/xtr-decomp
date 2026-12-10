@@ -62,5 +62,14 @@ int main(void)
     }
     if (!xtr_road_has_line(0x36fffu) || xtr_road_has_line(0x37000u) || !xtr_road_has_line(UINT32_MAX))
         return EXIT_FAILURE;
+    const XtrProjectionRow base = xtr_road_sample_depth(90, 192, true, 30, 256, 256);
+    const XtrProjectionRow same_ray = xtr_road_sample_depth(90, 192, true, 60, 256, 512);
+    const XtrProjectionRow between = xtr_road_sample_depth(90, 192, true, 61, 256, 512);
+    if (base.distance != same_ray.distance || base.reciprocal != same_ray.reciprocal ||
+        between.distance <= base.distance ||
+        between.distance >= xtr_road_sample_depth(90, 192, true, 31, 256, 256).distance) {
+        fprintf(stderr, "higher-resolution depth did not sample between original scanlines\n");
+        return EXIT_FAILURE;
+    }
     return EXIT_SUCCESS;
 }

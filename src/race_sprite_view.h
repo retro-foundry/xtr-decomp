@@ -10,6 +10,8 @@ extern "C" {
 typedef struct {
     uint16_t width, height, ground_height, vertical_origin, dirty_bottom;
     bool tall, double_width;
+    uint16_t source_rows;
+    unsigned x_scale;
 } XtrSpriteView;
 
 typedef struct {

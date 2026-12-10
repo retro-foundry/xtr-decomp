@@ -40,7 +40,7 @@ static XtrSpritePlacement project_sprite(XtrSpriteView view, XtrSpritePose sprit
         return result;
     }
 
-    uint16_t width = divide_word((uint32_t)sprite.width * 64u, scale);
+    uint32_t width = divide_word((uint32_t)sprite.width * 64u, scale);
     uint16_t side = sprite.side;
     if (view.double_width) {
         width = (uint16_t)(2u * width);
@@ -53,9 +53,15 @@ static XtrSpritePlacement project_sprite(XtrSpriteView view, XtrSpritePose sprit
         return result;
     }
     const uint16_t center = signed_divide_word(64 * signed_word(side), depth);
-    int32_t left = signed_word(center) - (width >> 1) + (view.width >> 1);
+    int32_t center_pixel = signed_word(center);
+    if (view.source_rows) {
+        width = width * view.x_scale / 256u;
+        center_pixel = (int32_t)((int64_t)64 * signed_word(side) * view.x_scale / ((int64_t)depth * 256));
+    }
+    if (!width) return result;
+    int32_t left = center_pixel - (int32_t)(width >> 1) + (view.width >> 1);
     if (!wide) left = signed_word((uint16_t)left);
-    int32_t right = left + width - 1;
+    int32_t right = left + (int32_t)width - 1;
     if (!wide) right = signed_word((uint16_t)right);
     if (right < 0 || left >= view.width) return result;
     if (right >= view.width) right = view.width - 1;
@@ -63,7 +69,7 @@ static XtrSpritePlacement project_sprite(XtrSpriteView view, XtrSpritePose sprit
     if (skip_x) left = 0;
 
     const uint16_t height_last = (uint16_t)(sprite.height - 1);
-    uint16_t height = divide_word((uint32_t)height_last * 64u, scale);
+    uint32_t height = divide_word((uint32_t)height_last * 64u, scale);
     uint16_t elevation = sprite.elevation;
     if (sprite.car && signed_word(elevation) < 0) elevation = 0;
     if (view.tall) {
@@ -83,33 +89,48 @@ static XtrSpritePlacement project_sprite(XtrSpriteView view, XtrSpritePose sprit
     }
     const int32_t projected_y = 64 * signed_word(elevation);
     const int32_t vertical_numerator = sprite.car ? signed_word((uint16_t)projected_y) : projected_y;
-    uint16_t top = (uint16_t)(signed_divide_word(vertical_numerator, adjusted_depth) +
-                               view.vertical_origin - 1u);
-    uint16_t bottom = (uint16_t)(top + height - 1);
-    if (signed_word(bottom) < 0) return result;
-    uint16_t skip_y = signed_word(top) < 0 ? (uint16_t)(0u - top) : 0;
+    int32_t top = signed_word((uint16_t)(signed_divide_word(vertical_numerator, adjusted_depth) +
+                                         view.vertical_origin - 1u));
+    if (view.source_rows) {
+        const int32_t origin = (int32_t)view.vertical_origin - 1;
+        height = height * view.height / view.source_rows;
+        top = (int32_t)(((int64_t)vertical_numerator + (int64_t)origin * adjusted_depth) * view.height /
+                        ((int64_t)adjusted_depth * view.source_rows));
+    }
+    if (!height) return result;
+    int32_t bottom = top + (int32_t)height - 1;
+    if (!view.source_rows) bottom = signed_word((uint16_t)bottom);
+    if (bottom < 0) return result;
+    uint32_t skip_y = top < 0 ? (uint32_t)-top : 0;
     if (skip_y) top = 0;
-    if (signed_word(top) >= signed_word(view.height)) return result;
-    if (signed_word(bottom) >= signed_word(view.height)) bottom = (uint16_t)(view.height - 1);
-    if (signed_word(bottom) > signed_word(view.dirty_bottom)) result.dirty_bottom = bottom;
+    if (top >= view.height) return result;
+    if (bottom >= view.height) bottom = view.height - 1;
+    const int32_t logical_bottom = view.source_rows ? bottom * view.source_rows / view.height : bottom;
+    if (logical_bottom > signed_word(view.dirty_bottom)) result.dirty_bottom = (uint16_t)logical_bottom;
 
     const uint32_t vertical_step = ((uint32_t)height_last << 16) / height;
-    uint16_t visible_height = (uint16_t)(bottom - top);
+    uint32_t visible_height = (uint32_t)(uint16_t)(bottom - top);
     if (sprite.car && signed_word(sprite.elevation) < 0) {
         if (!vertical_step) {
             result.visibility = XTR_SPRITE_INVALID_PROJECTION;
             return result;
         }
-        const uint16_t submerged = (uint16_t)((((uint32_t)(uint16_t)(0u - sprite.elevation) << 16) |
-                                                0xffffu) / vertical_step);
-        skip_y = (uint16_t)(skip_y + submerged);
-        visible_height = (uint16_t)(visible_height - submerged);
-        if (visible_height & 0x8000u) return result;
+        const uint32_t submerged = ((((uint32_t)(uint16_t)(0u - sprite.elevation) << 16) |
+                                    0xffffu) / vertical_step);
+        if (view.source_rows) {
+            if (submerged > visible_height) return result;
+            skip_y += submerged;
+            visible_height -= submerged;
+        } else {
+            skip_y = (uint16_t)(skip_y + submerged);
+            visible_height = (uint16_t)(visible_height - submerged);
+            if (visible_height & 0x8000u) return result;
+        }
     }
     const uint32_t horizontal_step = ((uint32_t)sprite.width << 16) / width;
     const uint32_t row_step = swap_halves(vertical_step);
     result.x = (uint16_t)left;
-    result.y = top;
+    result.y = (uint16_t)top;
     result.visibility = XTR_SPRITE_VISIBLE;
     result.blit = (XtrSpriteBlit){
         .stride = view.width, .source_width = sprite.width, .source_height = sprite.height,

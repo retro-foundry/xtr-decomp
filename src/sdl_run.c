@@ -88,7 +88,9 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
     Uint64 deadline = SDL_GetTicks();
     uint8_t key_edge = 0;
     int previous_w = 0, previous_h = 0;
-    unsigned requested = (unsigned)width;
+    unsigned want_width = (unsigned)width, want_height = (unsigned)height;
+    XtrDisplayRect viewport = {0};
+    bool native_pixels = false;
     for (unsigned fields = 0; !state.exited && (!limit || fields < limit);) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
@@ -121,15 +123,23 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
         const bool resized = output_w != previous_w || output_h != previous_h;
         previous_w = output_w;
         previous_h = output_h;
-        if (resized && hooks->set_columns && output_w > 0 && output_h > 0) {
-            requested = xtr_aspect_columns(hooks->aspect, output_w, output_h);
-            if (!requested) {
+        if (resized && output_w > 0 && output_h > 0) {
+            viewport = xtr_aspect_race_fit(hooks->aspect, output_w, output_h);
+            if (hooks->set_canvas && hooks->aspect.mode != XTR_ASPECT_ORIGINAL) {
+                native_pixels = viewport.height >= height && viewport.width >= width;
+                want_height = native_pixels ? (unsigned)viewport.height : (unsigned)height;
+                want_width = native_pixels ? (unsigned)viewport.width : xtr_aspect_columns(hooks->aspect, output_w, output_h);
+            }
+            if (!want_width || want_width > XTR_RACE_MAX_COLUMNS || want_height > XTR_RACE_MAX_ROWS ||
+                want_width * (uint64_t)want_height > XTR_RACE_MAX_PIXELS) {
                 result.status = XTR_SDL_RUN_PRESENT_ERROR;
-                snprintf(result.detail, sizeof(result.detail), "Aspect needs more than %u source columns",
-                         XTR_RACE_MAX_COLUMNS);
+                snprintf(result.detail, sizeof(result.detail), "XTR display size %dx%d exceeds the native canvas limit",
+                         viewport.width, viewport.height);
                 break;
             }
-            hooks->set_columns(hooks->context, requested);
+            if (hooks->set_canvas)
+                hooks->set_canvas(hooks->context, want_width, native_pixels &&
+                                  (want_width != (unsigned)width || want_height != (unsigned)height) ? want_height : 0);
         }
         const unsigned previous_race_frame = state.race_frames;
         const XtrInputFrame input = xtr_sdl_input(view, key_edge);
@@ -143,18 +153,28 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
         ++fields;
         if (output_w <= 0 || output_h <= 0) continue;
         if (!resized && state.racing && !state.paused && previous_race_frame == state.race_frames) continue;
-        unsigned columns = (unsigned)width;
-        const uint32_t *pixels = hooks->compose(hooks->context, &columns);
+        unsigned columns = (unsigned)width, rows = (unsigned)height;
+        const uint32_t *pixels = hooks->compose(hooks->context, &columns, &rows);
         if (!pixels) {
             result.status = XTR_SDL_RUN_GAME_ERROR;
             break;
         }
-        /* A resize takes effect on the next published race frame. Fit a held
-           frame at its own ratio while the simulation is paused or frame-capped. */
-        const XtrAspect aspect = columns == requested ? hooks->aspect :
-            (XtrAspect){XTR_ASPECT_FIXED, columns, (uint32_t)height};
-        const XtrDisplayRect dest = xtr_aspect_fit(aspect, output_w, output_h);
-        if (!xtr_sdl_view_present_canvas(view, pixels, (int)columns, dest)) {
+        /* The live scene fills a physical viewport 1:1. A menu or a held
+           race frame during resize can only double or halve as a unit. */
+        const bool live = state.racing && (columns != (unsigned)width || rows != (unsigned)height) &&
+                          columns == want_width && rows == want_height &&
+                          columns == (unsigned)viewport.width && rows == (unsigned)viewport.height;
+        XtrDisplayRect dest = viewport;
+        if (!live) {
+            const bool fit_race = state.racing && hooks->aspect.mode != XTR_ASPECT_ORIGINAL;
+            dest = xtr_aspect_fit_ui((int)columns, (int)rows, fit_race ? viewport.width : output_w,
+                                    fit_race ? viewport.height : output_h);
+            if (fit_race) {
+                dest.x += viewport.x;
+                dest.y += viewport.y;
+            }
+        }
+        if (!xtr_sdl_view_present_canvas(view, pixels, (int)columns, (int)rows, dest)) {
             result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
             break;
         }

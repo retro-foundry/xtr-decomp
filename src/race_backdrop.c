@@ -1,4 +1,5 @@
 #include "race_backdrop.h"
+#include "race_canvas.h"
 
 static int16_t signed_word(uint16_t word)
 {
@@ -76,6 +77,33 @@ bool xtr_panorama_draw_linear(XtrPanorama plot, uint16_t width, uint16_t height,
             col += step;
             if (col >= 360) col -= 360;
         }
+    }
+    return true;
+}
+
+bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t height, uint16_t source_rows,
+                               uint16_t road_rows, unsigned x_scale, uint8_t *destination, const uint8_t *source)
+{
+    if (!source_rows || !x_scale || width > XTR_RACE_MAX_COLUMNS || road_rows >= height) return false;
+    uint16_t offsets[XTR_RACE_MAX_COLUMNS];
+    const unsigned sky_rows = height - 1u - road_rows;
+    const unsigned step = plot.source_column_step / 30u;
+    const int period = 360 * (int)x_scale;
+    const int centre = (int)(plot.first_source / 30u + plot.width / 2u * step);
+    const int dx = 256 * (int)step;
+    int phase = (centre * (int)x_scale - (width / 2) * dx) % period;
+    if (phase < 0) phase += period;
+    for (unsigned x = 0; x < width; ++x) {
+        offsets[x] = (uint16_t)(phase / (int)x_scale * 30);
+        phase += dx;
+        if (phase >= period) phase -= period;
+    }
+    for (unsigned y = 0; y <= sky_rows; ++y) {
+        const unsigned texel = y * source_rows / height * plot.source_row_step;
+        if (texel >= 30u || y * source_rows / height >= plot.height) break;
+        uint8_t *row = destination + (sky_rows - y) * width;
+        const uint8_t *colour = source + 29u - texel;
+        for (unsigned x = 0; x < width; ++x) row[x] = colour[offsets[x]];
     }
     return true;
 }

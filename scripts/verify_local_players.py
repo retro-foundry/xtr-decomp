@@ -33,14 +33,14 @@ def route_for_players(prefix, count):
     return 'E9K_INPUT_V1\n' + '\n'.join(sorted(rows, key=lambda row: int(row.split()[1]))) + '\n'
 
 
-def replay(exe, data, output, prefix, count, port, columns):
+def replay(exe, data, output, prefix, count, port, columns, height):
     output.mkdir()
     tape = output / 'controls.input'
     accelerator = f'J {port} 4' if port < 2 else f'K {(113, 303)[port - 2]} 0 0'
     tape.write_text(prefix + f'F 3550 {accelerator} 1\nF 3700 {accelerator} 0\n', encoding='ascii')
     env = {**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy',
            'XTR_TEST_RACE_SETUP': '1', 'XTR_TEST_RACE_FIELDS': '1',
-           'XTR_TEST_RACE_COLUMNS': str(columns)}
+           'XTR_TEST_RACE_COLUMNS': str(columns), 'XTR_TEST_RACE_ROWS': str(height)}
     env.pop('XTR_TEST_SAVE_DIR', None)
     cmd = [exe, data / 'FrontEnd.xtrp', data / 'assets', data / 'art', '--replay',
            tape, str(START), output, *map(str, (DRIVER_MENU_FIELD, PICKER_FIELD, GREEN, DRIVEN)), '--present']
@@ -60,7 +60,7 @@ def replay(exe, data, output, prefix, count, port, columns):
         raise RuntimeError('Local race did not reach green')
     indices = (output / f'road-{DRIVEN}.idx').read_bytes()
     rows = struct.unpack_from('>H', setup, 0x26)[0]
-    if columns == 320:
+    if columns == 320 and not height:
         scale = 1 if struct.unpack_from('>H', setup, 0x2e)[0] else 2
         panel_height = min(rows * scale, 256 // count)
         top = (256 - count * panel_height) // 2
@@ -69,14 +69,18 @@ def replay(exe, data, output, prefix, count, port, columns):
         start = 320 * top
     else:
         source_width = struct.unpack_from('>H', setup, 0x24)[0]
-        panel_bytes = (columns // 2 if source_width <= 160 else columns) * rows
+        if height:
+            scale = 1 if struct.unpack_from('>H', setup, 0x2e)[0] else 2
+            panel_bytes = columns * (min(rows * scale, 256 // count) * height // 256)
+        else:
+            panel_bytes = (columns // 2 if source_width <= 160 else columns) * rows
         total = count * panel_bytes
         start = 0
     panels = [indices[start + p * panel_bytes:start + (p + 1) * panel_bytes] for p in range(count)]
     if len(indices) != total or len(set(panels)) != count or min(map(lambda p: len(set(p)), panels)) < 32:
         raise RuntimeError('Each split-screen viewport must publish a distinct race image')
     with (output / f'frame-{DRIVEN}.ppm').open('rb') as frame:
-        if frame.readline() != b'P6\n' or frame.readline().strip() != f'{columns} 256'.encode():
+        if frame.readline() != b'P6\n' or frame.readline().strip() != f'{columns} {height or 256}'.encode():
             raise RuntimeError('The split-screen frame dimensions did not match the requested canvas')
     before = [car_state(output / f'field-{GREEN}.bin', p) for p in range(count)]
     after = [car_state(output / f'field-{DRIVEN}.bin', p) for p in range(count)]
@@ -92,15 +96,18 @@ def main():
         parser.add_argument('--' + argument, required=True, type=Path)
     parser.add_argument('--players', type=int, choices=(2, 3, 4), default=2)
     parser.add_argument('--columns', type=int, default=320)
+    parser.add_argument('--rows', type=int, default=0, help='physical height for a natively sampled race')
     args = parser.parse_args()
-    if not 320 <= args.columns <= 16384 or args.columns % 4:
-        parser.error('--columns must be a multiple of four from 320 to 16384')
+    if (not 320 <= args.columns <= 16384 or
+            (not args.rows and args.columns % 4) or
+            (args.rows and not 256 <= args.rows <= 4320) or args.columns * args.rows > 7680 * 4320):
+        parser.error('invalid race canvas dimensions')
     exe, data, output = args.exe.resolve(), args.data.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     prefix = (Path(__file__).resolve().parents[1] / 'tests/local_two_player.input').read_text(encoding='ascii')
     count = args.players
     route = route_for_players(prefix, count)
-    report = {f'player_{port + 1}': replay(exe, data, output / f'p{port + 1}', route, count, port, args.columns)
+    report = {f'player_{port + 1}': replay(exe, data, output / f'p{port + 1}', route, count, port, args.columns, args.rows)
               for port in range(count)}
     (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf8')
     print(f'{count} local drivers confirmed. Each viewport published and each input drove only its own car.')

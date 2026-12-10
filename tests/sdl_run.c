@@ -75,13 +75,14 @@ static bool mix(void *context, int16_t *effects, int16_t *music)
     return game->mode != AUDIO_FAILURE;
 }
 
-static const uint32_t *compose(void *context, unsigned *columns)
+static const uint32_t *compose(void *context, unsigned *columns, unsigned *rows)
 {
     Game *game = context;
     CHECK(game->mixed == game->ticks);
     CHECK(game->mode != FIELD_LIMIT || game->ticks != 3);
     ++game->shown;
     *columns = WIDTH;
+    *rows = HEIGHT;
     return game->screen;
 }
 
@@ -111,7 +112,7 @@ static void exercise(enum Mode mode, unsigned shown, unsigned shutdowns)
     if (mode == FIELD_LIMIT) CHECK(SDL_GetTicks() - game.first_tick >= 75);
 }
 
-typedef struct { unsigned tick, columns, uploads; } Resize;
+typedef struct { unsigned tick, columns, rows, uploads; } Resize;
 
 static bool resize_tick(void *context, const XtrInputFrame *input, XtrSdlRunState *state)
 {
@@ -129,16 +130,23 @@ static bool resize_tick(void *context, const XtrInputFrame *input, XtrSdlRunStat
     return true;
 }
 
-static void resized(void *context, unsigned columns) { ((Resize *)context)->columns = columns; }
-
-static const uint32_t *resize_compose(void *context, unsigned *columns)
+static void resized(void *context, unsigned columns, unsigned rows)
 {
-    static uint32_t pixels[4096 * 256];
+    Resize *run = context;
+    run->columns = columns;
+    run->rows = rows ? rows : 256;
+}
+
+static const uint32_t *resize_compose(void *context, unsigned *columns, unsigned *rows)
+{
+    static uint32_t pixels[1731 * 768];
     Resize *run = context;
     CHECK(run->columns && run->columns <= 4096);
     *columns = run->columns;
-    if (run->tick == 2) CHECK(*columns == 944);
-    if (run->tick == 4) CHECK(*columns == 320);
+    *rows = run->rows;
+    CHECK((size_t)*columns * *rows <= sizeof pixels / sizeof *pixels);
+    if (run->tick == 2) CHECK(*columns == 1731 && *rows == 469);
+    if (run->tick == 4) CHECK(*columns == 640 && *rows == 512);
     ++run->uploads;
     return pixels;
 }
@@ -160,6 +168,12 @@ static void exercise_wide(void)
     CHECK(xtr_aspect_parse("64:1", &aspect) && xtr_aspect_columns(aspect, 100, 100) == 16384);
     CHECK(xtr_aspect_parse("65:1", &aspect) && !xtr_aspect_columns(aspect, 100, 100));
     CHECK(!xtr_aspect_parse("16:0", &aspect) && !xtr_aspect_parse("4294967296:1", &aspect));
+    fit = xtr_aspect_fit_ui(320, 256, 1365, 768);
+    CHECK(fit.width == 640 && fit.height == 512 && fit.x == 362 && fit.y == 128);
+    fit = xtr_aspect_fit_ui(320, 256, 200, 239);
+    CHECK(fit.width == 160 && fit.height == 128 && fit.x == 20 && fit.y == 55);
+    fit = xtr_aspect_fit_ui(1811, 679, 1100, 500);
+    CHECK(fit.width == 905 && fit.height == 339 && fit.source_width == 1810 && fit.source_height == 678);
     Resize resize = {0};
     const XtrSdlRunHooks hooks = {&resize, {0}, resize_tick, resize_mix, resize_compose, NULL,
                                  {XTR_ASPECT_AUTO, 0, 0}, resized};
