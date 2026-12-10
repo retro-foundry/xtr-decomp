@@ -429,7 +429,7 @@ void verify_setup(Fixture& original, Fixture& native) {
                 auto expected = original.initialize(actions[option], sample);
                 auto actual = native.initialize(actions[option], sample);
                 original.run(expected, [](u32 pc) { return pc == stop; });
-                check(run_native_frame(actual, [&](auto* f) { return xtr_setup_frame(f, native.memory); }), "Missing C Setup action");
+                check(run_native_frame(actual, [&](auto* f) { return xtr_setup_frame(f, native.memory, false); }), "Missing C Setup action");
                 actual.pc = native.runtime.pop32(actual);
                 compare_cpu(expected, actual, sample++);
                 compare_ram(original, native, prefs, 0x6d);
@@ -453,7 +453,7 @@ void verify_setup(Fixture& original, Fixture& native) {
             if (choice == 1) actual.d[0] = expected.d[0] = 0;
             if (choice == 2) actual.d[0] = expected.d[0] = 0xf52111a5;
             original.run(expected, [](u32 pc) { return pc == stop; });
-            check(run_native_frame(actual, [&](auto* f) { return xtr_setup_frame(f, native.memory); }), "Missing C Setup caption");
+            check(run_native_frame(actual, [&](auto* f) { return xtr_setup_frame(f, native.memory, false); }), "Missing C Setup caption");
             actual.pc = native.runtime.pop32(actual);
             compare_cpu(expected, actual, sample++);
             for (const u32 text : {0x876f63u, 0x876f81u, 0x876f98u})

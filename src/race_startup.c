@@ -1,5 +1,6 @@
 #include "race_startup.h"
 #include "race_car_tick.h"
+#include "race_export.h"
 #include "race_palette.h"
 #include "race_ram.h"
 #include "race_setup.h"
@@ -121,7 +122,7 @@ XtrEffectFault xtr_race_import_settings(XtrCallbackState *f, XtrEffectMemory m)
     xtr_ram_write16(m, 0x8e1520, xtr_ram_read16(m, settings + 0x3c));
     const uint32_t controls = xtr_ram_read32(m, settings + 0x3e);
     if (xtr_ram_read8(m, settings + 0x42))
-        copy_words(m, xtr_ram_read32(m, settings + 0x44), 0x8df6e8, 0x1c5);
+        copy_words(m, xtr_ram_read32(m, settings + 0x44), XTR_RACE_SCREEN_PROFILES, XTR_RACE_SCREEN_PROFILE_BYTES / 2);
     xtr_ram_write8(m, 0x8e1417, xtr_ram_read8(m, settings + 0x48));
     const uint16_t link = (xtr_ram_read8(m, settings + 0x4a) & 0x80u)
                         ? (uint16_t)(xtr_ram_read8(m, settings + 0x49) + 1u) : 0;

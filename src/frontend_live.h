@@ -27,7 +27,7 @@ typedef struct {
     XtrMenuPanels panels;
     XtrAssetFile theme_file;
     XtrMenuTheme theme;
-    bool saved;
+    bool saved, always_autosave;
 } XtrFrontendLive;
 
 void xtr_frontend_live_bind(XtrFrontendLive *);

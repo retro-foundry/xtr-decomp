@@ -92,6 +92,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('site', type=Path, help='generated CMake site directory')
     parser.add_argument('--browser', help='alternate Chromium executable')
+    parser.add_argument('--saves-only', action='store_true', help='run only the browser persistence checks')
     args = parser.parse_args()
     site = args.site.resolve()
     # Match Pages: Content-Length is compressed, whereas fetch's body
@@ -147,10 +148,15 @@ def main():
                 '--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
             ])
-            verify_menu_pixels(browser, url)
-            verify_menu_exits(browser, site, url)
+            if not args.saves_only:
+                verify_menu_pixels(browser, url)
+                verify_menu_exits(browser, site, url)
             verify_remap(browser, site, url)
-            verify(browser, site, url)
+            verify_setup_save(browser, site, url)
+            verify_display_save(browser, site, url)
+            verify_lap_save(browser, site, url)
+            if not args.saves_only:
+                verify(browser, site, url)
     finally:
         signal.shutdown()
         http.shutdown()
@@ -284,60 +290,135 @@ def verify_menu_exits(browser, site, url):
     print('Browser returned from player count, game type, and Cup and Single Race engine selection.')
 
 
-def verify_remap(browser, site, url):
-    # Enter Change Controls, select 4 BUTTON and return to 1 BUTTON. Bind
-    # Fire 1 to Accelerate and Fire 4 to Fire Weapon, then cancel another
-    # redefinition to check it doesn't replace the completed map.
+def replay_pad(page, site, name, until):
     tape = {}
-    data = Path(__file__).resolve().parents[1] / 'tests/four_button_remap.input'
+    data = Path(__file__).resolve().parents[1] / 'tests' / name
     for row in data.read_text().splitlines()[1:]:
         _, at, device, *args = row.split()
-        tape[at] = [device, int(args[1]), int(args[-1])]
-    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+        if int(at) <= until:
+            tape.setdefault(at, []).append([device, int(args[1]), int(args[-1])])
     page.add_init_script(LOADER_PROBE + PAD_FIXTURE + FAST_CLOCK + """
-        localStorage.setItem('xtr:multiplayer-tip', 'seen');
         xtrAttachPad(2, '', false);
+        Object.defineProperty(crypto, 'getRandomValues', {
+          value: array => { array[0] = 0x585452; return array; }
+        });
     """)
     input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
         const tape = {json.dumps(tape)};
         const sample = Controls.prototype.write;
-        const directions = {{4: [1, -1], 5: [1, 1], 6: [0, -1], 7: [0, 1]}};
         const buttons = {{0: 0, 8: 2, 9: 3}};
+        const held = new Uint8Array(10);
         let field = 476;
         Controls.prototype.write = function (mod) {{
-          const event = tape[++field];
-          if (event) {{
-            const [device, button, down] = event;
+          const events = tape[++field];
+          if (events) for (const [device, button, down] of events) {{
             const pad = window.xtrTestPads[2];
             if (device === 'K') {{
               window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', {{ code: 'Escape' }}));
-            }} else if (directions[button]) {{
-              const [axis, sign] = directions[button];
-              pad.axes[axis] = down * sign;
+            }} else if (button >= 4 && button <= 7) {{
+              held[button] = down;
+              pad.axes[0] = held[7] - held[6];
+              pad.axes[1] = held[5] - held[4];
             }} else pad.buttons[buttons[button]].pressed = !!down;
           }}
           sample.call(this, mod);
-          window.xtrRemap = {{ field, fs: mod.FS }};
+          window.xtrSaveTest = {{ field, fs: mod.FS, racing: mod._xtr_web_racing() }};
         }};
     """
     page.route('**/input.js', lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+
+
+def verify_remap(browser, site, url):
+    # Map two distinct face buttons, then cancel the next redefinition. Stop
+    # before leaving Change Controls, well before the manual Save action.
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    replay_pad(page, site, 'four_button_remap.input', 2846)
     page.goto(url)
     page.get_by_role('button', name='Play XTR').click()
     verify_multiplayer_tip(page)
-    page.wait_for_function('window.xtrRemap?.field >= 3180', timeout=45000)
+    page.wait_for_function('window.xtrSaveTest?.field >= 2820', timeout=45000)
     progress = page.evaluate('window.xtrProgress')
     assert progress and 0 <= progress[0] < 100 and progress == sorted(progress) and progress[-1] == 100, progress[-12:]
     print(f'Gzip-compressed game data reports progress from {progress[0]}% through {progress[-1]}%.')
-    read_bindings = "Array.from(xtrRemap.fs.readFile('/save/.controls').slice(0, 14))"
+    read_bindings = "Array.from(xtrSaveTest.fs.readFile('/save/.controls').slice(0, 14))"
     expected = [1, 3, 0, 0, 0, 2, 4, 8, 1, 0, 0, 16, 0, 0]
+    # A partially entered second map must not overwrite the first.
+    assert page.evaluate(read_bindings) == expected
+    page.wait_for_function('window.xtrSaveTest?.field >= 2848')
     assert page.evaluate(read_bindings) == expected
     page.reload()
     page.get_by_role('button', name='Play XTR').click()
-    verify_multiplayer_tip(page)
-    page.wait_for_function('window.xtrRemap?.field >= 510', timeout=30000)
+    page.wait_for_function('window.xtrSaveTest?.field >= 510', timeout=30000)
     assert page.evaluate(read_bindings) == expected
     page.close()
-    print('Change Controls binds Fire 1 to Accelerate and Fire 4 to Fire Weapon, cancels safely, and saves across reload.')
+    print('A completed four-button remap survives reload without Save or Quit. An incomplete or cancelled remap does not replace it.')
+
+
+def verify_setup_save(browser, site, url):
+    page = browser.new_page(viewport={'width': 400, 'height': 300})
+    replay_pad(page, site, 'web_setup_autosave.input', 2876)
+    page.goto(url)
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrSaveTest?.field >= 2880', timeout=45000)
+    read_setup = """() => {
+      const fs = xtrSaveTest.fs;
+      const prefs = fs.readFile('/save/.preferences');
+      const extended = fs.readFile('/save/.extendedprefs');
+      return [prefs[5], prefs[0x10] & 3, prefs[0x13], prefs[8], prefs[9], ...extended.slice(0, 3)];
+    }"""
+    settings = page.evaluate(read_setup)
+    assert settings == [7, 1, 8, 0, 1, 1, 1, 1], settings
+    page.reload()
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrSaveTest?.field >= 510', timeout=30000)
+    assert page.evaluate(read_setup) == settings
+    page.close()
+    print('Setup changes survive reload without Save or Quit. Browser autosave stays enabled.')
+
+
+def verify_display_save(browser, site, url):
+    page = browser.new_page(viewport={'width': 400, 'height': 300})
+    replay_pad(page, site, 'web_pause_autosave.input', 6348)
+    page.goto(url)
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrSaveTest?.field >= 6360', timeout=60000)
+    assert page.evaluate('xtrSaveTest.racing'), 'Race is still paused, not exited'
+    read_screen_prefs = "Array.from(xtrSaveTest.fs.readFile('/save/.scrprefs'))"
+    profiles = page.evaluate(read_screen_prefs)
+    assert len(profiles) == 1024
+    assert profiles != page.evaluate("Array.from(xtrSaveTest.fs.readFile('/game/assets/.scrprefs'))")
+    page.reload()
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrSaveTest?.field >= 510', timeout=30000)
+    assert page.evaluate(read_screen_prefs) == profiles
+    page.close()
+    print('Display settings changed in the pause menu survive reload without exiting the race.')
+
+
+def verify_lap_save(browser, site, url):
+    page = browser.new_page(viewport={'width': 400, 'height': 300})
+    replay_pad(page, site, 'floating_city_record.input', 13355)
+    page.goto(url)
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrSaveTest?.field >= 13280', timeout=120000)
+    assert not page.evaluate("xtrSaveTest.fs.analyzePath('/save/.laptimes').exists"), 'Initials not yet confirmed'
+    page.wait_for_function('window.xtrSaveTest?.field >= 13350', timeout=120000)
+    read_record = """() => {
+      const data = xtrSaveTest.fs.readFile('/save/.laptimes');
+      for (let offset = 0; offset < data.length; offset += 38) {
+        if (String.fromCharCode(...data.slice(offset, offset + 15)) === 'Floating_City_1')
+          return [String.fromCharCode(...data.slice(offset + 32, offset + 35)), data[offset + 36] * 256 + data[offset + 37]];
+      }
+      return null;
+    }"""
+    record = page.evaluate(read_record)
+    assert record == ['AAA', 2304], record
+    page.reload()
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrSaveTest?.field >= 510', timeout=30000)
+    assert page.evaluate(read_record) == record
+    page.close()
+    print('Floating City 1 finished five laps and kept the 2304-tick record after reload without Save or Quit.')
 
 
 def verify(browser, site, url):

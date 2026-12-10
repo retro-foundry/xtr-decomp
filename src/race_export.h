@@ -11,6 +11,8 @@
 extern "C" {
 #endif
 
+enum { XTR_RACE_SCREEN_PROFILES = 0x8df6e8, XTR_RACE_SCREEN_PROFILE_BYTES = 0x38a };
+
 typedef struct {
     uint32_t total, stat_a, stat_b;
     uint16_t lap_record, unfinished;

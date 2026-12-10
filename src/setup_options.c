@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum {
-    PREFS = XTR_BOOT_PREFERENCES, BANK_CHOICE = 0x876a7e, BANK_COUNT = 0x87c8b2,
+    PREFS = XTR_BOOT_PREFERENCES,
     MODULE_COUNT = XTR_CATALOG_BASE + XTR_CATALOG_MODULE_COUNT, BANK_NAMES = 0x88400c,
     MODULE_NAMES = XTR_CATALOG_BASE + XTR_CATALOG_MODULES,
     ON_OFF = 0x8773ba, YES_NO = 0x8773c4, RANDOM_MODULE = 0x876fa6,
@@ -68,12 +68,12 @@ XtrSetupChange xtr_setup_adjust(XtrMenuMemory m, XtrSetupOption option, uint16_t
         return (XtrSetupChange){before, (uint16_t)laps, XTR_SETUP_VALUE};
     }
     if (option == XTR_SETUP_BANK) {
-        const uint16_t before = word(m, BANK_CHOICE), count = word(m, BANK_COUNT);
+        const uint16_t before = word(m, XTR_SETUP_SOUND_BANK), count = word(m, XTR_SETUP_SOUND_BANK_COUNT);
         int32_t bank = signed_word((uint16_t)(before + step));
         if (bank < 0) bank = 0;
         const bool above = bank >= count;
         if (above) bank = (int32_t)count - 1;
-        write_word(m, BANK_CHOICE, (uint16_t)bank);
+        write_word(m, XTR_SETUP_SOUND_BANK, (uint16_t)bank);
         return (XtrSetupChange){before, (uint16_t)bank, above ? XTR_SETUP_HIGH_LIMIT : XTR_SETUP_VALUE};
     }
     const uint16_t before = word(m, MODULE_CHOICE), count = word(m, MODULE_COUNT);
@@ -104,7 +104,7 @@ uint32_t xtr_setup_caption(XtrMenuMemory m, XtrSetupOption option)
         *at(m, LAPS_TEXT + 1, 1) = (uint8_t)(word(m, LAPS) + '0');
         return LAPS_TEXT;
     case XTR_SETUP_BANK:
-        caption(m, BANK_TEXT, BANK_NAMES + 32 * (uint32_t)word(m, BANK_CHOICE));
+        caption(m, BANK_TEXT, BANK_NAMES + 32 * (uint32_t)word(m, XTR_SETUP_SOUND_BANK));
         return BANK_TEXT;
     case XTR_SETUP_MODULE: {
         const uint16_t value = word(m, MODULE_CHOICE);
@@ -148,7 +148,7 @@ static void caption_frame(XtrCallbackState *f, XtrMenuMemory m, XtrSetupOption o
     else xtr_callback_test(f, 32, f->d[0]);
 }
 
-bool xtr_setup_frame(XtrCallbackState *f, XtrMenuMemory m)
+bool xtr_setup_frame(XtrCallbackState *f, XtrMenuMemory m, bool always_autosave)
 {
     static const struct { uint32_t change, caption; } rows[XTR_SETUP_OPTIONS] = {
         [XTR_SETUP_LAPS] = {0x86eaca, 0x86ebf6}, [XTR_SETUP_EFFECTS] = {0x86eaf6, 0x86ec14},
@@ -159,10 +159,22 @@ bool xtr_setup_frame(XtrCallbackState *f, XtrMenuMemory m)
     };
     if (f->pc < rows[0].change || f->pc > rows[XTR_SETUP_OPTIONS - 1].caption) return false;
     for (unsigned i = 0; i < XTR_SETUP_OPTIONS; ++i) {
-        if (f->pc == rows[i].change) { adjust_frame(f, m, (XtrSetupOption)i); return true; }
+        if (f->pc == rows[i].change) {
+            if (always_autosave && (i == XTR_SETUP_AUTOSAVE_TIMES || i == XTR_SETUP_AUTOSAVE_SETUP)) {
+                f->a[0] = PREFS;
+                f->z = false;
+            } else adjust_frame(f, m, (XtrSetupOption)i);
+            return true;
+        }
         if (f->pc == rows[i].caption) { caption_frame(f, m, (XtrSetupOption)i); return true; }
     }
     return false;
+}
+
+void xtr_setup_enable_autosave(XtrMenuMemory m)
+{
+    *at(m, SAVE_TIMES, 1) = 1;
+    *at(m, SAVE_SETUP, 1) = 1;
 }
 
 static bool save_display(XtrMenuMemory m, XtrSetupWrite write, void *context)

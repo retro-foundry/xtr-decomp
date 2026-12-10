@@ -39,8 +39,8 @@ bool xtr_publish_race_results(XtrEffectMemory m, unsigned *deferred)
     const uint32_t settings = xtr_ram_read32(m, 0x8e1f60);
     xtr_ram_write8(m, settings + 0x42, 0xff);
     const uint32_t snapshot = xtr_ram_read32(m, settings + 0x44);
-    for (unsigned offset = 0; offset < 0x38a; offset += 2)
-        xtr_ram_write16(m, snapshot + offset, xtr_ram_read16(m, 0x8df6e8 + offset));
+    for (unsigned offset = 0; offset < XTR_RACE_SCREEN_PROFILE_BYTES; offset += 2)
+        xtr_ram_write16(m, snapshot + offset, xtr_ram_read16(m, XTR_RACE_SCREEN_PROFILES + offset));
 
     const uint32_t roster = xtr_ram_read32(m, settings + 0x50);
     const uint32_t grid = xtr_ram_read32(m, settings + 0x58);

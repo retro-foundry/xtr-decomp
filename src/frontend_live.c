@@ -271,7 +271,8 @@ bool xtr_frontend_live_shutdown(XtrFrontendLive *h)
     XtrMenuMemory m = h->draw.memory;
     if (h->draw.editor->binding)
         xtr_editor_cancel(h->draw.editor, m.span(m.context, XTR_BOOT_INPUT_MAP, XTR_CONTROL_BYTES * XTR_CONTROL_SLOTS));
-    xtr_autosave_setup(h->draw.memory, write_setup, h);
+    // The web frontend has already saved changes as they were committed.
+    if (!h->always_autosave) xtr_autosave_setup(h->draw.memory, write_setup, h);
     xtr_menu_theme_release(&h->theme);
     return true;
 }
@@ -644,6 +645,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
         break;
     case 0x86d96a:
         xtr_default_preferences(m, entropy, h);
+        if (h->always_autosave) xtr_setup_enable_autosave(m);
         f->a[0] = XTR_BOOT_PREFERENCES;
         xtr_callback_test(f, 32, 0x877f22);
         break;
@@ -688,7 +690,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     case 0x870d8c: // Track preview title frame.
         break;
     default:
-        if (!xtr_setup_frame(f, m)) {
+        if (!xtr_setup_frame(f, m, h->always_autosave)) {
             XtrFrontServiceFault fault;
             const bool handled = xtr_front_service_call(h->services, f, &fault);
             require_service(h, fault);

@@ -32,9 +32,9 @@ Select **2 Players** in XTR and start a race. The host runs both
 split-screen views and the guest controls Player 2 over WebRTC. The
 guest does not download the game bundle. Keep the host tab visible.
 
-Use **Save Setup + Lap Times** in the game's main menu to save settings,
-controls and records immediately. Browser saves stay in IndexedDB on
-the current site. Desktop saves are separate, under
+The browser automatically saves setup changes, completed control remaps,
+and new lap records when you confirm your initials. Saves stay in IndexedDB
+on the current site and survive reloading the page. Desktop saves are separate, under
 `%APPDATA%\Retro Foundry\XTR` on Windows.
 
 ## Browser build

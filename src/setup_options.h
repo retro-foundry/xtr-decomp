@@ -22,9 +22,12 @@ typedef struct {
 
 typedef bool (*XtrSetupWrite)(void *context, const char *name, const uint8_t *bytes, uint32_t size);
 
+enum { XTR_SETUP_SOUND_BANK = 0x876a7e, XTR_SETUP_SOUND_BANK_COUNT = 0x87c8b2 };
+
 XtrSetupChange xtr_setup_adjust(XtrMenuMemory, XtrSetupOption, uint16_t adjustment);
 uint32_t xtr_setup_caption(XtrMenuMemory, XtrSetupOption);
-bool xtr_setup_frame(XtrCallbackState *, XtrMenuMemory);
+bool xtr_setup_frame(XtrCallbackState *, XtrMenuMemory, bool always_autosave);
+void xtr_setup_enable_autosave(XtrMenuMemory);
 bool xtr_save_setup(XtrMenuMemory, XtrSetupWrite, void *context);
 bool xtr_autosave_setup(XtrMenuMemory, XtrSetupWrite, void *context);
 
