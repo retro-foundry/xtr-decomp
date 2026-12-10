@@ -66,6 +66,7 @@ public:
         if (std::getenv("XTR_TEST_RENDER_TRACE")) trace |= XTR_GAME_TRACE_RENDER;
         if (std::getenv("XTR_TEST_STANDINGS_TRACE")) trace |= XTR_GAME_TRACE_STANDINGS;
         trace_items_ = std::getenv("XTR_TEST_ITEMS") != nullptr;
+        trace_season_ = std::getenv("XTR_TEST_SEASON_TRACE") != nullptr;
         XtrGameError error{};
         game_.reset(xtr_game_open(&paths, 0x585452u, trace, &error));
         if (!game_) {
@@ -244,6 +245,15 @@ public:
                         race_word(player + 0x2c), race_word(player + 0x20),
                         race_word(player + 0x22), race_word(player + 0x64),
                         game_->racing ? race_word(0x903558) + 1 : 0);
+        if (trace_season_)
+            std::printf(",\"scene\":%u,\"lap_limit\":%d,\"season_leg\":%u,\"season_cup\":%u,"
+                        "\"season_round\":%u,\"final_standings\":%u,\"results_page\":%u,"
+                        "\"season_points\":%u,\"season_cash\":%u,\"checkpoint\":%d,\"player_speed\":%d",
+                        unsigned(xtr_frontend_art_scene(game_->art)), race_word(0x8e1522),
+                        unsigned(peek16(XTR_SEASON_LEG)), unsigned(peek16(XTR_SEASON_CUP)),
+                        unsigned(peek16(XTR_SEASON_ROUND)), unsigned(peek8(XTR_SEASON_FINAL_STANDINGS) != 0),
+                        unsigned(game_->front.panels.result_page), unsigned(peek16(XTR_SEASON_ROSTER + 6)),
+                        peek32(XTR_SEASON_ROSTER + 8), race_word(player + 0xae), race_word(player + 0x64));
         if (game_->frame.pc == 0x87156e) {
             const auto driver = peek32(XTR_GARAGE_DRIVER);
             std::printf(",\"garage_seat\":%u,\"garage_cash\":%u,\"garage_points\":%u,\"garage_option\":%u,"
@@ -562,6 +572,7 @@ private:
     static constexpr u32 module_choice = menu_preferences + 0x12;
     std::unique_ptr<XtrGame, decltype(&xtr_game_close)> game_{nullptr, xtr_game_close};
     bool trace_items_ = false;
+    bool trace_season_ = false;
 };
 
 std::array<char, 3> screen_rgb(u32 colour) {
@@ -599,7 +610,7 @@ unsigned number(const char* value) {
     const std::string_view text(value);
     unsigned result{};
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), result);
-    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || result > 50000)
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || result > 500000)
         throw std::runtime_error("Invalid FrontEnd playback field");
     return result;
 }

@@ -1,4 +1,5 @@
 #include "race_sprite_art.h"
+#include "track_chunks.h"
 
 static uint8_t byte(XtrSpriteArtReader m, uint32_t at)
 {
@@ -78,6 +79,33 @@ static void read_car_art(XtrSpriteArtReader m, XtrSpriteArtBanks banks, uint32_t
     out->status = XTR_ART_DRAW;
 }
 
+static uint32_t course_variant_size(XtrSpriteArtReader m, uint32_t course, uint32_t art)
+{
+    if (!course || !art) return 0;
+    for (unsigned i = 0; i < XTR_COURSE_OBJECT_SLOTS; ++i)
+        if (longword(m, course + XTR_COURSE_VARIANTS + 4u * i) == art)
+            return longword(m, course + XTR_COURSE_VARIANT_SIZES + 4u * i);
+    return 0;
+}
+
+static bool choose_variant_frame(XtrSpriteArtReader m, XtrSpriteArt *out, uint32_t art, uint32_t bytes)
+{
+    /* Some OBJX assets, including data_1's caphit.obj, are ordinary
+     * eight-byte shape headers and frame tables. The original break
+     * callback can send them to the inline sprite reader as kind 5. */
+    if (bytes < 16) return false;
+    const uint16_t count = word(m, art), frame = word(m, art + 2);
+    const uint32_t header = 8u + 8u * count;
+    if (frame >= count || header > bytes) return false;
+    const uint32_t desc = art + 8u + 8u * frame;
+    const uint32_t offset = longword(m, desc + 4);
+    const uint16_t width = word(m, desc), height = word(m, desc + 2);
+    if (!width || !height || offset < header || offset > bytes || (uint32_t)width * height > bytes - offset)
+        return false;
+    choose_frame(m, out, art, desc);
+    return true;
+}
+
 static void read_object_art(XtrSpriteArtReader m, XtrSpriteArtBanks banks, uint32_t object,
                             uint16_t kind, XtrSpriteArt *out)
 {
@@ -122,6 +150,15 @@ static void read_object_art(XtrSpriteArtReader m, XtrSpriteArtBanks banks, uint3
         out->pose.width = word(m, graphic);
         out->pose.height = word(m, graphic + 2);
         out->pixels = graphic + 4;
+        /* Keep the original inline OBJX route for its real sprites.
+         * A height of zero cannot describe a drawable inline frame. */
+        if (kind == 5 && !out->pose.height) {
+            const uint32_t bytes = course_variant_size(m, banks.course, graphic);
+            if (bytes && !choose_variant_frame(m, out, graphic, bytes)) {
+                out->status = XTR_ART_INVALID_FRAME;
+                return;
+            }
+        }
     }
     const uint16_t active = word(m, object + 2);
     if (active && !(active & 0x8000u))

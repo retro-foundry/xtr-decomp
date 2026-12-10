@@ -17,7 +17,7 @@ enum {
     DRAWING_BANK = 0x902344, VIEW_CURSOR = 0x8e1510, VIEW_STRIDE = 0x8e1514, ACTIVE_VIEW = 0x8e141e,
     LINK_ORDER = 0x8e1416, LINK_FIRST_COUNT = 0x8e1418, LOCAL_VIEWS = 0x8e141c, LAST_VIEW = 0x8e14d4,
     ACTIVE_CAMERA = 0x8e14d6, ROAD_ROWS = 0x8e14da, SKY_ROWS = 0x8e14dc, DIRTY_BOTTOM = 0x8e14e2,
-    PANORAMA_PIXELS = 0x8e1fc6, COLUMN_STEPS = 0x911a7a, ROAD_TILE_TABLE = 0x8e1fa6, ROW_DEPTHS = 0x8e4170,
+    ACTIVE_COURSE = 0x8e1fa2, PANORAMA_PIXELS = 0x8e1fc6, COLUMN_STEPS = 0x911a7a, ROAD_TILE_TABLE = 0x8e1fa6, ROW_DEPTHS = 0x8e4170,
     EFFECT_LIST = 0x902352, EFFECT_LAST = 0x9047e8, PRIMARY_OBJECTS = 0x9047ea, PRIMARY_LAST = 0x9047e4,
     TRANSIENT_OBJECTS = 0x9047ee, TRANSIENT_LAST = 0x9047e6, OWNED_MODE = 0x8dfa70, OWNED_LISTS = 0x9032d4,
     MARKER_FIRST = 0x911a7e, MARKER_SECOND = 0x911a82, MARKER_OWNER = 0x911a86, LEGACY_DISPLAY = 0xdff000,
@@ -291,6 +291,7 @@ static const char *draw_scene(const Scene *s, XtrRenderStats *stats, uint32_t ds
     const XtrSpriteArtBanks banks = {
         0x8e5e7c, 0x8e157a, xtr_ram_read32(m, 0x8e1546), 0x90ceda,
         m.decay_sprite_bank, camera, camera == EXTRA_CAR, (xtr_ram_read8(m, 0x8e14c1) & 1u) != 0,
+        xtr_ram_read32(m, ACTIVE_COURSE),
     };
     const uint32_t table = xtr_ram_read32(m, COLUMN_STEPS);
     const uint16_t previous = view.dirty_bottom;
@@ -314,12 +315,18 @@ static const char *draw_scene(const Scene *s, XtrRenderStats *stats, uint32_t ds
         const uint8_t *columns = span(m, table + (uint32_t)x * 4u, draw.columns * 4u);
         const XtrSpriteResult result = xtr_draw_sprite(draw, output, target_size, texture, columns);
         if (result != XTR_SPRITE_OK) {
-            if (stats)
+            if (stats) {
+                const uint32_t object = s->renderer->scene[i].object;
+                fprintf(stderr, "Sprite object $%08x words %04x %04x %04x %04x data %08x %08x pixels $%08x\n",
+                        object, xtr_ram_read16(m, object), xtr_ram_read16(m, object + 2),
+                        xtr_ram_read16(m, object + 4), xtr_ram_read16(m, object + 6),
+                        xtr_ram_read32(m, object + 8), xtr_ram_read32(m, object + 12), sprite.pixels);
                 fprintf(stderr, "Sprite %u room %ux%u source %ux%u draw %ux%u dest %x x %x+%x y %x+%x carry %d mirror %d\n",
                         (unsigned)result, (unsigned)view.width, (unsigned)view.height,
                         (unsigned)draw.source_width, (unsigned)draw.source_height, (unsigned)draw.columns,
                         (unsigned)draw.rows, draw.before_first_pixel, draw.column_phase, draw.column_step,
                         draw.row_phase, draw.row_step, draw.row_carry, draw.mirror);
+            }
             return "XTR projected sprite exceeds its draw bounds";
         }
         if (stats) {

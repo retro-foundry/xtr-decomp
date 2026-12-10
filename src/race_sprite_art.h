@@ -19,6 +19,7 @@ typedef struct {
     uint32_t bearing_frames, car_styles, finish_frames, effect_library, external_graphics;
     uint32_t camera;
     bool extra_view, blink_phase;
+    uint32_t course;
 } XtrSpriteArtBanks;
 
 typedef enum { XTR_ART_SKIP, XTR_ART_DRAW, XTR_ART_INVALID_FRAME } XtrSpriteArtStatus;

@@ -52,7 +52,7 @@ static void expect(bool pass, const char *what)
 int main(void)
 {
     const XtrSpriteArtReader m = {ram, get_byte, get_word, get_long};
-    XtrSpriteArtBanks banks = {0x300, 0x700, 0x500, 0x900, 0x1000, 0x200, false, true};
+    XtrSpriteArtBanks banks = {0x300, 0x700, 0x500, 0x900, 0x1000, 0x200, false, true, 0x1200};
     const XtrSceneEntry entry = {0x100, {55, 10}};
     word_at(0x100, 0xb68e);
     word_at(0x102, 1);
@@ -116,6 +116,26 @@ int main(void)
     got = xtr_race_sprite_art(m, banks, entry);
     expect(got.status == XTR_ART_DRAW && got.pose.width == 11 && got.pose.height == 12 &&
            got.pixels == 0x1034, "external graphic pool");
+    /* data_1's caphit.obj: the kind-5 debris uses this 637-byte OBJX
+     * variant. Its first word is a frame count, not sprite width. */
+    word_at(0x100, 5);
+    word_at(0x10e, 1);
+    long_at(0x12e2, 0xb00);
+    long_at(0x13b2, 637);
+    word_at(0xb00, 1);
+    word_at(0xb02, 0);
+    descriptor(0xb08, 23, 27, 16);
+    got = xtr_race_sprite_art(m, banks, entry);
+    expect(got.status == XTR_ART_DRAW && got.pose.width == 23 && got.pose.height == 27 &&
+           got.pixels == 0xb10, "OBJX debris frame table");
+    long_at(0x13b2, 636);
+    expect(xtr_race_sprite_art(m, banks, entry).status == XTR_ART_INVALID_FRAME, "truncated OBJX pixels");
+    word_at(0xb00, 21);
+    word_at(0xb02, 23);
+    got = xtr_race_sprite_art(m, banks, entry);
+    expect(got.status == XTR_ART_DRAW && got.pose.width == 21 && got.pose.height == 23 &&
+           got.pixels == 0xb04, "inline OBJX debris");
+
     word_at(0x100, 27);
     expect(xtr_race_sprite_art(m, banks, entry).status == XTR_ART_INVALID_FRAME, "frame range");
     word_at(0x102, 0);

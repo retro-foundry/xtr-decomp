@@ -85,9 +85,10 @@ trophy and menu return, several Single Race courses and lap-record saves.
 The Single Race picker wraps in both directions, and the original launch
 boost, race sound effects, and the original title, menu and race music are present.
 Choose a race soundtrack under Set-up Options → Module. Higher engine classes have
-startup checks. Both Season Race choices start and drive. Silltunna
-Grandprix also finishes its first race and starts the second through the
-results and upgrade screens. The Save button persists Setup and lap
+startup checks. Silltunna and Maniac Grandprix have both been replayed
+through all 12 regular races, the garage screens and final standings.
+The Maniac replay also bought championship points in the garage.
+The Save button persists Setup and lap
 records, and the two autosave options apply independently on exit.
 Change Controls can rebind the five driving actions. Use Enter to
 confirm Redefine Controls when changing to keyboard input.
@@ -97,6 +98,6 @@ The default local assignments use the first two gamepads and then the
 keyboard bindings listed in Change Controls.
 Two-player Death Match is replay-tested through arena selection,
 driving, quitting to scores, and starting another match.
-Complete seasons, other cups and modes are not yet fully qualified.
+Season bonus rounds, the remaining Cups and some other routes are not yet fully qualified.
 The original Amiga serial link-up is outside the port's scope. Local
 split-screen does not use it.
