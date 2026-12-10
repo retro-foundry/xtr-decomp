@@ -37,7 +37,7 @@ FAST_CLOCK = """
     const raf = window.requestAnimationFrame.bind(window);
     let clock = 0;
     window.requestAnimationFrame = callback => raf(() => {
-      clock += window.xtrFast ? 80 : 16.667;
+      clock += window.xtrFast ? (window.xtrOneField ? 20 : 80) : 16.667;
       callback(clock);
     });
 """
@@ -225,7 +225,7 @@ def verify(browser, site, url):
         const tape = {json.dumps(tape)};
         const sample = Controls.prototype.write;
         let field = 476;
-        window.xtrProbe = {{ ports: [0, 0], seenRemote: 0, field }};
+        window.xtrProbe = {{ ports: [0, 0], seenRemote: 0, raceUploads: [], field }};
         Controls.prototype.write = function (mod) {{
           if (tape[++field]) {{
             const [port, bit, down] = tape[field];
@@ -234,6 +234,9 @@ def verify(browser, site, url):
             else pad.buttons[port === 1 ? 3 : 0].pressed = !!down;
           }}
           sample.call(this, mod);
+          // Do not let catch-up tick batches hide a short, wrongly sized
+          // race frame at the transition out of the course picker.
+          window.xtrOneField = field >= 2970 && field <= 3130;
           window.xtrProbe.mod = mod;
           window.xtrProbe.field = field;
           window.xtrProbe.racing = !!mod._xtr_web_racing();
@@ -244,6 +247,21 @@ def verify(browser, site, url):
         }};
     """
     host.route('**/input.js', lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+    display_probe = (site / 'display.js').read_text(encoding='utf8').replace(
+        'export function openDisplay(', 'function openActualDisplay(', 1) + """
+        export function openDisplay(canvas) {
+          const draw = openActualDisplay(canvas);
+          return (heap, pixels, width, height, pitch, outWidth, outHeight) => {
+            const probe = window.xtrProbe;
+            if (probe?.mod) {
+              if (!probe.mod._xtr_web_racing()) probe.menuUpload = [width, height, outWidth, outHeight];
+              else if (probe.raceUploads.length < 12) probe.raceUploads.push([width, height, outWidth, outHeight]);
+            }
+            draw(heap, pixels, width, height, pitch, outWidth, outHeight);
+          };
+        }
+    """
+    host.route('**/display.js', lambda route: route.fulfill(body=display_probe, content_type='text/javascript'))
     errors = []
     host.on('pageerror', lambda error: errors.append(str(error)))
     host.goto(url)
@@ -257,6 +275,11 @@ def verify(browser, site, url):
     host.wait_for_function('window.xtrProbe?.field > 800', timeout=30000)
     assert host.locator('#screen').evaluate('canvas => canvas.toDataURL().length') > 10000
     host.wait_for_function('window.xtrProbe?.racing', timeout=45000)
+    host.wait_for_function('window.xtrProbe.raceUploads.length === 12')
+    assert host.evaluate('window.xtrProbe.menuUpload') == [320, 256, 675, 540]
+    uploads = host.evaluate('window.xtrProbe.raceUploads')
+    assert uploads == [[960, 540, 960, 540]] * 12, uploads
+    print('Menu retains 5:4, and the race renders at 960×540 from its first frame.')
     host.wait_for_function('window.xtrProbe.field >= 3540')
     host.evaluate('window.xtrFast = false')
     host.wait_for_function('document.querySelector("canvas").width === 960')

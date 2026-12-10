@@ -180,25 +180,34 @@ function errorText(message) {
   return mod?.UTF8ToString(mod._xtr_web_error()) || message;
 }
 
+function pixelDensity(width, height) {
+  return Math.min(devicePixelRatio, 1920 / width, 1080 / height);
+}
+
 function layout(racing) {
-  const w = display.clientWidth;
-  const h = display.clientHeight;
-  const aspect = racing ? Math.max(320 / 256, w / Math.max(h, 1)) : 320 / 256;
-  const cssWidth = Math.max(1, Math.min(w, Math.round(h * aspect)));
-  const cssHeight = Math.max(1, Math.min(h, Math.round(w / aspect)));
-  const density = Math.min(devicePixelRatio, 1920 / cssWidth, 1080 / cssHeight);
-  outputWidth = Math.max(1, Math.round(cssWidth * density));
-  outputHeight = Math.max(1, Math.round(cssHeight * density));
-  canvas.style.width = cssWidth + 'px';
-  canvas.style.height = cssHeight + 'px';
-  const scale = Math.max(1, 320 / outputWidth, 256 / outputHeight);
-  const columns = Math.round(outputWidth * scale);
-  const rows = Math.round(outputHeight * scale);
+  const viewportWidth = Math.max(1, display.clientWidth);
+  const viewportHeight = Math.max(1, display.clientHeight);
+  const cssHeight = Math.max(1, Math.min(viewportHeight, Math.round(viewportWidth * 256 / 320)));
+  const raceDensity = pixelDensity(viewportWidth, cssHeight);
+  const raceOutputWidth = Math.max(1, Math.round(viewportWidth * raceDensity));
+  const raceOutputHeight = Math.max(1, Math.round(cssHeight * raceDensity));
+
+  // Prepare the race canvas before the menu tick that starts the race.
+  // Otherwise that tick paints the first race frame at the menu width.
+  const scale = Math.max(1, 320 / raceOutputWidth, 256 / raceOutputHeight);
+  const columns = Math.round(raceOutputWidth * scale);
+  const rows = Math.round(raceOutputHeight * scale);
   if (columns !== raceWidth || rows !== raceHeight) {
     if (!mod._xtr_web_resize(columns, rows)) throw new Error(errorText('Cannot resize XTR.'));
     raceWidth = columns;
     raceHeight = rows;
   }
+  const cssWidth = racing ? viewportWidth : Math.min(viewportWidth, Math.round(viewportHeight * 320 / 256));
+  const density = racing ? raceDensity : pixelDensity(cssWidth, cssHeight);
+  outputWidth = Math.max(1, Math.round(cssWidth * density));
+  outputHeight = Math.max(1, Math.round(cssHeight * density));
+  canvas.style.width = cssWidth + 'px';
+  canvas.style.height = cssHeight + 'px';
 }
 
 function frame(now) {
