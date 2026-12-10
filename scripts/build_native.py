@@ -48,7 +48,7 @@ def build_race_rules_oracle(arecomp, build, contract):
               (0x915210, 0x9152a4),
               (0x915646, 0x9161e2), (0x916246, 0x9162d8), (0x9168ea, 0x916b24), (0x916c24, 0x916cd4),
               (0x91633e, 0x9166e8), (0x9166f4, 0x916704), (0x916eb6, 0x916ecc),
-              (0x916ef6, 0x91705a), (0x9170f6, 0x917294),
+              (0x916ef6, 0x91705a), (0x9170f6, 0x917294), (0x917294, 0x91758a),
               (0x917a04, 0x917b24), (0x917b48, 0x917d82), (0x917d8e, 0x918122),
               (0x9184b6, 0x9186b8), (0x9187d0, 0x918918), (0x918ac8, 0x918ba0), (0x919a3e, 0x919ace),
               (0x919d54, 0x919e76), (0x919e76, 0x919e9e), (0x91a91a, 0x91ab64), (0x91ad0a, 0x91ae02), (0x91af10, 0x91b082),
@@ -66,8 +66,10 @@ def build_race_rules_oracle(arecomp, build, contract):
     player_menu = {0x86e6a4, 0x86e6b6, 0x86e6b8, 0x86e6ca, 0x86e6cc}
     arena_menu = {0x86f022, 0x86f04a, 0x86f09e, 0x873a04, 0x873fa2, 0x873fb0, 0x919e0a}
     competition_menu = {0x86eee0, 0x86ef70, 0x86efb0, 0x86eff0, 0x86f31a, 0x86f394, 0x86f3c6}
+    camera = {0x917296, 0x91733e, 0x9173de, 0x917410, 0x91743c, 0x91746e, 0x9174a0, 0x917510}
     entries = sorted({pc for pc in code['entry_points'] if in_lifts(pc, ranges)} | player_menu | arena_menu
-                     | setup_actions | post_race | competition_menu | {0x86dd66, 0x86dd88, 0x870d16, 0x873c68, 0x912816})
+                     | setup_actions | post_race | competition_menu | camera
+                     | {0x86dd66, 0x86dd88, 0x870d16, 0x873c68, 0x912816})
     manifest = contract / 'race-rules-oracle.toml'
     manifest.write_text(select_code(source, entries, ranges), encoding='utf8', newline='\n')
     fragment = build / 'race-rules-oracle'

@@ -1,4 +1,5 @@
 #include "race_ui_step.h"
+#include "race_extra_view.h"
 #include "race_hud.h"
 #include "race_ram.h"
 
@@ -23,12 +24,42 @@ static void read_key(XtrCallbackState *f, XtrEffectMemory m, uint16_t joystick, 
     else return_to_caller(f, m);
 }
 
-static XtrEffectFault change_option(XtrCallbackState *f, XtrEffectMemory m)
+static bool camera_option(uint32_t entry)
 {
+    switch (entry) {
+    case XTR_CAMERA_RESET: case XTR_CAMERA_CYCLE:
+    case XTR_CAMERA_ROTATE_LEFT: case XTR_CAMERA_ROTATE_RIGHT:
+    case XTR_CAMERA_ZOOM_IN: case XTR_CAMERA_ZOOM_OUT:
+    case XTR_CAMERA_PREVIOUS: case XTR_CAMERA_NEXT: return true;
+    default: return false;
+    }
+}
+
+static XtrEffectFault change_camera(XtrCallbackState *f, const XtrDisplayConfig *display, uint32_t entry)
+{
+    const XtrEffectMemory m = display->memory;
+    const XtrCameraChange change = xtr_change_extra_view(m, (XtrCameraOption)entry, xtr_ram_read16(m, 0x912c16) != 0);
+    if (change == XTR_CAMERA_BAD_SOURCE) return (XtrEffectFault){"invalid XTR camera driver order", entry};
+    if (change != XTR_CAMERA_UNCHANGED && xtr_extra_view_enabled(m)) {
+        XtrExtraView view;
+        if (!xtr_update_extra_view(m, &view)) return (XtrEffectFault){"invalid XTR pause camera points", entry};
+    }
+    if (change == XTR_CAMERA_RELAYOUT) {
+        xtr_ram_write32(m, 0x8e146a, xtr_ram_read32(m, 0x8dce92));
+        return xtr_display_refresh(f, display);
+    }
+    return_to_caller(f, m);
+    return (XtrEffectFault){0};
+}
+
+static XtrEffectFault change_option(XtrCallbackState *f, const XtrDisplayConfig *display)
+{
+    const XtrEffectMemory m = display->memory;
     const uint32_t table = f->pc == XTR_UI_OPTION_LEFT ? XTR_PAUSE_LEFT :
                            f->pc == XTR_UI_OPTION_RIGHT ? XTR_PAUSE_RIGHT : XTR_PAUSE_FIRE;
     uint16_t row;
     const uint32_t handler = xtr_pause_option(m, table, &row);
+    if (camera_option(handler)) return change_camera(f, display, handler);
     if (handler == XTR_PAUSE_TOGGLE || handler == XTR_PAUSE_EXIT) {
         xtr_callback_word(&f->d[0], row);
         f->a[0] = handler;
@@ -99,6 +130,7 @@ bool xtr_race_update_best_lap(XtrCallbackState *f, XtrEffectMemory m)
 XtrEffectFault xtr_race_ui_step(XtrCallbackState *f, const XtrDisplayConfig *display, uint16_t stick, bool fire)
 {
     const XtrEffectMemory m = display->memory;
+    if (camera_option(f->pc)) return change_camera(f, display, f->pc);
     switch (f->pc) {
     case XTR_UI_PAUSE_STICK:
         f->d[0] = xtr_pause_stick(stick);
@@ -112,7 +144,7 @@ XtrEffectFault xtr_race_ui_step(XtrCallbackState *f, const XtrDisplayConfig *dis
         xtr_select_pause_row(m, f->pc == XTR_UI_ROW_UP ? -1 : 1);
         break;
     case XTR_UI_OPTION_LEFT: case XTR_UI_OPTION_RIGHT: case XTR_UI_OPTION_FIRE:
-        return change_option(f, m);
+        return change_option(f, display);
     case XTR_PAUSE_PREVIOUS: case XTR_PAUSE_NEXT:
         xtr_change_pause_option(m, f->pc);
         break;

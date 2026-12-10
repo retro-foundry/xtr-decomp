@@ -193,6 +193,14 @@ void check_sdl_keyboard(Fixture& native) {
         check(native.ram.read8(keys + i) == 0, "An unheld slot retained a stale key");
     check(native.ram.read8(keys - 1) == 0xa9 && native.ram.read8(keys + 6) == 0xc8,
           "The SDL input sample touched a neighboring Race latch");
+    for (const unsigned raw : {0x50, 0x51, 0x52}) {
+        held[raw] = 1;
+        xtr_publish_race_keyboard(native.memory, held.data(), held.size(), false);
+        check(native.ram.read8(keys - 2) == raw, "SDL camera shortcut did not reach the original Race command");
+        xtr_publish_race_keyboard(native.memory, held.data(), held.size(), true);
+        check(native.ram.read8(keys - 2) == 0x45, "SDL camera shortcut swallowed Escape");
+        held[raw] = 0;
+    }
 }
 }
 

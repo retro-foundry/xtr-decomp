@@ -248,6 +248,23 @@ Use `scripts/verify_lift_replay.py --help` to rerun the field comparison
 with a pre-lift executable and the same project tape. Keep verification
 output under the ignored native build directory.
 
+## Extra camera controls
+
+The original handlers at `$917296..$917588` now drive the existing C
+extra-view renderer. The Camera Options page reads the original titles.
+Fixed mode follows the car with adjustable pan and zoom. Tracking uses
+the course's camera points. Selecting a different car uses race position,
+with wrap at either end of the standings. A four-player layout does not
+allocate an extra view.
+
+The original-routine oracle matched 1,792 control states up to the
+camera update, relayout or return boundary. The SDL adapter sizes and
+refreshes the native drawing banks, including every active dirty-row
+record when the layout changes. Live replays checked enabling and
+disabling the camera before and after green, target changes, continued
+driving, and two-, three- and four-player layouts. The normal Tortoise
+Cup still published 13,222 frames with the same 14 retained artifacts.
+
 ## In-race HUD
 
 `src/race_hud.c` replaces the complete HUD update rooted at `$91ddf2`.

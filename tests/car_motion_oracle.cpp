@@ -692,6 +692,66 @@ void check_camera_start(Fixture& original, Fixture& native) {
         }
     std::printf("%u opening camera setups matched across all local layouts\n", cases);
 }
+
+void check_camera_options(Fixture& original, Fixture& native) {
+    constexpr u32 done = 0x17000, update = 0x917120, layout = 0x91ae64, text = 0x91da14;
+    constexpr u32 order = 0x8e1efa, edge_state = 0x912c16, dirty = 0x8e1476;
+    constexpr u32 tall = 0x8e1432, step_y = 0x8e1426;
+    constexpr std::array options{XTR_CAMERA_CYCLE, XTR_CAMERA_RESET, XTR_CAMERA_ROTATE_LEFT,
+                                XTR_CAMERA_ROTATE_RIGHT, XTR_CAMERA_ZOOM_IN, XTR_CAMERA_ZOOM_OUT,
+                                XTR_CAMERA_PREVIOUS, XTR_CAMERA_NEXT};
+    original.ram.add_ram(0xdff000, 0x1000, RegionKind::Fast);
+    unsigned cases = 0, relayouts = 0, updates = 0;
+    for (const auto option : options)
+        for (const u16 local : {1, 4})
+            for (const u16 enabled : {0, 1})
+                for (const u16 mode : {0xffff, 2})
+                    for (const u16 points : {3, 6})
+                        for (const bool edge : {false, true})
+                            for (unsigned sample = 0; sample < 7; ++sample) {
+                                constexpr int pan[]{-21, -20, -18, 0, 249, 250, 252};
+                                constexpr int yaw[]{-712, -8, 0, 360, -512, -256, 0};
+                                auto expected = original.initialize(option, cases);
+                                expected.a[6] = 0xdff000;
+                                for (auto* f : {&original, &native}) {
+                                    auto& ram = f->ram;
+                                    initialize_extra(*f, sample, mode, 1, 0);
+                                    ram.write16(XTR_EXTRA_VIEW_CONFIG, enabled);
+                                    ram.write16(XTR_EXTRA_VIEW_CONFIG + 8, static_cast<u16>(pan[sample]));
+                                    ram.write16(XTR_EXTRA_VIEW_CONFIG + 10, static_cast<u16>(pan[sample] * 8));
+                                    ram.write16(XTR_EXTRA_VIEW_CONFIG + 12, static_cast<u16>(yaw[sample]));
+                                    ram.write16(XTR_RACE_LOCAL_VIEWS, local);
+                                    ram.write16(extra_count, points);
+                                    ram.write16(edge_state, edge);
+                                    ram.write16(dirty, 0);
+                                    ram.write16(tall, sample & 1);
+                                    ram.write16(step_y, (sample & 1) ? 1 : 2);
+                                    ram.write16(0x91b30a, 0); // Renderer has reached the idle boundary.
+                                    ram.write16(driver_count, 3);
+                                    ram.write32(XTR_EXTRA_VIEW_CONFIG + 2, car);
+                                    ram.write16(car + 0xaa, sample % 3 + 1);
+                                    for (unsigned place = 0; place < 3; ++place)
+                                        ram.write16(order + 4 * place, (place + 3 - sample % 3) % 3 + 1);
+                                }
+                                original.runtime.push32(expected, done);
+                                original.run_to(expected, {done, update, layout, text});
+                                const auto change = xtr_change_extra_view(native.memory, option, edge);
+                                const bool relayout = original.ram.read16(XTR_EXTRA_VIEW_CONFIG) != enabled;
+                                check(change == (relayout ? XTR_CAMERA_RELAYOUT : expected.pc == done ?
+                                              XTR_CAMERA_UNCHANGED : XTR_CAMERA_UPDATED), "Original camera action differs");
+                                relayouts += relayout;
+                                updates += change == XTR_CAMERA_UPDATED;
+                                for (const auto [base, bytes] : {std::pair{u32(XTR_EXTRA_VIEW_RECORD), 0xe2u},
+                                        std::pair{u32(XTR_EXTRA_VIEW_CONFIG), 14u}, std::pair{dirty, 2u},
+                                        std::pair{tall, 2u}, std::pair{step_y, 2u}})
+                                    for (unsigned i = 0; i < bytes; ++i)
+                                        check(original.ram.read8(base + i) == native.ram.read8(base + i),
+                                              "Original camera option data differs");
+                                ++cases;
+                            }
+    check(relayouts && updates, "Camera option fixtures missed a display change");
+    std::printf("%u camera options matched (%u layout changes and %u camera updates)\n", cases, relayouts, updates);
+}
 }
 
 int main(int argc, char** argv) {
@@ -714,6 +774,7 @@ int main(int argc, char** argv) {
         generated::install_blocks(view_original.runtime.blocks());
         check_extra_view(view_original, view_native);
         check_camera_start(view_original, view_native);
+        check_camera_options(view_original, view_native);
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

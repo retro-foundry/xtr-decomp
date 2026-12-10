@@ -41,8 +41,11 @@ power-up during a race. Help or Insert displays the course layout in
 the track picker or preview. Escape pauses during play or backs out
 of either course screen. In the pause menu, Up and Down select an
 option, Left and Right change its value or turn pages at the top, and
-Space or Enter confirms. Original Amiga screen modes and the
-second camera are not selectable in the SDL renderer.
+Space or Enter confirms. F3 switches among the off, fixed and tracking
+camera modes. F1 and F2 select the car to follow. The pause menu also
+lets you rotate or zoom the fixed camera. A second camera needs a free
+viewport, and tracking needs authored trackside points. Original Amiga
+screen and pixel modes are replaced by the SDL window's integer scaling.
 Drive over a question-mark square
 and let the icon at the upper left settle before using the pickup. Season
 coins are cash, not power-ups.
@@ -81,7 +84,8 @@ is available. Timing, telemetry and other requested captures are unchanged.
 ## Current playable scope
 
 The baseline covers the one-player Three Wheeler Tortoise Cup through its
-trophy and menu return, several Single Race courses and lap-record saves.
+trophy and menu return, plus lap-record saves. All 104 Single Race courses
+have passed launch, early driving, and return to the picker on each engine.
 The Single Race picker wraps in both directions, and the original launch
 boost, race sound effects, and the original title, menu and race music are present.
 Choose a race soundtrack under Set-up Options → Module. All six Cup

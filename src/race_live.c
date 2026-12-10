@@ -5,6 +5,7 @@
 #include "race_buffers.h"
 #include "race_course.h"
 #include "race_driver_notice.h"
+#include "race_extra_view.h"
 #include "race_lifecycle.h"
 #include "race_match_control.h"
 #include "race_ram.h"
@@ -324,6 +325,10 @@ bool xtr_race_live_step(XtrRaceLive *r)
         return true;
     case XTR_UI_PAUSE_STICK: case XTR_UI_READ_KEY: case XTR_UI_ROW_UP: case XTR_UI_ROW_DOWN:
     case XTR_UI_OPTION_LEFT: case XTR_UI_OPTION_RIGHT: case XTR_UI_OPTION_FIRE:
+    case XTR_CAMERA_RESET: case XTR_CAMERA_CYCLE:
+    case XTR_CAMERA_ROTATE_LEFT: case XTR_CAMERA_ROTATE_RIGHT:
+    case XTR_CAMERA_ZOOM_IN: case XTR_CAMERA_ZOOM_OUT:
+    case XTR_CAMERA_PREVIOUS: case XTR_CAMERA_NEXT:
     case XTR_PAUSE_PREVIOUS: case XTR_PAUSE_NEXT: case XTR_PAUSE_TOGGLE: case XTR_PAUSE_EXIT:
     case XTR_UI_PAUSE_OPEN: case XTR_UI_PAUSE_COLORS: case XTR_UI_PAUSE_REFRESH:
     case XTR_UI_HUD: case XTR_UI_BEST_LAP: {

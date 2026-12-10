@@ -300,6 +300,16 @@ public:
                 << ",\"dust\":" << static_cast<std::int16_t>(peek16(0x8dfa70))
                 << ",\"lap_times\":" << static_cast<std::int16_t>(peek16(XTR_PAUSE_LAP_TIMES));
         }
+        if (std::getenv("XTR_TEST_CAMERA_TRACE")) {
+            out << ",\"extra_camera\":" << peek16(0x8e1ecc)
+                << ",\"extra_source\":" << peek32(0x8e1ece)
+                << ",\"extra_mode\":" << static_cast<std::int16_t>(peek16(0x8e1ed2))
+                << ",\"extra_pan\":" << static_cast<std::int16_t>(peek16(0x8e1ed4))
+                << ",\"extra_yaw\":" << static_cast<std::int16_t>(peek16(0x8e1ed8))
+                << ",\"extra_x\":" << peek16(0x8e1e78)
+                << ",\"extra_z\":" << peek16(0x8e1e7c)
+                << ",\"view_rows\":" << peek16(0x8e142a);
+        }
         out << "}\n";
         if (!out) throw std::runtime_error("Could not write native Race telemetry " + path.string());
     }

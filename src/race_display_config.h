@@ -27,6 +27,7 @@ void xtr_display_create_workspace(XtrCallbackState *frame, const XtrDisplayConfi
 void xtr_display_allocate_banks(XtrCallbackState *frame, const XtrDisplayConfig *config);
 void xtr_display_swap_banks(XtrCallbackState *frame, XtrEffectMemory memory);
 void xtr_display_clear_banks(XtrCallbackState *frame, XtrEffectMemory memory);
+void xtr_display_reset_dirty_rows(XtrEffectMemory memory, uint16_t last_row);
 XtrEffectFault xtr_display_bind_raster(XtrCallbackState *frame, const XtrDisplayConfig *config);
 XtrEffectFault xtr_display_build_scratch(XtrCallbackState *frame, XtrEffectMemory memory);
 XtrEffectFault xtr_display_fill_gradient(XtrCallbackState *frame, XtrEffectMemory memory);

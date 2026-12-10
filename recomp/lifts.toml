@@ -308,6 +308,12 @@ spans = [{start = 0x917100, end = 0x917294}, {start = 0x919a3e, end = 0x919ace}]
 entries = [0x917100, 0x91710e, 0x917120]
 
 [[lift]]
+name = "race extra camera controls and SDL layout handoff"
+source = "src/race_extra_view.c"
+spans = [{start = 0x917294, end = 0x91758a}]
+entries = [0x917296, 0x91733e, 0x9173de, 0x917410, 0x91743c, 0x91746e, 0x9174a0, 0x917510]
+
+[[lift]]
 name = "car frame loop, steering-input dispatch and elapsed lap time"
 source = "src/race_car_motion.c"
 spans = [{start = 0x915224, end = 0x9152a4}, {start = 0x91703a, end = 0x91705a},

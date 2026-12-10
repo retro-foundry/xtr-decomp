@@ -100,7 +100,12 @@ void xtr_publish_race_keyboard(XtrEffectMemory memory, const uint8_t *held, unsi
 {
     /* The host samples a whole SDL field. Keep the authored raw-key
      * consumer and six held slots without the CIA keyboard IRQ. */
-    *span(memory, RAW_COMMAND, 1) = escape ? 0x45 : 0;
+    /* F1--F3 are the authored camera shortcuts. Keep the driving arrows
+     * as driving inputs; the camera menu handles its own navigation. */
+    uint8_t command = escape ? 0x45 : 0;
+    for (unsigned key = 0x50; !command && key <= 0x52 && key < key_count; ++key)
+        if (held[key]) command = (uint8_t)key;
+    *span(memory, RAW_COMMAND, 1) = command;
     uint8_t *keys = span(memory, KEY_LATCHES, KEY_SLOTS);
     unsigned count = 0;
     for (unsigned key = 1; key < key_count && count < KEY_SLOTS; ++key)

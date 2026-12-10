@@ -1,8 +1,11 @@
 #include "race_extra_view.h"
 
 enum {
+    VIEW_ENABLED = 0,
     VIEW_SOURCE = 2, VIEW_MODE = 6, VIEW_PAN = 8, VIEW_DISTANCE = 10, VIEW_YAW_OFFSET = 12,
     VIEW_SOURCES = 0x8e1fd4, VIEW_POINT_COUNT = 0x8e1fd8, VIEW_REFRESH = 0x8e1544,
+    DRIVER_COUNT = 0x8e1422, DRIVER_STRIDE = 0xe2, RANK_TABLE = 0x8e1efa, VIEW_DIRTY = 0x8e1476,
+    CAMERA_WIDE_Y = 0x8e1432, CAMERA_STEP_Y = 0x8e1426,
     CAR_STEERING = 0x52, CAR_TRAVEL = 0x56, CAR_HEADING = 0x5c, CAR_X = 0x6c, CAR_Z = 0x70,
     CAR_CAMERA_PAN = 0x86, CAR_CAMERA_DISTANCE = 0x88, CAR_CAMERA_YAW = 0x8a, CAR_REAR_X = 0x8e, CAR_REAR_Z = 0x92,
     CAR_LAP = 0xa2, CAR_RANK = 0xaa, CHECKPOINTS = 0x8e1f9e,
@@ -140,6 +143,98 @@ bool xtr_update_extra_view(XtrEffectMemory memory, XtrExtraView *view)
     if (!(view->mode & 0x8000u)) return update_trackside_view(memory, view->mode, source, record, &view->trackside);
     update_follow_view(memory, settings, source, record, &view->follow);
     return true;
+}
+
+/* The original pause option and F3 step through off, fixed and tracking.
+ * The last mode follows the authored trackside points, when available.
+ * Reconfigure only the SDL view geometry, not the original display hardware. */
+XtrCameraChange xtr_change_extra_view(XtrEffectMemory m, XtrCameraOption option, bool edge)
+{
+    uint8_t *const settings = span(m, XTR_EXTRA_VIEW_CONFIG, VIEW_YAW_OFFSET + 2);
+    uint8_t *const camera = span(m, XTR_EXTRA_VIEW_RECORD, CAR_RANK + 2);
+    const bool enabled = word(settings + VIEW_ENABLED) != 0;
+    const bool fixed = (word(settings + VIEW_MODE) & 0x8000u) != 0;
+    if (option == XTR_CAMERA_CYCLE) {
+        if (!edge || word(span(m, XTR_RACE_LOCAL_VIEWS, 2)) == XTR_RACE_MAX_LOCAL_VIEWS)
+            return XTR_CAMERA_UNCHANGED;
+        if (enabled && fixed && signed_word(word(span(m, VIEW_POINT_COUNT, 2))) > 3) {
+            set_word(settings + VIEW_MODE, 255);
+            set_long(camera + CAR_REAR_X, 0);
+            set_long(camera + CAR_REAR_Z, 0);
+            set_long(camera + 0x82, 0);
+            return XTR_CAMERA_UPDATED;
+        }
+        if (word(span(m, CAMERA_WIDE_Y, 2))) {
+            set_word(span(m, CAMERA_WIDE_Y, 2), 0);
+            set_word(span(m, CAMERA_STEP_Y, 2), 2);
+        }
+        if (!fixed) {
+            set_word(settings + VIEW_MODE, UINT16_MAX);
+            set_long(camera + 0x82, longword(settings + VIEW_SOURCE));
+        }
+        set_word(settings + VIEW_ENABLED, enabled ? 0 : 1);
+        return XTR_CAMERA_RELAYOUT;
+    }
+    if (!enabled) return XTR_CAMERA_UNCHANGED;
+
+    if (option == XTR_CAMERA_NEXT || option == XTR_CAMERA_PREVIOUS) {
+        if (!edge) return XTR_CAMERA_UNCHANGED;
+        const uint32_t source = longword(settings + VIEW_SOURCE);
+        const uint16_t count = word(span(m, DRIVER_COUNT, 2));
+        if (!count || count > 8 || source < XTR_PRIMARY_CAR ||
+            source >= XTR_PRIMARY_CAR + count * DRIVER_STRIDE ||
+            (source - XTR_PRIMARY_CAR) % DRIVER_STRIDE)
+            return XTR_CAMERA_BAD_SOURCE;
+        const int32_t rank = signed_word(word(span(m, source + CAR_RANK, 2)));
+        if (rank < 1 || rank > count) return XTR_CAMERA_BAD_SOURCE;
+        const unsigned next = (unsigned)(rank - 1 + (option == XTR_CAMERA_NEXT ? 1 : count - 1)) % count;
+        const uint16_t car = word(span(m, RANK_TABLE + next * 4u, 2));
+        if (!car || car > count) return XTR_CAMERA_BAD_SOURCE;
+        const uint32_t target = XTR_PRIMARY_CAR + (car - 1u) * DRIVER_STRIDE;
+        set_long(settings + VIEW_SOURCE, target);
+        set_word(camera + 0xa4, UINT16_MAX);
+        set_word(span(m, VIEW_DIRTY, 2), 1);
+        if (fixed) set_long(camera + 0x82, target);
+        else set_word(settings + VIEW_MODE, 255);
+        return XTR_CAMERA_UPDATED;
+    }
+    if (!fixed) return XTR_CAMERA_UNCHANGED;
+
+    int32_t yaw = signed_word(word(settings + VIEW_YAW_OFFSET));
+    int32_t pan = signed_word(word(settings + VIEW_PAN));
+    uint16_t distance = word(settings + VIEW_DISTANCE);
+    switch (option) {
+    case XTR_CAMERA_RESET:
+        if (!edge) return XTR_CAMERA_UNCHANGED;
+        yaw = yaw ? 0 : 360;
+        pan = distance = 0;
+        break;
+    case XTR_CAMERA_ROTATE_LEFT:
+        yaw -= 8;
+        if (yaw <= -720) yaw += 720;
+        break;
+    case XTR_CAMERA_ROTATE_RIGHT:
+        yaw += 8;
+        if (yaw > 0) yaw -= 720;
+        break;
+    case XTR_CAMERA_ZOOM_IN:
+        if (pan > -20) {
+            pan -= 3;
+            distance = (uint16_t)(distance - 24);
+        }
+        break;
+    case XTR_CAMERA_ZOOM_OUT:
+        if (pan < 250) {
+            pan += 3;
+            distance = (uint16_t)(distance + 24);
+        }
+        break;
+    default: return XTR_CAMERA_UNCHANGED;
+    }
+    set_word(settings + VIEW_YAW_OFFSET, (uint16_t)yaw);
+    set_word(settings + VIEW_PAN, (uint16_t)pan);
+    set_word(settings + VIEW_DISTANCE, distance);
+    return XTR_CAMERA_UPDATED;
 }
 
 uint16_t xtr_prepare_extra_view(XtrEffectMemory memory)

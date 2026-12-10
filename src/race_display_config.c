@@ -262,6 +262,20 @@ XtrEffectFault xtr_display_bind_raster(XtrCallbackState *f, const XtrDisplayConf
     return (XtrEffectFault){0};
 }
 
+void xtr_display_reset_dirty_rows(XtrEffectMemory m, uint16_t last_row)
+{
+    /* The chunky banks reserve a four-byte dirty record per viewport.
+     * Reset the whole active prefix when the height changes. Otherwise
+     * a third or fourth panel can inherit an extent from the old layout. */
+    const unsigned views = xtr_ram_read16(m, LOCAL_VIEWS) + (xtr_ram_read16(m, EXTRA_VIEW) != 0);
+    const unsigned prefix = views <= 2 ? 8 : views == 3 ? 12 : 16;
+    for (unsigned i = 0; i < 3; ++i) {
+        const uint32_t bank = xtr_ram_read32(m, DRAW_BANKS + 4u * i);
+        for (unsigned offset = 2; offset <= prefix; offset += 2)
+            xtr_ram_write16(m, bank - offset, last_row);
+    }
+}
+
 XtrEffectFault xtr_display_build_projection(XtrCallbackState *f, XtrEffectMemory m)
 {
     const uint16_t horizon = xtr_ram_read16(m, HORIZON), width = xtr_ram_read16(m, DRAW_WIDTH);
@@ -278,12 +292,9 @@ XtrEffectFault xtr_display_build_projection(XtrCallbackState *f, XtrEffectMemory
     xtr_ram_write16(m, 0x8e14da, projection.road_rows);
     xtr_ram_write16(m, 0x8e14dc, projection.sky_rows);
     xtr_ram_write32(m, 0x8e14de, projection.cutoff_offset);
-    for (unsigned i = 0; i < 3; ++i) {
-        const uint32_t bank = xtr_ram_read32(m, DRAW_BANKS + 4u * i);
-        f->a[i] = bank - 8u;
-        for (unsigned offset = 2; offset <= 8; offset += 2)
-            xtr_ram_write16(m, bank - offset, projection.last_row);
-    }
+    xtr_display_reset_dirty_rows(m, projection.last_row);
+    for (unsigned i = 0; i < 3; ++i)
+        f->a[i] = xtr_ram_read32(m, DRAW_BANKS + 4u * i) - 8u;
     const uint32_t cutoff = projection.road_rows == horizon - 1u ? XTR_PROJECTION_END : rows[projection.road_rows].distance;
     f->a[3] = PROJECTION + (projection.road_rows + 1u) * 8u;
     f->d[0] = projection.road_rows;

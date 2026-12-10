@@ -1,4 +1,6 @@
 #include "race_pause.h"
+#include "race_display_config.h"
+#include "race_extra_view.h"
 
 #include <string.h>
 
@@ -13,7 +15,7 @@ enum {
     TALL = 0x8e1432, VIEW_HEIGHT = 0x8e142a, PROFILE = 0x8df6e4,
     VIEWS = 0x8e141c, EXTRA_VIEW = 0x8e1ecc, PROFILE_TYPE = 0x8e143e, PROFILES = 0x8dfa68,
     LINK_OFFSET = 0x8e1416, FIRST_DRIVER = 0x8e1418, DUST_MODE = 0x8dfa70,
-    CARS = 0x8e16da, CAR_BYTES = 0xe2, DUST_POINTER = 0x16, DUST = 0x902372, BUFFERS = 0x902230,
+    CARS = 0x8e16da, CAR_BYTES = 0xe2, DUST_POINTER = 0x16, DUST = 0x902372,
     MENU_PAGES = 8, FIRST_ROW = 1, LAST_ROW = 6, EMPTY_ROW = 2,
 };
 
@@ -82,8 +84,8 @@ void xtr_pause_display_cells(XtrPauseDisplay display, XtrPauseTextByte read, con
             case 6: replacement = "      DITHERING: AMIGA ONLY"; break;
             }
         }
-        if (display.page == 4 && row >= 3 && row <= 6)
-            replacement = row == 3 ? "   SECOND CAMERA UNAVAILABLE" : " ";
+        if (display.page == 4 && row == 3)
+            line = !display.camera ? 0x91d954u : (display.camera_mode & 0x8000u) ? 0x91d974u : 0x91d994u;
 
         for (unsigned col = 0; col < XTR_PAUSE_COLUMNS; ++col) {
             uint8_t ch = replacement ? (uint8_t)(*replacement ? *replacement++ : ' ') : read(context, line + col);
@@ -206,6 +208,10 @@ static bool option_available(XtrEffectMemory m, uint32_t option)
     case 0x9120e2: case 0x912118: case 0x91214e: // Camera height
     case 0x9121ac: case 0x9121ec: case 0x912232: // Horizon
     case 0x9124de: // Dust
+    case XTR_CAMERA_RESET: case XTR_CAMERA_CYCLE:
+    case XTR_CAMERA_ROTATE_LEFT: case XTR_CAMERA_ROTATE_RIGHT:
+    case XTR_CAMERA_ZOOM_IN: case XTR_CAMERA_ZOOM_OUT:
+    case XTR_CAMERA_PREVIOUS: case XTR_CAMERA_NEXT:
         return true;
     case XTR_PAUSE_LAP_ACTION:
         return !(word(m, XTR_PAUSE_RACE_TYPE) & 0x8000u);
@@ -297,10 +303,7 @@ XtrPauseAction xtr_change_pause_option(XtrEffectMemory m, uint32_t option)
         const uint16_t last = (uint16_t)(word(m, VIEW_HEIGHT) - 1u);
         set_word(m, PANORAMA, mode);
         set_word(m, longword(m, PROFILE) + 6, mode);
-        for (unsigned i = 0; i < 3; ++i) {
-            const uint32_t buffer = longword(m, BUFFERS + 4 * i);
-            for (unsigned offset = 2; offset <= 8; offset += 2) set_word(m, buffer - offset, last);
-        }
+        xtr_display_reset_dirty_rows(m, last);
         break;
     }
     case 0x911ed4: case 0x911f02: case 0x911f2e: {

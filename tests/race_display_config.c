@@ -1,4 +1,5 @@
 #include "race_display_config.h"
+#include "race_extra_view.h"
 #include "race_projection.h"
 #include "race_ram.h"
 
@@ -77,6 +78,19 @@ int main(void)
         CHECK(f.a[i] == address - 8u);
         for (unsigned offset = 2; offset <= 8; offset += 2)
             CHECK(xtr_ram_read16(m, address - offset) == 127);
+    }
+    xtr_ram_write16(m, XTR_RACE_LOCAL_VIEWS, 3);
+    xtr_display_reset_dirty_rows(m, 83);
+    for (unsigned i = 0; i < 3; ++i) {
+        const uint32_t address = fixture.request[6 + i].address + 16u;
+        CHECK(xtr_ram_read16(m, address - 12) == 83 && xtr_ram_read16(m, address - 16) == 0x5a5a);
+    }
+    xtr_ram_write16(m, XTR_EXTRA_VIEW_CONFIG, 1);
+    xtr_display_reset_dirty_rows(m, 63);
+    for (unsigned i = 0; i < 3; ++i) {
+        const uint32_t address = fixture.request[6 + i].address + 16u;
+        for (unsigned offset = 2; offset <= 16; offset += 2)
+            CHECK(xtr_ram_read16(m, address - offset) == 63);
     }
 
     fixture.count = 0;

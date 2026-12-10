@@ -40,6 +40,7 @@ enum { XTR_PAUSE_COLUMNS = 32, XTR_PAUSE_ROWS = 8 };
 typedef struct {
     uint32_t text;
     uint16_t page, fps, frame_cap, panorama, dust, laps, race_type;
+    uint16_t camera, camera_mode;
 } XtrPauseDisplay;
 
 typedef uint8_t (*XtrPauseTextByte)(const void *context, uint32_t address);

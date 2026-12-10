@@ -1,4 +1,5 @@
 #include "race_present.h"
+#include "race_extra_view.h"
 #include "race_pause.h"
 #include "race_view_pose.h"
 
@@ -211,6 +212,7 @@ static void draw_options(uint32_t *frame, const XtrNativeStorage *state)
         xtr_storage_peek16(state, 0x8e14a8), xtr_storage_peek16(state, 0x8e14b4),
         xtr_storage_peek16(state, 0x8e143a), xtr_storage_peek16(state, 0x8dfa70),
         xtr_storage_peek16(state, XTR_PAUSE_LAP_TIMES), xtr_storage_peek16(state, XTR_PAUSE_RACE_TYPE),
+        xtr_storage_peek16(state, XTR_EXTRA_VIEW_CONFIG), xtr_storage_peek16(state, XTR_EXTRA_VIEW_CONFIG + 6),
     }, pause_text_byte, state, cells);
     for (int row = 0; row < XTR_PAUSE_ROWS; ++row)
         for (int column = 0; column < XTR_PAUSE_COLUMNS; ++column) {
