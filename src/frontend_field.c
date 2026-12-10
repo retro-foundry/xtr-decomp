@@ -35,7 +35,9 @@ static void publish_menu_controls(const XtrFrontendField *field, const XtrInputF
     const bool layout = course_menu && (input->navigation & XTR_INPUT_HELP);
     xtr_menu_write32(m, MENU_INPUT, controls | (cancel ? COURSE_CANCEL : 0) | (layout ? COURSE_ALTERNATE_VIEW : 0));
 
-    const uint8_t *map = controller_map(m);
+    uint8_t scratch[XTR_CONTROL_MAP_BYTES];
+    const uint8_t *map = xtr_local_control_map(controller_map(m), field->stock_controls,
+                                               input->connected_ports, scratch);
     /* The original menu only has one Fire action. Alias the four face
        buttons here, leaving the raw input intact for Change Controls. */
     XtrInputFrame menu = *input;

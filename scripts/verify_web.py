@@ -151,6 +151,7 @@ def main():
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
             ])
             if not args.saves_only:
+                verify_four_local_pads(browser, site, url)
                 verify_menu_pixels(browser, url)
                 verify_menu_exits(browser, site, url)
                 verify_no_linkup(browser, site, url)
@@ -470,6 +471,77 @@ def verify_lap_save(browser, site, url):
     assert page.evaluate(read_record) == record
     page.close()
     print('Floating City 1 finished five laps and kept the 2304-tick record after reload without Save or Quit.')
+
+
+def verify_four_local_pads(browser, site, url):
+    # From a blank profile, press Start Game then choose the race. Each
+    # player confirms on their own pad, with no adaptor or control setup.
+    tape = {}
+    for row in (Path(__file__).resolve().parents[1] / 'tests/four_local_gamepads.input').read_text().splitlines()[1:]:
+        _, at, _, player, button, pressed = row.split()
+        tape[at] = [int(player), {0: 0, 5: 13}[int(button)], int(pressed)]
+    page = browser.new_page(viewport={'width': 800, 'height': 450})
+    page.add_init_script(PAD_FIXTURE + FAST_CLOCK + """
+        for (const id of [2, 5, 7, 11]) xtrAttachPad(id, 'standard', false);
+        Object.defineProperty(crypto, 'getRandomValues', { value(a) { a[0] = 0x585452; return a; } });
+    """)
+    input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
+        const tape = {json.dumps(tape)}, ids = [2, 5, 7, 11];
+        const write = Controls.prototype.write;
+        const probe = window.xtrFourPads = {{ field: 476, cars: {{}} }};
+        let mapAddress;
+        function carState(mod) {{
+          const heap = mod.HEAPU8, ram = new DataView(heap.buffer);
+          const controls = 0x877eea, roster = 0x8e1418 - controls, cars = 0x8e16da - controls;
+          if (mapAddress === undefined) {{
+            const stock = mod.FS.readFile('/game/assets/.controls');
+            for (let i = heap.indexOf(stock[0]); i >= 0 && i + cars + 0xe2 * 4 < heap.length;
+                 i = heap.indexOf(stock[0], i + 1)) {{
+              if (ram.getUint16(i + roster) !== 4 || !stock.every((b, j) => heap[i + j] === b)) continue;
+              if (mapAddress !== undefined) throw new Error('Ambiguous XTR race state');
+              mapAddress = i;
+            }}
+            if (mapAddress === undefined) throw new Error('No four-player race with unchanged stock controls');
+          }}
+          return Array.from({{ length: 4 }}, (_, p) => {{
+            const car = mapAddress + cars + p * 0xe2;
+            return [ram.getInt16(car + 0x64), ram.getInt32(car + 0x6c), ram.getInt32(car + 0x70)];
+          }});
+        }}
+        Controls.prototype.write = function(mod) {{
+          const field = ++probe.field;
+          if (tape[field]) {{
+            const [player, button, pressed] = tape[field];
+            xtrTestPads[ids[player]].buttons[button].pressed = !!pressed;
+          }}
+          if (field === 3550) xtrTestPads[ids[3]].buttons[12].pressed = true;
+          // Sample before coasting cars can hit each other on the grid.
+          if (field === 3566) xtrTestPads[ids[3]].buttons[12].pressed = false;
+          if (field === 3570) xtrTestPads[ids[2]].buttons[12].pressed = true;
+          write.call(this, mod);
+          if (field === 2000) probe.idlePads = mod.HEAPU8[this.address + 122];
+          if ([3540, 3566, 3586].includes(field)) {{
+            if (!mod._xtr_web_racing()) throw new Error('Four-pad race did not start');
+            probe.cars[field] = carState(mod);
+          }}
+        }};
+    """
+    page.route(INPUT_MODULE, lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    try:
+        page.goto(url)
+        page.get_by_role('button', name='Play XTR').click()
+        page.wait_for_function('xtrFourPads.field >= 3586', timeout=54000)
+        assert not errors, errors
+        record = page.evaluate('xtrFourPads')
+        assert record['idlePads'] == 15, record
+        start, fourth, third = (record['cars'][str(field)] for field in (3540, 3566, 3586))
+        assert start[:3] == fourth[:3] and fourth[3][0] > 50 and start[3][1:] != fourth[3][1:], record
+        assert fourth[:2] == third[:2] and third[2][0] > 50 and fourth[2][1:] != third[2][1:], record
+    finally:
+        page.close()
+    print('Four local browser pads start a race without setup. Pads 3 and 4 drive their own cars.')
 
 
 def verify(browser, site, url):

@@ -106,11 +106,11 @@ static void set_display(XtrCallbackState *f, XtrEffectMemory m, bool active)
 
 /* $91cb78: apply the menu's course and grid before the first HUD,
  * audio setup, and published field. */
-XtrEffectFault xtr_race_session_start(XtrCallbackState *f, const XtrRaceSession *s)
+XtrEffectFault xtr_race_session_start(XtrCallbackState *f, const XtrRaceSession *s, const uint8_t *controls)
 {
     XtrEffectMemory m = s->display.memory;
     xtr_race_session_defaults(f, m);
-    XtrEffectFault fault = xtr_race_import_settings(f, m);
+    XtrEffectFault fault = xtr_race_import_settings(f, m, controls);
     if (fault.reason) return fault;
     xtr_race_session_bind_art(f, m, s->query_fast_memory, m.context);
     m.decay_sprite_bank = xtr_ram_read32(m, 0x8e154a);

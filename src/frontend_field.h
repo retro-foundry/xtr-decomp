@@ -24,6 +24,7 @@ typedef struct {
     void (*redraw)(void *);
     void (*step)(void *);
     void (*shutdown)(void *);
+    const uint8_t *stock_controls;
 } XtrFrontendField;
 
 bool xtr_frontend_field_boundary(uint32_t pc, bool racing, uint32_t race_start_stop);

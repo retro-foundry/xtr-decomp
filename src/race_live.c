@@ -1,6 +1,6 @@
 #include "race_live.h"
-#include "control_editor.h"
 #include "course_service.h"
+#include "frontend_startup.h"
 #include "menu_ram.h"
 #include "race_buffers.h"
 #include "race_course.h"
@@ -234,6 +234,16 @@ static bool live_input_alias(XtrRaceLive *r, XtrCallbackState *f)
     }
 }
 
+static const uint8_t *local_controls(const XtrRaceLive *r, XtrEffectMemory mem,
+                                     uint8_t scratch[XTR_CONTROL_MAP_BYTES])
+{
+    if (!r->stock_controls || !(r->input->connected_ports & XTR_PAD_EXTRA_PORTS)) return NULL;
+    const uint32_t settings = xtr_ram_read32(mem, 0x8e1f60);
+    if (xtr_ram_read32(mem, settings + 0x3e) != XTR_BOOT_INPUT_MAP) return NULL;
+    const uint8_t *stored = mem.memory(mem.context, XTR_BOOT_INPUT_MAP, XTR_CONTROL_MAP_BYTES);
+    return xtr_local_control_map(stored, r->stock_controls, r->input->connected_ports, scratch);
+}
+
 bool xtr_race_live_step(XtrRaceLive *r)
 {
     XtrCallbackState *f = r->program.frame;
@@ -267,10 +277,13 @@ bool xtr_race_live_step(XtrRaceLive *r)
     case XTR_RACE_BUFFER_ALLOCATE: case XTR_RACE_BUFFER_RELEASE: case XTR_RACE_BUFFER_DRAIN:
         require_service(r, xtr_race_buffer_step(buffers(r)));
         return true;
-    case XTR_RACE_IMPORT_SETTINGS:
-        require_effect(r, xtr_race_import_settings(f, effects(r)));
+    case XTR_RACE_IMPORT_SETTINGS: {
+        uint8_t scratch[XTR_CONTROL_MAP_BYTES];
+        const XtrEffectMemory mem = effects(r);
+        require_effect(r, xtr_race_import_settings(f, mem, local_controls(r, mem, scratch)));
         return_to_caller(r, true);
         return true;
+    }
     case XTR_RACE_DEFAULTS:
         xtr_race_session_defaults(f, effects(r));
         return_to_caller(r, true);
@@ -290,7 +303,8 @@ bool xtr_race_live_step(XtrRaceLive *r)
     case XTR_RACE_STATUS_ART: case XTR_RACE_SESSION_BEGIN: case XTR_RACE_SESSION_END: {
         const XtrRaceSession s = session(r);
         if (entry == XTR_RACE_SESSION_BEGIN) {
-            require_effect(r, xtr_race_session_start(f, &s));
+            uint8_t scratch[XTR_CONTROL_MAP_BYTES];
+            require_effect(r, xtr_race_session_start(f, &s, local_controls(r, effects(r), scratch)));
             if (!xtr_race_reserve_scene(r->gameplay.renderer, s.display.memory))
                 fault(r, "unable to reserve XTR scene draw list", entry);
         } else if (entry == XTR_RACE_SESSION_END) require_effect(r, xtr_race_session_finish(f, &s));

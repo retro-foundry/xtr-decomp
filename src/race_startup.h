@@ -15,7 +15,7 @@ enum {
 
 /* The menu supplies the settings and loaded course. These stages apply
  * them to the race's packed records before display and sound start. */
-XtrEffectFault xtr_race_import_settings(XtrCallbackState *state, XtrEffectMemory memory);
+XtrEffectFault xtr_race_import_settings(XtrCallbackState *state, XtrEffectMemory memory, const uint8_t *controls);
 XtrEffectFault xtr_race_bind_course(XtrCallbackState *state, XtrEffectMemory memory);
 XtrEffectFault xtr_race_place_grid(XtrCallbackState *state, XtrEffectMemory memory);
 XtrEffectFault xtr_race_build_roster(XtrCallbackState *state, XtrEffectMemory memory);

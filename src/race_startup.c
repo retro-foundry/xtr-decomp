@@ -17,14 +17,15 @@ static void copy_words(XtrEffectMemory m, uint32_t from, uint32_t to, unsigned c
         xtr_ram_write16(m, to + 2 * i, xtr_ram_read16(m, from + 2 * i));
 }
 
-static void bind_controls(XtrEffectMemory m, uint32_t source)
+static void bind_controls(XtrEffectMemory m, uint32_t source, const uint8_t *controls)
 {
     enum { DEVICES = 0x912c34, BUTTONS = 0x912ce4, KEYBOARD = 0x912e14 };
     static const uint32_t axis_fields[] = {4, 8, 0x10, 0x20};
     static const uint32_t diagonal_fields[] = {0x14, 0x18, 0x24, 0x28};
     uint32_t initial = xtr_ram_read32(m, 0x912c2a);
     for (unsigned slot = 0; slot < XTR_START_CONTROLLERS; ++slot) {
-        const uint8_t *raw = m.memory(m.context, source + slot * XTR_START_CONTROL_BYTES, XTR_START_CONTROL_BYTES);
+        const unsigned offset = slot * XTR_START_CONTROL_BYTES;
+        const uint8_t *raw = controls ? controls + offset : m.memory(m.context, source + offset, XTR_START_CONTROL_BYTES);
         const XtrStartControls binding = xtr_start_controls(raw, slot);
         initial |= binding.initial_mask;
         if (binding.keyboard) {
@@ -97,7 +98,7 @@ static uint16_t signed_byte_word(uint8_t value)
 
 /* $918c9a: import one FrontEnd settings record. A0 stays live for the
  * renderer preference check in the course binding. */
-XtrEffectFault xtr_race_import_settings(XtrCallbackState *f, XtrEffectMemory m)
+XtrEffectFault xtr_race_import_settings(XtrCallbackState *f, XtrEffectMemory m, const uint8_t *local_controls)
 {
     const uint32_t settings = xtr_ram_read32(m, 0x8e1f60);
     const XtrRaceMode mode = xtr_race_mode(xtr_ram_read16(m, settings));
@@ -137,7 +138,7 @@ XtrEffectFault xtr_race_import_settings(XtrCallbackState *f, XtrEffectMemory m)
     if (fault.reason) return fault;
     xtr_ram_write16(m, 0x90fb20, signed_byte_word(xtr_ram_read8(m, settings + 0x66)));
     xtr_ram_write16(m, 0x90fb22, signed_byte_word(xtr_ram_read8(m, settings + 0x69)));
-    bind_controls(m, controls);
+    bind_controls(m, controls, local_controls);
     if (home + visitors > CAR_COUNT) return (XtrEffectFault){"invalid XTR human roster", 0x8e1418};
     const bool visiting_view = xtr_ram_read16(m, 0x8e1416) != 0;
     override_tuning(m, visiting_view ? home : 0, visiting_view ? visitors : home, controls);

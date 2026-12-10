@@ -11,7 +11,8 @@
 
 /* Keep the ABI shared with web/input.js and make layout changes fail the build. */
 _Static_assert(offsetof(XtrInputFrame, key) == 8 && offsetof(XtrInputFrame, pressed_key) == 120 &&
-               offsetof(XtrInputFrame, navigation) == 121 && sizeof(XtrInputFrame) == 122,
+               offsetof(XtrInputFrame, navigation) == 121 &&
+               offsetof(XtrInputFrame, connected_ports) == 122 && sizeof(XtrInputFrame) == 124,
                "Browser input layout changed");
 
 static XtrGame *game;

@@ -67,7 +67,7 @@ int main(void)
     const XtrMenuMemory m = {&f, span};
     const XtrFrontendField field = {
         m, &f.frame, &f.latched, &f.editor, &f.wait_release, &f.racing,
-        SAMPLE_RACE_BOUNDARY, race, redraw, step, shutdown
+        SAMPLE_RACE_BOUNDARY, race, redraw, step, shutdown, NULL
     };
     uint8_t *map = span(&f, XTR_BOOT_INPUT_MAP, XTR_CONTROL_SLOTS * XTR_CONTROL_BYTES);
     map[0] = XTR_CONTROL_KEYBOARD;

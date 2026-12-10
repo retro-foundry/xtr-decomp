@@ -28,7 +28,7 @@ void xtr_race_session_defaults(XtrCallbackState *frame, XtrEffectMemory memory);
 void xtr_race_session_bind_art(XtrCallbackState *frame, XtrEffectMemory memory,
                                XtrRaceMemoryQuery query, void *context);
 XtrEffectFault xtr_race_session_status_art(XtrCallbackState *frame, const XtrRaceSession *session);
-XtrEffectFault xtr_race_session_start(XtrCallbackState *frame, const XtrRaceSession *session);
+XtrEffectFault xtr_race_session_start(XtrCallbackState *frame, const XtrRaceSession *session, const uint8_t *controls);
 XtrEffectFault xtr_race_session_finish(XtrCallbackState *frame, const XtrRaceSession *session);
 
 #ifdef __cplusplus

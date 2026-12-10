@@ -225,8 +225,12 @@ Change Controls can rebind the five driving actions. Use Enter to
 confirm Redefine Controls when changing to keyboard input.
 Local split-screen Single Race starts with two, three, and four players
 are covered by replay tests, including independent acceleration.
-The default local assignments use the first two gamepads and then the
-keyboard bindings listed in Change Controls.
+Connect four gamepads before choosing Start Game to go straight to Game Type
+with four local players. Each player picks a driver on their own pad. Exit
+from Game Type to choose a different player count. Pads 3 and 4 take over
+the default keyboard bindings when connected, with no 4 Player Adaptor setup
+needed. Custom bindings are kept. If a browser doesn't see a pad yet, press
+a button on it while the game tab is focused.
 Two-player Death Match is replay-tested through arena selection,
 driving, the three kill displays, quitting to scores, and starting
 another match.

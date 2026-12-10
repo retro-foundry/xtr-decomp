@@ -301,6 +301,7 @@ static void load_race_sound(void *ctx)
 static void bind(XtrGame *g)
 {
     const XtrMenuMemory m = {g, menu_span};
+    const uint8_t *stock = g->have_stock_controls ? g->stock_controls : NULL;
     const bool standings = (g->trace & XTR_GAME_TRACE_STANDINGS) != 0;
     g->front = (XtrFrontendLive){
         .draw = {m, &g->frame, g->art, &g->editor, call},
@@ -323,12 +324,13 @@ static void bind(XtrGame *g)
                     &g->racing, &g->awaiting_release, load_race_sound, step, publish},
         .loop = {g, &g->frame, read16, read32, write16, write32, push_packed, pop, phase,
                  race_stage, race_input, returned_to_menu, step},
-        .services = &g->services, .music = &g->music, .program_fault = program_fault, .service_fault = service_fault,
+        .services = &g->services, .music = &g->music, .input = &g->input, .stock_controls = stock,
+        .program_fault = program_fault, .service_fault = service_fault,
     };
     xtr_race_live_bind(&g->race);
     g->field = (XtrFrontendField){
         m, &g->frame, &g->input, &g->editor, &g->awaiting_confirm_release, &g->racing,
-        XTR_RACE_FRAME_PUBLISHED, advance_race, redraw, step, shutdown_live,
+        XTR_RACE_FRAME_PUBLISHED, advance_race, redraw, step, shutdown_live, stock,
     };
 }
 
@@ -366,6 +368,9 @@ XtrGame *xtr_game_open(const XtrGamePaths *paths, uint32_t seed, unsigned trace,
     const XtrFrontServiceMemory mem = {{g, service_span}, read32, load};
     const XtrAssetRoots roots = {g->assets, g->packed, g->save};
     if (!xtr_front_services_open(&g->services, mem, roots, NULL, 0, seed)) no_memory(g);
+    const XtrAssetRoots builtin = {.assets = g->assets};
+    g->have_stock_controls = xtr_asset_read_setting(&builtin, ".controls",
+        g->stock_controls, sizeof g->stock_controls) == XTR_FILE_OK;
     bind(g);
     xtr_frontend_live_boot(&g->front);
     require_image(g, xtr_race_image_open(&g->image, &g->services.heap, paths->race), paths->race);

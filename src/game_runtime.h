@@ -48,6 +48,8 @@ typedef struct {
     XtrMusic music;
     XtrRaceArt race_art;
     XtrInputFrame input;
+    uint8_t stock_controls[XTR_CONTROL_MAP_BYTES];
+    bool have_stock_controls;
     XtrControlEditor editor;
     uint32_t palette[256];
     uint8_t indices[XTR_CHUNKY_PIXELS];

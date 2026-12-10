@@ -5,8 +5,36 @@
 
 #define CHECK(v) do { if (!(v)) { fprintf(stderr, "line %d: %s\n", __LINE__, #v); abort(); } } while (0)
 
+static void test_local_pads(void)
+{
+    const uint8_t stock[XTR_CONTROL_MAP_BYTES] = {
+        1, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0, 0, 0, 0,
+        2, 0, 0, 0, 16, 32, 54, 55, 100, 0, 0, 0, 0, 0,
+        2, 0, 0, 0, 97, 101, 29, 30, 103, 0, 0, 0, 0, 0,
+    };
+    uint8_t stored[XTR_CONTROL_MAP_BYTES], scratch[XTR_CONTROL_MAP_BYTES];
+    memcpy(stored, stock, sizeof stored);
+    CHECK(xtr_local_control_map(stored, stock, 3, scratch) == stored);
+    const uint8_t *map = xtr_local_control_map(stored, stock, 7, scratch);
+    CHECK(map == scratch && map[28] == 3 && map[42] == XTR_CONTROL_KEYBOARD);
+    map = xtr_local_control_map(stored, stock, XTR_PAD_ALL_PORTS, scratch);
+    CHECK(map == scratch && map[28] == 3 && map[42] == 4);
+    CHECK(!memcmp(map + 32, stock + 4, XTR_CONTROL_ASSIGNMENTS));
+    CHECK(!memcmp(map + 46, stock + 4, XTR_CONTROL_ASSIGNMENTS));
+    const XtrInputFrame in = {.port = {2, 1, 4, 8}};
+    CHECK(xtr_sample_frontend_players(map, &in) == 0x08040201);
+    CHECK(!memcmp(stored, stock, sizeof stored));
+
+    /* A custom keyboard layout and an explicitly claimed socket take priority. */
+    stored[32] ^= 1;
+    stored[0] = 4;
+    CHECK(xtr_local_control_map(stored, stock, XTR_PAD_ALL_PORTS, scratch) == stored);
+}
+
 int main(void)
 {
+    test_local_pads();
     uint8_t map[56] = {1, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0, 0, 0, 0,
                        0, 1, 0xff, 0, 1, 2, 4, 8, 16, 0, 0, 0, 0, 0,
                        2, 0, 0, 0, 0x10, 0x20, 0x36, 0x37, 0x64};

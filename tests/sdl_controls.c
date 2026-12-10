@@ -36,6 +36,7 @@ int main(void)
     for (int i = 0; i < count; ++i) xtr_sdl_gamepad_change(view, devices[i], false);
     SDL_free(devices);
     const SDL_JoystickID primary = attach(view), secondary = attach(view);
+    const SDL_JoystickID third = attach(view), fourth = attach(view);
     SDL_Joystick *one = SDL_OpenJoystick(primary), *two = SDL_OpenJoystick(secondary);
     CHECK(one && two);
     CHECK(SDL_SetJoystickVirtualAxis(one, SDL_GAMEPAD_AXIS_LEFTY, -24000));
@@ -53,12 +54,14 @@ int main(void)
     CHECK(input.port[1] == (1 | 16 | 32 | 64 | 128 | XTR_PAD_SHOULDERS) && input.port[0] == 4);
     CHECK(input.navigation == (1 | 16 | XTR_INPUT_PAUSE) && input.pressed_key == 0x17);
     CHECK(!input.port[2] && !input.port[3]);
+    CHECK(input.connected_ports == XTR_PAD_ALL_PORTS); /* Idle pads are still connected. */
 
     xtr_sdl_gamepad_change(view, primary, false);
     SDL_CloseJoystick(one);
     CHECK(SDL_DetachVirtualJoystick(primary));
     const XtrInputFrame after = xtr_sdl_input(view, 0);
     CHECK(after.port[1] == 0 && after.port[0] == 4);
+    CHECK(after.connected_ports == (XTR_PAD_ALL_PORTS & ~(1u << 1)));
     CHECK(!(after.navigation & XTR_INPUT_PAUSE));
     CHECK(SDL_SetJoystickVirtualButton(two, SDL_GAMEPAD_BUTTON_BACK, true));
     SDL_UpdateJoysticks();
@@ -68,6 +71,8 @@ int main(void)
     SDL_CloseJoystick(two);
     xtr_sdl_view_destroy(view);
     CHECK(SDL_DetachVirtualJoystick(secondary));
+    CHECK(SDL_DetachVirtualJoystick(third));
+    CHECK(SDL_DetachVirtualJoystick(fourth));
     SDL_Quit();
     return 0;
 }

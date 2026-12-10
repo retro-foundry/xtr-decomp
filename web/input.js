@@ -128,7 +128,7 @@ export class Controls {
 
   pollPads() {
     this.ports.fill(0);
-    this.padPause = 0;
+    this.padPause = this.connectedPorts = 0;
     if (!this.scanPads || document.hidden) return;
     this.scanPads = false;
     let pads;
@@ -148,6 +148,7 @@ export class Controls {
       this.scanPads = true;
       const pad = pads[this.padSlots[i]];
       this.ports[padPorts[i]] = padBits(pad);
+      this.connectedPorts |= 1 << padPorts[i];
       // Standard-mapping button 8 is Back/Select. Do not add it to the
       // driving bits (which are also sent to the host in multiplayer).
       if (!this.guest && pad.mapping === 'standard' && pad.buttons[8]?.pressed)
@@ -181,6 +182,7 @@ export class Controls {
     mod.HEAP16[at / 2 + 3] = this.ports[3];
     mod.HEAPU8[at + 120] = this.edge;
     mod.HEAPU8[at + 121] = nav | (this.ports[1] & 31);
+    mod.HEAPU8[at + 122] = remote < 0 ? this.connectedPorts : this.connectedPorts & ~1;
     this.pending = this.edge = 0;
   }
 

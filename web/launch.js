@@ -1,5 +1,5 @@
 import { openDisplay } from './display.js?v=6';
-import { Controls } from './input.js?v=2';
+import { Controls } from './input.js?v=3';
 import { Netplay, newRoom, validRoom } from './netplay.js';
 
 const byId = id => document.getElementById(id);

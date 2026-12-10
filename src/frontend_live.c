@@ -29,6 +29,12 @@ static void open_menu_on_confirm(XtrFrontendLive *h, uint32_t menu)
     }
 }
 
+static void select_player_count(XtrFrontendLive *h, uint16_t count)
+{
+    if (xtr_player_count_frame(h->draw.frame, h->draw.memory, count) == XTR_PLAYERS_OPEN_MODES)
+        call(h, XTR_MENU_OPEN_ENTRY);
+}
+
 static void push(XtrFrontendLive *h, uint32_t continuation)
 {
     h->push_packed(h->draw.memory.context, continuation);
@@ -395,7 +401,13 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     case OPT_APPLIED:
         f->pc = XTR_MENU_DRAW_ENTRY;
         return true;
-    case 0x86e612: case 0x86ee34: open_menu_on_confirm(h, PLAYER_COUNT_MENU); break;
+    case 0x86e612:
+        if (h->input->connected_ports == XTR_PAD_ALL_PORTS) {
+            select_player_count(h, XTR_CONTROL_SLOTS);
+            break;
+        }
+        /* Fall through. Game Type's Exit always lets players change the count. */
+    case 0x86ee34: open_menu_on_confirm(h, PLAYER_COUNT_MENU); break;
     case 0x86e642: open_menu_on_confirm(h, SETUP_MENU); break;
     case 0x86e73e: case 0x86ebde: open_menu_on_confirm(h, MAIN_MENU); break;
     case 0x86ebc2:
@@ -510,8 +522,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     }
     case 0x86e68e: case 0x86e6a4: case 0x86e6b8: case 0x86e6cc: {
         const uint16_t players = f->pc == 0x86e68e ? 1 : f->pc == 0x86e6a4 ? 2 : f->pc == 0x86e6b8 ? 3 : 4;
-        if (xtr_player_count_frame(f, m, players) == XTR_PLAYERS_OPEN_MODES)
-            call(h, XTR_MENU_OPEN_ENTRY);
+        select_player_count(h, players);
         break;
     }
     case 0x86edcc: case 0x86ee12: {

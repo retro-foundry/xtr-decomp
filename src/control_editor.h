@@ -10,6 +10,9 @@ extern "C" {
 
 enum {
     XTR_CONTROL_SLOTS = 4, XTR_CONTROL_BYTES = 14, XTR_CONTROL_ACTIONS = 5,
+    XTR_CONTROL_MAP_BYTES = XTR_CONTROL_SLOTS * XTR_CONTROL_BYTES,
+    XTR_PAD_ALL_PORTS = (1 << XTR_CONTROL_SLOTS) - 1,
+    XTR_PAD_EXTRA_PORTS = (1 << 2) | (1 << 3),
     XTR_CONTROL_ASSIGNMENTS = 10, XTR_CONTROL_KEYBOARD = 2,
     XTR_CONTROL_KEYS = 0x70,
     XTR_INPUT_ESCAPE = 32, XTR_INPUT_HELP = 64, XTR_INPUT_PAUSE = 128,
@@ -31,8 +34,12 @@ typedef struct {
     uint8_t key[XTR_CONTROL_KEYS];    // Original raw key index, normalized to 0 or 1.
     uint8_t pressed_key;             // A key edge retained until the next game field.
     uint8_t navigation;
+    uint8_t connected_ports;        // Local physical pads, including idle ones.
 } XtrInputFrame;
 
+/* Returns stored or a transient map in scratch. Never changes the saved bindings. */
+const uint8_t *xtr_local_control_map(const uint8_t *stored, const uint8_t *stock, uint8_t connected,
+                                    uint8_t scratch[XTR_CONTROL_MAP_BYTES]);
 uint32_t xtr_sample_frontend_players(const uint8_t *map, const XtrInputFrame *);
 bool xtr_editor_player(XtrControlEditor *, int step);
 bool xtr_editor_device(XtrControlEditor *, uint8_t *, int step, bool adaptor);

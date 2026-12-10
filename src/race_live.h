@@ -1,6 +1,7 @@
 #ifndef XTR_RACE_LIVE_H
 #define XTR_RACE_LIVE_H
 
+#include "control_editor.h"
 #include "frontend_services.h"
 #include "race_dispatch.h"
 #include "race_loop.h"
@@ -17,6 +18,8 @@ typedef struct {
     XtrRaceLoop loop;
     XtrFrontServices *services;
     XtrMusic *music;
+    const XtrInputFrame *input;
+    const uint8_t *stock_controls;
     /* Report a failure without returning. The host owns the fatal diagnostics. */
     void (*program_fault)(void *, XtrRaceProgramFault);
     void (*service_fault)(void *, const XtrFrontServiceFault *);

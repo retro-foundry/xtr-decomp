@@ -57,6 +57,30 @@ static void default_pad_actions(uint8_t *record)
         record[4 + i] = i < XTR_CONTROL_ACTIONS ? (uint8_t)(1u << i) : 0;
 }
 
+const uint8_t *xtr_local_control_map(const uint8_t *stored, const uint8_t *stock, uint8_t connected,
+                                    uint8_t scratch[XTR_CONTROL_MAP_BYTES])
+{
+    /* The first two players already have pad defaults. Replace only the
+       bundled keyboard defaults for players 3 and 4 with free local pads. */
+    unsigned available = connected & XTR_PAD_EXTRA_PORTS;
+    if (!stock || !available) return stored;
+    for (unsigned p = 0; p < XTR_CONTROL_SLOTS; ++p) {
+        const uint8_t device = stored[p * XTR_CONTROL_BYTES];
+        if (device == 3 || device == 4) available &= ~(1u << (device - 1));
+    }
+    const uint8_t *effective = stored;
+    for (unsigned p = 2; p < XTR_CONTROL_SLOTS; ++p) {
+        const unsigned offset = p * XTR_CONTROL_BYTES;
+        if (!(available & (1u << p)) || stored[offset] != XTR_CONTROL_KEYBOARD ||
+            memcmp(stored + offset, stock + offset, XTR_CONTROL_BYTES)) continue;
+        if (effective == stored) memcpy(scratch, stored, XTR_CONTROL_MAP_BYTES);
+        effective = scratch;
+        scratch[offset] = (uint8_t)(p + 1);
+        default_pad_actions(scratch + offset);
+    }
+    return effective;
+}
+
 bool xtr_editor_device(XtrControlEditor *ed, uint8_t *map, int step, bool adaptor)
 {
     uint8_t *record = slot(ed, map);
