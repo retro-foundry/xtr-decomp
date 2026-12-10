@@ -7,20 +7,7 @@
 #include <SDL3/SDL.h>
 #include <stdio.h>
 
-enum { FIELD_NS = 20000000, PRESENT_HZ = 60, SECOND_NS = 1000000000 };
-
-static Uint64 next_present(Uint64 deadline, Uint64 now, unsigned *remainder)
-{
-    /* Retire missed presentation slots, never replay them in a burst. */
-    if (now - deadline >= SECOND_NS / PRESENT_HZ) {
-        deadline = now;
-        *remainder = 0;
-    }
-    *remainder += SECOND_NS % PRESENT_HZ;
-    const Uint64 next = deadline + SECOND_NS / PRESENT_HZ + *remainder / PRESENT_HZ;
-    *remainder %= PRESENT_HZ;
-    return next;
-}
+enum { FIELD_NS = 20000000 };
 
 typedef struct {
     SDL_AudioStream *stream;
@@ -99,15 +86,19 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
     Playback audio = open_audio();
     XtrSdlRunResult result = {XTR_SDL_RUN_OK, {0}};
     XtrSdlRunState state = hooks->state;
-    Uint64 deadline = SDL_GetTicksNS(), last_field = deadline, display_deadline = deadline;
-    unsigned display_remainder = 0;
+    Uint64 deadline = SDL_GetTicksNS(), last_field = deadline;
+    const bool auto_rate = hooks->compose_motion && !hooks->fixed_render_rate;
+    XtrDisplayRate rate = auto_rate ? xtr_sdl_view_refresh(view) : (XtrDisplayRate){hooks->render_hz, 1};
+    XtrPresentClock display;
+    xtr_present_clock_reset(&display, deadline, rate);
     uint8_t key_edge = 0;
     int previous_w = 0, previous_h = 0;
     unsigned want_width = (unsigned)width, want_height = (unsigned)height;
     XtrDisplayRect viewport = {0};
-    bool native_pixels = false;
+    bool sampled = false, visible = true, force_present = false;
     for (unsigned fields = 0; !state.exited && (!limit || fields < limit);) {
         SDL_Event event;
+        bool refresh_changed = false, check_size = false;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 if (!hooks->shutdown(hooks->context)) result.status = XTR_SDL_RUN_GAME_ERROR;
@@ -119,21 +110,47 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
                         result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
                         goto done;
                     }
+                    check_size = refresh_changed = true;
                 } else if (!key_edge) key_edge = xtr_sdl_raw_key(event.key.scancode);
             }
             if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED)
                 xtr_sdl_gamepad_change(view, event.gdevice.which, event.type == SDL_EVENT_GAMEPAD_ADDED);
+            if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED ||
+                event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN)
+                refresh_changed = true;
+            if (event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_HIDDEN) visible = false;
+            if (event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_SHOWN ||
+                event.type == SDL_EVENT_WINDOW_MAXIMIZED) {
+                visible = force_present = check_size = true;
+            }
+            if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESIZED)
+                check_size = true;
+            if (event.type == SDL_EVENT_RENDER_DEVICE_RESET) {
+                if (!xtr_sdl_view_recreate_textures(view)) {
+                    result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
+                    goto done;
+                }
+                force_present = true;
+            }
         }
         const Uint64 now = SDL_GetTicksNS();
-        const bool was_smooth = hooks->compose_motion && native_pixels && state.racing && !state.paused;
-        const Uint64 due = was_smooth && display_deadline < deadline ? display_deadline : deadline;
-        if (now < due) {
+        if (auto_rate && refresh_changed) {
+            const XtrDisplayRate current = xtr_sdl_view_refresh(view);
+            if (rate.numerator != current.numerator || rate.denominator != current.denominator) {
+                rate = current;
+                xtr_present_clock_reset(&display, now, rate);
+            }
+        }
+        const bool was_smooth = visible && hooks->compose_motion && sampled && state.racing && !state.paused;
+        const Uint64 due = was_smooth && display.next < deadline ? display.next : deadline;
+        if (now < due && !check_size && !force_present) {
             const Uint64 wait = due - now;
             SDL_DelayPrecise(wait < 2000000 ? wait : 2000000);
             continue;
         }
-        int output_w, output_h;
-        if (!xtr_sdl_view_size(view, &output_w, &output_h)) {
+        int output_w = previous_w, output_h = previous_h;
+        const bool field_due = now >= deadline;
+        if ((check_size || field_due) && !xtr_sdl_view_size(view, &output_w, &output_h)) {
             result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
             break;
         }
@@ -143,9 +160,11 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
         if (resized && output_w > 0 && output_h > 0) {
             viewport = xtr_aspect_race_fit(hooks->aspect, output_w, output_h);
             if (hooks->set_canvas && hooks->aspect.mode != XTR_ASPECT_ORIGINAL) {
-                native_pixels = viewport.height >= height && viewport.width >= width;
+                const bool native_pixels = viewport.height >= height && viewport.width >= width;
                 want_height = native_pixels ? (unsigned)viewport.height : (unsigned)height;
                 want_width = native_pixels ? (unsigned)viewport.width : xtr_aspect_columns(hooks->aspect, output_w, output_h);
+                sampled = hooks->compose_motion || (native_pixels &&
+                          (want_width != (unsigned)width || want_height != (unsigned)height));
             }
             if (!want_width || want_width > XTR_RACE_MAX_COLUMNS || want_height > XTR_RACE_MAX_ROWS ||
                 want_width * (uint64_t)want_height > XTR_RACE_MAX_PIXELS) {
@@ -154,13 +173,17 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
                          viewport.width, viewport.height);
                 break;
             }
-            if (hooks->set_canvas)
-                hooks->set_canvas(hooks->context, want_width, native_pixels &&
-                                  (hooks->compose_motion || want_width != (unsigned)width ||
-                                   want_height != (unsigned)height) ? want_height : 0);
+            if (hooks->set_canvas && !hooks->set_canvas(hooks->context, want_width, sampled ? want_height : 0)) {
+                result.status = XTR_SDL_RUN_GAME_ERROR;
+                break;
+            }
+            if (hooks->set_canvas && !state.racing &&
+                !xtr_sdl_view_prepare_canvas(view, (int)want_width, (int)want_height)) {
+                result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
+                break;
+            }
         }
         const unsigned previous_race_frame = state.race_frames;
-        const bool field_due = now >= deadline;
         if (field_due) {
             const XtrInputFrame input = xtr_sdl_input(view, key_edge);
             key_edge = 0;
@@ -176,19 +199,16 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
             }
             ++fields;
         }
-        const bool smooth = hooks->compose_motion && native_pixels && state.racing && !state.paused;
-        if (smooth && !was_smooth) {
-            display_deadline = now;
-            display_remainder = 0;
-        }
+        if (!visible || output_w <= 0 || output_h <= 0) continue;
+        const bool smooth = hooks->compose_motion && sampled && state.racing && !state.paused;
+        if (smooth && (!was_smooth || force_present)) xtr_present_clock_reset(&display, now, rate);
         const Uint64 after_field = SDL_GetTicksNS();
         if (smooth) {
-            if (after_field < display_deadline && !resized) continue;
-            if (after_field >= display_deadline)
-                display_deadline = next_present(display_deadline, after_field, &display_remainder);
-        } else if (!resized && (!field_due ||
+            if (display.rate && after_field < display.next && !resized) continue;
+            if (after_field >= display.next) xtr_present_clock_advance(&display, after_field);
+        } else if (!resized && !force_present && (!field_due ||
                    (state.racing && !state.paused && previous_race_frame == state.race_frames))) continue;
-        if (output_w <= 0 || output_h <= 0) continue;
+        force_present = false;
         unsigned columns = (unsigned)width, rows = (unsigned)height;
         const Uint64 since_field = after_field - last_field;
         const unsigned fraction = since_field < FIELD_NS ? (unsigned)(since_field * XTR_RACE_BLEND_ONE / FIELD_NS) :

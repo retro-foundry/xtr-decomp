@@ -399,6 +399,11 @@ bool xtr_game_tick(XtrGame *g, const XtrInputFrame *input)
     const XtrMenuScene scene = xtr_frontend_art_scene(g->art);
     if (!xtr_frontend_tick(&g->field, input, scene == XTR_SCENE_PICKER || scene == XTR_SCENE_PREVIEW))
         fatal(g, "FrontEnd did not reach the next tick boundary", g->frame.pc);
+    if (g->racing && !g->race_art_loaded) {
+        const XtrArtFault art = xtr_race_art_load(g->art_path, &g->race_art);
+        art_fault(g, &art);
+        g->race_art_loaded = true;
+    }
     if (g->renderer.smooth) {
         if (g->racing && !xtr_game_paused(g)) xtr_render_sample_motion(&g->renderer, render_memory(g));
         else g->renderer.have_motion = false;
@@ -422,11 +427,6 @@ bool xtr_game_compose_frame(XtrGame *g, uint32_t *screen, size_t capacity)
     if (setjmp(g->unwind)) return false;
     if (!g->racing) xtr_frontend_live_compose(&g->front, screen);
     else {
-        if (!g->race_art_loaded) {
-            const XtrArtFault art = xtr_race_art_load(g->art_path, &g->race_art);
-            art_fault(g, &art);
-            g->race_art_loaded = true;
-        }
         const XtrRacePresentResult result = g->renderer.canvas.pixels ?
             xtr_race_present_draw_canvas(&g->storage, &g->race_art, g->renderer.canvas, g->palette, screen) :
             xtr_race_present_draw(&g->storage, &g->race_art, g->indices, g->indexed_bytes, g->palette, screen);

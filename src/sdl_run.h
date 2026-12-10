@@ -23,10 +23,12 @@ typedef struct {
     const uint32_t *(*compose)(void *, unsigned *columns, unsigned *rows);
     bool (*shutdown)(void *);
     XtrAspect aspect;
-    void (*set_canvas)(void *, unsigned columns, unsigned rows);
-    /* Optional 60 Hz race presentation. The phase is Q16 between the two
+    bool (*set_canvas)(void *, unsigned columns, unsigned rows);
+    /* Optional independent race presentation. The phase is Q16 between the two
        most recent 50 Hz fields and never triggers a tick or audio mix. */
     const uint32_t *(*compose_motion)(void *, unsigned fraction, unsigned *columns, unsigned *rows);
+    bool fixed_render_rate; /* False follows the active display. */
+    unsigned render_hz;    /* A fixed zero is uncapped. */
 } XtrSdlRunHooks;
 
 typedef enum {

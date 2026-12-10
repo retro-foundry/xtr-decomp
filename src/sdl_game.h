@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-XtrSdlRunResult xtr_sdl_play(XtrGame *, unsigned limit, XtrAspect, bool smooth);
+XtrSdlRunResult xtr_sdl_play(XtrGame *, unsigned limit, XtrAspect, bool smooth, bool fixed_rate, unsigned render_hz);
 
 #ifdef __cplusplus
 }

@@ -28,6 +28,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -741,6 +742,11 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     if (present) view.emplace();
     std::ofstream audio, music_audio, music_state, frame_digests, storage_digests, motion_digests;
     const bool smooth = std::getenv("XTR_TEST_SMOOTH_MOTION") != nullptr;
+    const auto* motion_hz_option = std::getenv("XTR_TEST_MOTION_HZ");
+    const unsigned motion_hz = motion_hz_option ? number(motion_hz_option) : 60;
+    if (!motion_hz || motion_hz > 1000) throw std::runtime_error("Invalid XTR replay presentation rate");
+    const unsigned divisor = std::gcd(motion_hz, 50u);
+    const unsigned field_slots = motion_hz / divisor, present_slots = 50u / divisor;
     unsigned motion_frames = 0;
     Uint64 motion_total_ns = 0;
     Uint64 motion_peak_ns = 0;
@@ -793,8 +799,8 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     };
     for (unsigned field = start + 1; i < frames.size(); ++field) {
         if (field == resize_field) {
-            frontend.native_game()->renderer.output_width = static_cast<u16>(resize_columns);
-            frontend.native_game()->renderer.output_height = static_cast<u16>(resize_height);
+            if (!xtr_race_configure_canvas(&frontend.native_game()->renderer, resize_columns, resize_height))
+                throw std::bad_alloc{};
         }
         const auto [first, past] = events.equal_range(field);
         controls.pressed_key = 0;
@@ -849,15 +855,22 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         const bool live_motion = smooth && frontend.race_started() && !frontend.race_paused() &&
                                  game->renderer.canvas.output_height;
         const auto before_render = capture && storage_digests.is_open() ? storage_digest(game->storage) : 0;
-        // 300 slots/s are an exact common time base for 50 fields/s and 60 draws/s.
+        // Use an exact common time base for 50 game fields and N views per second.
         if (live_motion) {
-            const auto begin = field * 6u;
+            const auto begin = field * field_slots;
             if (!motion_painted) next_motion = begin;
-            for (; next_motion < begin + 6; next_motion += 5) {
+            for (; next_motion < begin + field_slots; next_motion += present_slots) {
+                const auto scene = game->renderer.scene;
+                const auto capacity = game->renderer.scene_capacity;
+                const auto canvas = game->renderer.wide_pixels;
+                const auto bytes = game->renderer.wide_capacity;
                 const auto t0 = SDL_GetTicksNS();
-                frontend.compose(screen, (next_motion - begin) * XTR_RACE_BLEND_ONE / 6u);
+                frontend.compose(screen, (next_motion - begin) * XTR_RACE_BLEND_ONE / field_slots);
                 if (view) view->show(screen);
                 const auto cost = SDL_GetTicksNS() - t0;
+                if (game->renderer.scene != scene || game->renderer.scene_capacity != capacity ||
+                    game->renderer.wide_pixels != canvas || game->renderer.wide_capacity != bytes)
+                    throw std::runtime_error("XTR interpolation replaced a renderer buffer");
                 motion_total_ns += cost;
                 motion_peak_ns = std::max(motion_peak_ns, cost);
                 ++motion_frames;
@@ -1003,8 +1016,7 @@ extern "C" int xtr_replay_main(int argc, char** argv) {
                 (rows ? rows < xtr::screen_height || rows > XTR_RACE_MAX_ROWS : columns % 4) ||
                 columns * rows > XTR_RACE_MAX_PIXELS)
                 throw std::runtime_error("Invalid XTR test race dimensions");
-            frontend->native_game()->renderer.output_width = static_cast<u16>(columns);
-            frontend->native_game()->renderer.output_height = static_cast<u16>(rows);
+            if (!xtr_race_configure_canvas(&frontend->native_game()->renderer, columns, rows)) throw std::bad_alloc{};
         } else if (height) {
             throw std::runtime_error("XTR test race rows also need columns");
         }

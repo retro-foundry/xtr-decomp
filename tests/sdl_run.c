@@ -110,13 +110,14 @@ static const uint32_t *compose_motion(void *context, unsigned fraction, unsigned
     return compose(context, columns, rows);
 }
 
-static void motion_canvas(void *context, unsigned columns, unsigned rows)
+static bool motion_canvas(void *context, unsigned columns, unsigned rows)
 {
     (void)context;
     CHECK(columns >= WIDTH && rows >= HEIGHT);
+    return true;
 }
 
-static void exercise_smooth(void)
+static unsigned exercise_smooth(bool fixed, unsigned hz)
 {
     Game game = {.mode = SMOOTH};
     const XtrSdlRunHooks hooks = {
@@ -124,11 +125,33 @@ static void exercise_smooth(void)
         .tick = tick, .audio = mix, .compose = compose, .shutdown = shutdown,
         .aspect = {XTR_ASPECT_AUTO, 0, 0},
         .set_canvas = motion_canvas, .compose_motion = compose_motion,
+        .fixed_render_rate = fixed, .render_hz = hz,
     };
-    const XtrSdlRunResult result = xtr_sdl_run(&hooks, 320, 256, 51);
-    CHECK(result.status == XTR_SDL_RUN_OK && game.ticks == 51 && game.mixed == 51);
-    CHECK(game.shown >= 54 && game.shown <= 62 && game.repeats > 0);
+    const XtrSdlRunResult result = xtr_sdl_run(&hooks, 320, 256, 26);
+    CHECK(result.status == XTR_SDL_RUN_OK && game.ticks == 26 && game.mixed == 26);
+    CHECK(game.repeats > 0);
     CHECK(!game.shutdown);
+    return game.shown;
+}
+
+static void exercise_pacer(void)
+{
+    const XtrDisplayRate rates[] = {{60, 1}, {144, 1}, {240, 1}, {360, 1}, {60000, 1001}};
+    XtrPresentClock clock;
+    for (unsigned i = 0; i < sizeof rates / sizeof *rates; ++i) {
+        const XtrDisplayRate rate = rates[i];
+        xtr_present_clock_reset(&clock, 10, rate);
+        for (unsigned frame = 1; frame <= rate.numerator; ++frame) {
+            xtr_present_clock_advance(&clock, clock.next);
+            CHECK(clock.next == 10 + (uint64_t)frame * XTR_NS_PER_SECOND * rate.denominator / rate.numerator);
+        }
+    }
+    const uint64_t late = clock.next + 99999999;
+    xtr_present_clock_advance(&clock, late);
+    CHECK(clock.next > late && clock.next <= late + clock.whole + 1);
+    xtr_present_clock_reset(&clock, late, (XtrDisplayRate){0, 1});
+    xtr_present_clock_advance(&clock, late + 5);
+    CHECK(!clock.rate && clock.next == late);
 }
 
 static void exercise(enum Mode mode, unsigned shown, unsigned shutdowns)
@@ -174,11 +197,12 @@ static bool resize_tick(void *context, const XtrInputFrame *input, XtrSdlRunStat
     return true;
 }
 
-static void resized(void *context, unsigned columns, unsigned rows)
+static bool resized(void *context, unsigned columns, unsigned rows)
 {
     Resize *run = context;
     run->columns = columns;
     run->rows = rows ? rows : 256;
+    return true;
 }
 
 static const uint32_t *resize_compose(void *context, unsigned *columns, unsigned *rows)
@@ -238,13 +262,20 @@ static void exercise_wide(void)
 
 int main(void)
 {
+    exercise_pacer();
     CHECK(SDL_Init(SDL_INIT_EVENTS));
     exercise(FIELD_LIMIT, 4, 0);
     exercise(GAME_EXIT, 1, 0);
     exercise(WINDOW_CLOSE, 1, 1);
     exercise(AUDIO_FAILURE, 0, 0);
     exercise_wide();
-    exercise_smooth();
+    const unsigned automatic = exercise_smooth(false, 0);
+    const unsigned fast = exercise_smooth(true, 240);
+    const unsigned uncapped = exercise_smooth(true, 0);
+    CHECK(automatic >= 27 && automatic <= 32);
+    CHECK(fast > 75 && fast <= 124 && uncapped > fast);
+    printf("In 500 ms with 26 game ticks and audio mixes: %u auto, %u at 240 Hz, %u uncapped draws\n",
+           automatic, fast, uncapped);
     SDL_Quit();
     return 0;
 }

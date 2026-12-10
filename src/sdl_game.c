@@ -39,17 +39,7 @@ static const uint32_t *compose_frame(void *ctx, unsigned *columns, unsigned *row
     const size_t needed = (size_t)*columns * *rows;
     uint32_t *pixels = p->screen;
     if (needed > XTR_CHUNKY_PIXELS) {
-        if (needed > p->capacity) {
-            uint32_t *next = realloc(p->wide, needed * sizeof *next);
-            if (!next) {
-                p->game->error.kind = XTR_GAME_NO_MEMORY;
-                snprintf(p->game->error.detail, sizeof p->game->error.detail,
-                         "Unable to allocate %ux%u XTR screen", *columns, *rows);
-                return NULL;
-            }
-            p->wide = next;
-            p->capacity = needed;
-        }
+        if (needed > p->capacity) return NULL;
         pixels = p->wide;
     }
     const bool drawn = smooth ? xtr_game_compose_motion(p->game, fraction, pixels, needed) :
@@ -67,11 +57,25 @@ static const uint32_t *compose_motion(void *ctx, unsigned fraction, unsigned *co
     return compose_frame(ctx, columns, rows, true, fraction);
 }
 
-static void set_canvas(void *ctx, unsigned columns, unsigned rows)
+static bool set_canvas(void *ctx, unsigned columns, unsigned rows)
 {
-    XtrRaceRenderer *renderer = &((Player *)ctx)->game->renderer;
-    renderer->output_width = (uint16_t)columns;
-    renderer->output_height = (uint16_t)rows;
+    Player *p = ctx;
+    XtrRaceRenderer *renderer = &p->game->renderer;
+    const size_t pixels = (size_t)columns * (rows ? rows : XTR_CHUNKY_HEIGHT);
+    if (pixels > XTR_CHUNKY_PIXELS && pixels > p->capacity) {
+        uint32_t *next = realloc(p->wide, pixels * sizeof *next);
+        if (!next) goto no_memory;
+        p->wide = next;
+        p->capacity = pixels;
+    }
+    if (!xtr_race_configure_canvas(renderer, columns, rows)) goto no_memory;
+    return true;
+
+no_memory:
+    p->game->error.kind = XTR_GAME_NO_MEMORY;
+    snprintf(p->game->error.detail, sizeof p->game->error.detail, "Unable to reserve XTR %ux%u screen buffers",
+             columns, rows ? rows : XTR_CHUNKY_HEIGHT);
+    return false;
 }
 
 static bool shutdown(void *ctx)
@@ -80,12 +84,12 @@ static bool shutdown(void *ctx)
     return xtr_game_shutdown(p->game);
 }
 
-XtrSdlRunResult xtr_sdl_play(XtrGame *g, unsigned limit, XtrAspect aspect, bool smooth)
+XtrSdlRunResult xtr_sdl_play(XtrGame *g, unsigned limit, XtrAspect aspect, bool smooth, bool fixed_rate, unsigned render_hz)
 {
     Player player = {.game = g};
     g->renderer.smooth = smooth && aspect.mode != XTR_ASPECT_ORIGINAL;
     const XtrSdlRunHooks hooks = {&player, run_state(g), tick, audio, compose, shutdown, aspect, set_canvas,
-                                  g->renderer.smooth ? compose_motion : NULL};
+                                  g->renderer.smooth ? compose_motion : NULL, fixed_rate, render_hz};
     const XtrSdlRunResult result = xtr_sdl_run(&hooks, XTR_CHUNKY_WIDTH, XTR_CHUNKY_HEIGHT, limit);
     free(player.wide);
     return result;

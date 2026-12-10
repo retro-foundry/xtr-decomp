@@ -3,6 +3,7 @@
 #include "race_backdrop.h"
 #include "race_display_config.h"
 #include "race_extra_view.h"
+#include "race_projectile_pool.h"
 #include "race_ram.h"
 #include "race_raster.h"
 #include "race_sprite_art.h"
@@ -74,9 +75,42 @@ static void finish_callback(XtrCallbackState *f, XtrEffectMemory m)
 void xtr_race_renderer_release(XtrRaceRenderer *r)
 {
     free(r->scene);
-    free(r->ground_columns);
     free(r->wide_pixels);
     *r = (XtrRaceRenderer){0};
+}
+
+bool xtr_race_configure_canvas(XtrRaceRenderer *r, unsigned columns, unsigned rows)
+{
+    /* A sampled canvas divides its physical rows among the cameras. The
+       classic wide lanes may each use up to the original 256 rows. */
+    size_t bytes = 0;
+    if (rows) bytes = (size_t)columns * rows;
+    else if (columns > XTR_CHUNKY_WIDTH) bytes = (size_t)columns * XTR_CHUNKY_HEIGHT * 4u;
+    if (bytes > r->wide_capacity) {
+        uint8_t *next = realloc(r->wide_pixels, bytes);
+        if (!next) return false;
+        r->wide_pixels = next;
+        r->wide_capacity = bytes;
+        if (r->canvas.pixels) r->canvas.pixels = next; /* Keep the held frame valid during resize. */
+    }
+    r->output_width = (uint16_t)columns;
+    r->output_height = (uint16_t)rows;
+    return true;
+}
+
+bool xtr_race_reserve_scene(XtrRaceRenderer *r, XtrEffectMemory m)
+{
+    /* A view can see the whole authored object bank, both effect pools,
+       all cars and every driver's dust list. Reserve before rasterizing. */
+    const size_t capacity = xtr_ram_read16(m, xtr_ram_read32(m, ACTIVE_COURSE) + 0xbe) +
+        XTR_RACE_POSE_CARS + XTR_PRIMARY_SPRITES + XTR_TRANSIENT_SPRITES +
+        XTR_DUST_CARS * ((XTR_DUST_BANK_BYTES - 2u) / XTR_EFFECT_OBJECT_BYTES);
+    if (capacity <= r->scene_capacity) return true;
+    XtrSceneEntry *next = realloc(r->scene, capacity * sizeof *next);
+    if (!next) return false;
+    r->scene = next;
+    r->scene_capacity = capacity;
+    return true;
 }
 
 static void snapshot_pose(XtrEffectMemory m, uint32_t car)
@@ -217,12 +251,7 @@ static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderS
     /* XHDR's border tile is already resolved in the padded map. It is
        distinct from the descriptor's replacement tile for pickups. */
     TrackTextures textures = {m, tiles, dest.linear ? xtr_ram_read32(m, tiles - 4u) : 0};
-    if (!dest.linear && width > r->ground_stride) {
-        uint16_t *next = realloc(r->ground_columns, (size_t)width * 3u * sizeof *next);
-        if (!next) return "unable to allocate XTR ground scanline order";
-        r->ground_columns = next;
-        r->ground_stride = width;
-    }
+    if (!dest.linear && width > XTR_CHUNKY_WIDTH) return "XTR classic ground is wider than the original raster";
     bool ready[3] = {false, false, false};
     unsigned row = dest.height;
     const uint16_t camera_height = xtr_ram_read16(m, VIEW_GROUND_HEIGHT);
@@ -256,7 +285,7 @@ static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderS
             const unsigned gap = gaps[quadrant];
             if (!gap) return "Unknown XTR ground byte layout";
             const unsigned layout = gap == 2 ? 0 : gap == 4 ? 1 : 2;
-            uint16_t *order = r->ground_columns + layout * r->ground_stride;
+            uint16_t *order = r->ground_columns + layout * XTR_CHUNKY_WIDTH;
             if (!ready[layout]) {
                 if (!xtr_road_column_order(width, gap, lanes, order)) return "XTR ground columns exceed the viewport";
                 ready[layout] = true;
@@ -291,14 +320,7 @@ static bool project(Scene *s, uint32_t object, XtrScenePoint position, bool car)
     if (!xtr_scene_project_range(s->camera, s->basis, position, car, s->extended_distance, &entry.projection))
         return true;
     XtrRaceRenderer *r = s->renderer;
-    if (s->count == r->scene_capacity) {
-        if (r->scene_capacity > SIZE_MAX / sizeof entry / 2u) return false;
-        const size_t capacity = r->scene_capacity ? r->scene_capacity * 2u : 64u;
-        XtrSceneEntry *next = realloc(r->scene, capacity * sizeof entry);
-        if (!next) return false;
-        r->scene = next;
-        r->scene_capacity = capacity;
-    }
+    if (s->count == r->scene_capacity) return false;
     r->scene[s->count++] = entry;
     return true;
 }
@@ -458,7 +480,7 @@ static const char *draw_scene(const Scene *s, XtrRenderStats *stats, Target dest
 static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats, Target dest,
                                 uint32_t view)
 {
-    const char *allocation_failure = "unable to allocate XTR scene draw list";
+    const char *full = "XTR scene draw list exceeds the course reservation";
     if (!dest.motion) {
         const XtrScenePoint origin = {xtr_ram_read16(m, view + 0x74), xtr_ram_read16(m, view + 0x76)};
         const XtrSceneMarkerAngles angles = xtr_scene_marker_angles(xtr_ram_read16(m, view + 0x60));
@@ -482,7 +504,7 @@ static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRender
         const XtrScenePoint point = pose ? (XtrScenePoint){pose->car_x >> 17, pose->car_z >> 17} :
                                           (XtrScenePoint){xtr_ram_read16(m, car + 0x74), xtr_ram_read16(m, car + 0x76)};
         if (!project(&scene, car, point, true))
-            return allocation_failure;
+            return full;
     }
     const size_t cars = scene.count;
     uint16_t last = xtr_ram_read16(m, EFFECT_LAST);
@@ -494,21 +516,21 @@ static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRender
             const uint32_t graphic = xtr_ram_read32(m, effect + 8);
             const XtrScenePoint pos = xtr_scene_effect_position((XtrScenePoint){x, xtr_ram_read16(m, effect + 4)},
                 (XtrScenePoint){xtr_ram_read16(m, graphic), xtr_ram_read16(m, graphic + 8)});
-            if (!project(&scene, effect, pos, false)) return allocation_failure;
+            if (!project(&scene, effect, pos, false)) return full;
             effect += 16;
         } while (last--);
     }
     const size_t cars_and_effects = scene.count;
     if (!walk_objects(&scene, view, xtr_ram_read32(m, TRANSIENT_OBJECTS), xtr_ram_read16(m, TRANSIENT_LAST)) ||
         !walk_objects(&scene, view, xtr_ram_read32(m, PRIMARY_OBJECTS), xtr_ram_read16(m, PRIMARY_LAST)))
-        return allocation_failure;
+        return full;
     const uint16_t owned = xtr_ram_read16(m, OWNED_MODE);
     if (!(owned & 0x8000u)) {
         if (!owned) {
-            if (!walk_owned(&scene, view, xtr_ram_read32(m, view + 0x16))) return allocation_failure;
+            if (!walk_owned(&scene, view, xtr_ram_read32(m, view + 0x16))) return full;
         } else {
             for (uint32_t i = 1; i <= 8; ++i)
-                if (!walk_owned(&scene, view, xtr_ram_read32(m, OWNED_LISTS - 4u * i))) return allocation_failure;
+                if (!walk_owned(&scene, view, xtr_ram_read32(m, OWNED_LISTS - 4u * i))) return full;
         }
     }
     if (stats) {
@@ -568,12 +590,7 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
             }
         }
         const size_t bytes = (size_t)columns * rows * count;
-        if (bytes > r->wide_capacity) {
-            uint8_t *next = realloc(r->wide_pixels, bytes);
-            if (!next) return "Unable to allocate XTR wide race canvas";
-            r->wide_pixels = next;
-            r->wide_capacity = bytes;
-        }
+        if (bytes > r->wide_capacity) return "XTR wide race canvas exceeds its reservation";
         r->canvas = (XtrRaceCanvas){r->wide_pixels, columns, rows, (uint16_t)count, r->output_width,
                                    output_height, road_rows, base_road_rows};
     }

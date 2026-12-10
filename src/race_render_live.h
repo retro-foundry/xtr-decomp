@@ -2,6 +2,7 @@
 #define XTR_RACE_RENDER_LIVE_H
 
 #include "callback_state.h"
+#include "chunky_frame.h"
 #include "race_canvas.h"
 #include "race_effects.h"
 #include "race_scene.h"
@@ -31,12 +32,12 @@ typedef struct {
     bool extra;
 } XtrRaceMotion;
 
-/* Zero-initialize once. Buffers grow as needed and are reused by all views. */
+/* Zero-initialize once. Scratch buffers are reserved on load/resize and
+   shared by every view and all interpolated draws. */
 typedef struct {
     XtrSceneEntry *scene;
     size_t scene_capacity;
-    uint16_t *ground_columns;
-    size_t ground_stride;
+    uint16_t ground_columns[3 * XTR_CHUNKY_WIDTH];
     uint8_t *wide_pixels;
     size_t wide_capacity;
     uint16_t output_width, output_height;
@@ -50,6 +51,8 @@ typedef struct {
 } XtrRaceRenderer;
 
 void xtr_race_renderer_release(XtrRaceRenderer *renderer);
+bool xtr_race_configure_canvas(XtrRaceRenderer *, unsigned columns, unsigned rows);
+bool xtr_race_reserve_scene(XtrRaceRenderer *, XtrEffectMemory);
 const char *xtr_render_snapshot(XtrCallbackState *frame, XtrEffectMemory memory);
 const char *xtr_render_viewports(XtrRaceRenderer *renderer, XtrCallbackState *frame,
                                 XtrEffectMemory memory, bool trace);

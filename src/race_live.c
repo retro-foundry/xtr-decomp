@@ -289,8 +289,11 @@ bool xtr_race_live_step(XtrRaceLive *r)
         return true;
     case XTR_RACE_STATUS_ART: case XTR_RACE_SESSION_BEGIN: case XTR_RACE_SESSION_END: {
         const XtrRaceSession s = session(r);
-        if (entry == XTR_RACE_SESSION_BEGIN) require_effect(r, xtr_race_session_start(f, &s));
-        else if (entry == XTR_RACE_SESSION_END) require_effect(r, xtr_race_session_finish(f, &s));
+        if (entry == XTR_RACE_SESSION_BEGIN) {
+            require_effect(r, xtr_race_session_start(f, &s));
+            if (!xtr_race_reserve_scene(r->gameplay.renderer, s.display.memory))
+                fault(r, "unable to reserve XTR scene draw list", entry);
+        } else if (entry == XTR_RACE_SESSION_END) require_effect(r, xtr_race_session_finish(f, &s));
         else {
             require_effect(r, xtr_race_session_status_art(f, &s));
             return_to_caller(r, false);

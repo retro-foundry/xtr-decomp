@@ -2,15 +2,85 @@
 
 #include <SDL3/SDL.h>
 
+#ifdef _WIN32
+#define COBJMACROS
+#include <d3d11.h>
+#endif
+
+typedef struct {
+    SDL_Texture *handle;
+#ifdef _WIN32
+    ID3D11Texture2D *target, *staging;
+    ID3D11DeviceContext *context;
+#endif
+} XtrSdlTexture;
+
 struct XtrSdlView {
     SDL_Window *window;
     SDL_Renderer *renderer;
-    SDL_Texture *texture;
-    SDL_Texture *wide_texture;
+    XtrSdlTexture texture, wide_texture;
     int width, height, wide_columns, wide_rows;
     bool gamepads, positioned;
     SDL_Gamepad *pad[XTR_CONTROL_SLOTS];
 };
+
+static void destroy_texture(XtrSdlTexture *texture)
+{
+#ifdef _WIN32
+    if (texture->staging) ID3D11Texture2D_Release(texture->staging);
+    if (texture->context) ID3D11DeviceContext_Release(texture->context);
+#endif
+    if (texture->handle) SDL_DestroyTexture(texture->handle);
+    *texture = (XtrSdlTexture){0};
+}
+
+static bool create_texture(SDL_Renderer *renderer, XtrSdlTexture *texture, int width, int height)
+{
+    texture->handle = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+    if (!texture->handle || !SDL_SetTextureScaleMode(texture->handle, SDL_SCALEMODE_NEAREST)) return false;
+#ifdef _WIN32
+    texture->target = SDL_GetPointerProperty(SDL_GetTextureProperties(texture->handle),
+                                            SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, NULL);
+    if (texture->target) {
+        /* SDL's D3D11 upload allocates a temporary staging texture on each
+           update or lock. Keep one upload surface owned by this canvas. */
+        ID3D11Device *device = NULL;
+        ID3D11Texture2D_GetDevice(texture->target, &device);
+        D3D11_TEXTURE2D_DESC desc;
+        ID3D11Texture2D_GetDesc(texture->target, &desc);
+        desc.BindFlags = desc.MiscFlags = 0;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        const HRESULT result = ID3D11Device_CreateTexture2D(device, &desc, NULL, &texture->staging);
+        if (SUCCEEDED(result)) ID3D11Device_GetImmediateContext(device, &texture->context);
+        ID3D11Device_Release(device);
+        if (FAILED(result)) return SDL_SetError("Reserve XTR upload texture (0x%08x)", (unsigned)result);
+    }
+#endif
+    return true;
+}
+
+static bool upload(const XtrSdlTexture *texture, const uint32_t *pixels, int width, int height)
+{
+    const unsigned pitch = (unsigned)width * sizeof *pixels;
+#ifdef _WIN32
+    if (texture->staging) {
+        D3D11_MAPPED_SUBRESOURCE map;
+        ID3D11Resource *staging = (ID3D11Resource *)texture->staging;
+        const HRESULT result = ID3D11DeviceContext_Map(texture->context, staging, 0, D3D11_MAP_WRITE, 0, &map);
+        if (FAILED(result)) return SDL_SetError("Map XTR upload texture (0x%08x)", (unsigned)result);
+        if (map.RowPitch == pitch) SDL_memcpy(map.pData, pixels, (size_t)pitch * height);
+        else for (int y = 0; y < height; ++y)
+            SDL_memcpy((uint8_t *)map.pData + (size_t)y * map.RowPitch, pixels + (size_t)y * width, pitch);
+        ID3D11DeviceContext_Unmap(texture->context, staging, 0);
+        ID3D11DeviceContext_CopyResource(texture->context, (ID3D11Resource *)texture->target, staging);
+        return true;
+    }
+#else
+    (void)height;
+#endif
+    return SDL_UpdateTexture(texture->handle, NULL, pixels, (int)pitch);
+}
 
 void xtr_sdl_view_destroy(XtrSdlView *view)
 {
@@ -18,8 +88,8 @@ void xtr_sdl_view_destroy(XtrSdlView *view)
     for (unsigned i = 0; i < XTR_CONTROL_SLOTS; ++i)
         if (view->pad[i]) SDL_CloseGamepad(view->pad[i]);
     if (view->gamepads) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
-    if (view->texture) SDL_DestroyTexture(view->texture);
-    if (view->wide_texture) SDL_DestroyTexture(view->wide_texture);
+    destroy_texture(&view->texture);
+    destroy_texture(&view->wide_texture);
     if (view->renderer) SDL_DestroyRenderer(view->renderer);
     if (view->window) SDL_DestroyWindow(view->window);
     SDL_free(view);
@@ -42,9 +112,7 @@ XtrSdlView *xtr_sdl_view_create(const char *title, int width, int height)
     if (!view->renderer || !SDL_SetRenderLogicalPresentation(view->renderer, width, height,
                                                              SDL_LOGICAL_PRESENTATION_INTEGER_SCALE))
         goto fail;
-    view->texture = SDL_CreateTexture(view->renderer, SDL_PIXELFORMAT_ARGB8888,
-                                      SDL_TEXTUREACCESS_STREAMING, width, height);
-    if (!view->texture || !SDL_SetTextureScaleMode(view->texture, SDL_SCALEMODE_NEAREST) ||
+    if (!create_texture(view->renderer, &view->texture, width, height) ||
         !SDL_SetRenderDrawColor(view->renderer, 0, 0, 0, 255)) goto fail;
     view->width = width;
     view->height = height;
@@ -70,9 +138,9 @@ fail: {
 
 bool xtr_sdl_view_present(const XtrSdlView *view, const uint32_t *pixels)
 {
-    return SDL_UpdateTexture(view->texture, NULL, pixels, view->width * (int)sizeof(uint32_t)) &&
+    return upload(&view->texture, pixels, view->width, view->height) &&
            SDL_RenderClear(view->renderer) &&
-           SDL_RenderTexture(view->renderer, view->texture, NULL, NULL) &&
+           SDL_RenderTexture(view->renderer, view->texture.handle, NULL, NULL) &&
            SDL_RenderPresent(view->renderer);
 }
 
@@ -112,29 +180,54 @@ bool xtr_sdl_view_fullscreen(XtrSdlView *view)
     return SDL_SetWindowFullscreen(view->window, !(SDL_GetWindowFlags(view->window) & SDL_WINDOW_FULLSCREEN));
 }
 
+XtrDisplayRate xtr_sdl_view_refresh(const XtrSdlView *view)
+{
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(view->window);
+    const SDL_DisplayMode *mode = display ? SDL_GetCurrentDisplayMode(display) : NULL;
+    if (mode && mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0 &&
+        (uint64_t)mode->refresh_rate_numerator <= (uint64_t)XTR_NS_PER_SECOND * mode->refresh_rate_denominator)
+        return (XtrDisplayRate){(unsigned)mode->refresh_rate_numerator, (unsigned)mode->refresh_rate_denominator};
+    if (mode && mode->refresh_rate >= 1.f && mode->refresh_rate < (float)XTR_NS_PER_SECOND)
+        return (XtrDisplayRate){(unsigned)(mode->refresh_rate + 0.5f), 1};
+    return (XtrDisplayRate){60, 1};
+}
+
+bool xtr_sdl_view_prepare_canvas(XtrSdlView *view, int columns, int rows)
+{
+    const bool expanded = columns != view->width || rows != view->height;
+    if (expanded && (columns != view->wide_columns || rows != view->wide_rows)) {
+        destroy_texture(&view->wide_texture);
+        view->wide_columns = view->wide_rows = 0;
+        if (!create_texture(view->renderer, &view->wide_texture, columns, rows)) return false;
+        view->wide_columns = columns;
+        view->wide_rows = rows;
+    }
+    return true;
+}
+
+bool xtr_sdl_view_recreate_textures(XtrSdlView *view)
+{
+    destroy_texture(&view->texture);
+    destroy_texture(&view->wide_texture);
+    view->wide_columns = view->wide_rows = 0;
+    return create_texture(view->renderer, &view->texture, view->width, view->height);
+}
+
 bool xtr_sdl_view_present_canvas(XtrSdlView *view, const uint32_t *pixels, int columns, int rows, XtrDisplayRect dest)
 {
     if (!view->positioned) {
         if (!SDL_SetRenderLogicalPresentation(view->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED)) return false;
         view->positioned = true;
     }
+    if (!xtr_sdl_view_prepare_canvas(view, columns, rows)) return false;
     const bool expanded = columns != view->width || rows != view->height;
-    if (expanded && (columns != view->wide_columns || rows != view->wide_rows)) {
-        SDL_DestroyTexture(view->wide_texture);
-        view->wide_texture = SDL_CreateTexture(view->renderer, SDL_PIXELFORMAT_ARGB8888,
-                                               SDL_TEXTUREACCESS_STREAMING, columns, rows);
-        view->wide_columns = view->wide_rows = 0;
-        if (!view->wide_texture || !SDL_SetTextureScaleMode(view->wide_texture, SDL_SCALEMODE_NEAREST)) return false;
-        view->wide_columns = columns;
-        view->wide_rows = rows;
-    }
-    SDL_Texture *texture = expanded ? view->wide_texture : view->texture;
+    const XtrSdlTexture *texture = expanded ? &view->wide_texture : &view->texture;
     const SDL_FRect dst = {(float)dest.x, (float)dest.y, (float)dest.width, (float)dest.height};
     const SDL_FRect src = {0, 0, (float)(dest.source_width ? dest.source_width : columns),
                                 (float)(dest.source_height ? dest.source_height : rows)};
-    return SDL_UpdateTexture(texture, NULL, pixels, columns * (int)sizeof(uint32_t)) &&
+    return upload(texture, pixels, columns, rows) &&
            SDL_RenderClear(view->renderer) &&
-           SDL_RenderTexture(view->renderer, texture, &src, &dst) &&
+           SDL_RenderTexture(view->renderer, texture->handle, &src, &dst) &&
            SDL_RenderPresent(view->renderer);
 }
 
