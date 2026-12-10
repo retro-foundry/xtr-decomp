@@ -338,6 +338,13 @@ if(XTR_WITH_SDL)
   endif()
   target_link_libraries(xtr_frontend PRIVATE xtr_storage xtr_race_rules)
   xtr_link_sdl(xtr_frontend)
+  if(CMAKE_GENERATOR MATCHES "^Visual Studio")
+    set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT xtr_frontend)
+    # Use the bundled source data from F5 without copying it into each configuration.
+    set_property(TARGET xtr_frontend PROPERTY VS_DEBUGGER_COMMAND_ARGUMENTS
+      "\"${CMAKE_CURRENT_SOURCE_DIR}/data/FrontEnd.xtrp\" \"${CMAKE_CURRENT_SOURCE_DIR}/data/assets\" \"${CMAKE_CURRENT_SOURCE_DIR}/data/art\"")
+    set_property(TARGET xtr_frontend PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:xtr_frontend>")
+  endif()
   if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_link_options(xtr_frontend PRIVATE -Wl,--gc-sections)
   endif()

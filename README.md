@@ -18,14 +18,25 @@ in the parent framework record the decompilation and original-game comparisons.
 ## Build and play
 
 Use Python 3.11 or newer, CMake 3.20 or newer, Ninja, a C11 compiler,
-and an installed SDL3 development package (3.2 or newer). Windows builds
-use MinGW with the matching SDL3 SDK. For example:
+and an installed SDL3 development package (3.2 or newer) for the build script.
+On Windows, the script can use MinGW with the matching SDL3 SDK. For example:
 
 ```powershell
 git config --local core.hooksPath .githooks
 python scripts/build_native.py --cc gcc --sdl3-dir C:/SDL3/lib/cmake/SDL3
 build/native/xtr_frontend.exe
 ```
+
+To use Visual Studio 2022, install its Desktop development with C++
+workload for the MSVC C compiler and use the VC version of the SDL3 SDK.
+Generate the solution from the native checkout:
+
+```powershell
+cmake -S . -B build/VisualStudio -G "Visual Studio 17 2022" -A x64 -DSDL3_DIR=C:/SDL3/cmake
+```
+
+Open `build/VisualStudio/xtr_native.sln`, choose Release x64, and press F5.
+The startup project runs the C game with the bundled data in this checkout.
 
 On Linux with SDL3 installed in the standard location, run
 `python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
