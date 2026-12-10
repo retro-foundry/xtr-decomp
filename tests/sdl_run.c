@@ -122,7 +122,13 @@ static bool resize_tick(void *context, const XtrInputFrame *input, XtrSdlRunStat
     SDL_Window **windows = SDL_GetWindows(&count);
     CHECK(windows && count == 1);
     ++run->tick;
-    if (run->tick == 1) CHECK(SDL_SetWindowSize(windows[0], 1731, 469));
+    if (run->tick == 1) {
+        int width, height;
+        CHECK(SDL_GetWindowSizeInPixels(windows[0], &width, &height));
+        const XtrDisplayRect menu = xtr_aspect_fit_ui(320, 256, width, height);
+        CHECK(menu.y == 0 && menu.height == height);
+        CHECK(SDL_SetWindowSize(windows[0], 1731, 469));
+    }
     if (run->tick == 3) CHECK(SDL_SetWindowSize(windows[0], 640, 700));
     SDL_free(windows);
     state->racing = true;
@@ -174,6 +180,17 @@ static void exercise_wide(void)
     CHECK(fit.width == 160 && fit.height == 128 && fit.x == 20 && fit.y == 55);
     fit = xtr_aspect_fit_ui(1811, 679, 1100, 500);
     CHECK(fit.width == 905 && fit.height == 339 && fit.source_width == 1810 && fit.source_height == 678);
+    CHECK(xtr_aspect_parse("16:9", &aspect));
+    fit = xtr_aspect_startup_window(aspect, 320, 256, 1366, 768);
+    CHECK(fit.width == 910 && fit.height == 512);
+    fit = xtr_aspect_startup_window(aspect, 320, 256, 2528, 1328);
+    CHECK(fit.width == 1820 && fit.height == 1024);
+    CHECK(xtr_aspect_parse("original", &aspect));
+    fit = xtr_aspect_startup_window(aspect, 320, 256, 1366, 768);
+    CHECK(fit.width == 640 && fit.height == 512);
+    CHECK(xtr_aspect_parse("64:1", &aspect));
+    fit = xtr_aspect_startup_window(aspect, 320, 256, 1366, 768);
+    CHECK(fit.width == 1366 && fit.height == 256);
     Resize resize = {0};
     const XtrSdlRunHooks hooks = {&resize, {0}, resize_tick, resize_mix, resize_compose, NULL,
                                  {XTR_ASPECT_AUTO, 0, 0}, resized};

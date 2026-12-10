@@ -90,3 +90,20 @@ XtrDisplayRect xtr_aspect_fit_ui(int width, int height, int output_width, int ou
                             divisor > 1 && crop_w < source_width ? crop_w : 0,
                             divisor > 1 && crop_h < source_height ? crop_h : 0};
 }
+
+XtrDisplayRect xtr_aspect_startup_window(XtrAspect aspect, int menu_width, int menu_height, int usable_width, int usable_height)
+{
+    const XtrAspect base = {XTR_ASPECT_FIXED, (uint32_t)menu_width, (uint32_t)menu_height};
+    if (!aspect.width || !aspect.height || aspect.mode == XTR_ASPECT_ORIGINAL ||
+        (uint64_t)aspect.width * base.height < (uint64_t)aspect.height * base.width) aspect = base;
+    if (usable_width < menu_width) usable_width = menu_width;
+    if (usable_height < menu_height) usable_height = menu_height;
+    if (usable_height > menu_height * 4) usable_height = menu_height * 4;
+    const XtrDisplayRect fit = xtr_aspect_fit(aspect, usable_width, usable_height);
+    const int height_limit = fit.height < menu_height ? menu_height : fit.height;
+    /* Start at a whole power-of-two menu height. A wider client area can
+       leave gutters beside the title, but never above and below it. */
+    const XtrDisplayRect menu = xtr_aspect_fit_ui(menu_width, menu_height, usable_width, height_limit);
+    const XtrDisplayRect window = xtr_aspect_fit(aspect, usable_width, menu.height);
+    return (XtrDisplayRect){0, 0, window.width, menu.height};
+}

@@ -18,6 +18,7 @@ unsigned xtr_aspect_columns(XtrAspect, int output_width, int output_height);
 XtrDisplayRect xtr_aspect_fit(XtrAspect, int output_width, int output_height);
 XtrDisplayRect xtr_aspect_race_fit(XtrAspect, int output_width, int output_height);
 XtrDisplayRect xtr_aspect_fit_ui(int source_width, int source_height, int output_width, int output_height);
+XtrDisplayRect xtr_aspect_startup_window(XtrAspect, int menu_width, int menu_height, int usable_width, int usable_height);
 
 #ifdef __cplusplus
 }

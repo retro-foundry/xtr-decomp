@@ -35,7 +35,7 @@ XtrSdlView *xtr_sdl_view_create(const char *title, int width, int height)
         SDL_OutOfMemory();
         return NULL;
     }
-    view->window = SDL_CreateWindow(title, width * 3, height * 3, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    view->window = SDL_CreateWindow(title, width * 2, height * 2, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!view->window) goto fail;
     if (!SDL_SetWindowMinimumSize(view->window, width, height)) goto fail;
     view->renderer = SDL_CreateRenderer(view->window, NULL);
@@ -78,21 +78,28 @@ bool xtr_sdl_view_present(const XtrSdlView *view, const uint32_t *pixels)
 
 bool xtr_sdl_view_prepare_aspect(XtrSdlView *view, XtrAspect aspect)
 {
-    if (aspect.mode == XTR_ASPECT_ORIGINAL) return true;
     const SDL_DisplayID display = SDL_GetDisplayForWindow(view->window);
     const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(display);
     SDL_Rect usable;
-    if (!mode || !SDL_GetDisplayUsableBounds(display, &usable)) return false;
+    int client_w, client_h, pixels_w, pixels_h;
+    if (!mode || !SDL_GetDisplayUsableBounds(display, &usable) ||
+        !SDL_GetWindowSize(view->window, &client_w, &client_h) ||
+        !SDL_GetWindowSizeInPixels(view->window, &pixels_w, &pixels_h)) return false;
+    if (client_w <= 0 || client_h <= 0 || pixels_w <= 0 || pixels_h <= 0)
+        return SDL_SetError("Invalid XTR startup window size");
     if (aspect.mode == XTR_ASPECT_AUTO)
         aspect = (XtrAspect){XTR_ASPECT_FIXED, (uint32_t)mode->w, (uint32_t)mode->h};
-    if (aspect.width * (uint64_t)view->height <= aspect.height * (uint64_t)view->width) return true;
-    int height = view->height * 3;
-    /* Leave room for the decorated windows used in windowed mode. */
-    if (height > usable.h - 64) height = usable.h - 64;
-    if (height < view->height) height = view->height;
-    int width = usable.w > view->width + 32 ? usable.w - 32 : view->width;
-    const XtrDisplayRect desired = xtr_aspect_fit(aspect, width, height);
-    return SDL_SetWindowSize(view->window, desired.width, desired.height);
+    /* SDL window sizes are in window coordinates. Select the UI scale
+       using drawable pixels and round the request up to avoid dropping
+       an entire scale tier on a fractional-density display. */
+    const int usable_w = usable.w > 32 ? usable.w - 32 : usable.w;
+    const int usable_h = usable.h > 64 ? usable.h - 64 : usable.h;
+    const XtrDisplayRect desired = xtr_aspect_startup_window(aspect, view->width, view->height,
+        (int)((int64_t)usable_w * pixels_w / client_w), (int)((int64_t)usable_h * pixels_h / client_h));
+    const int width = (int)(((int64_t)desired.width * client_w + pixels_w - 1) / pixels_w);
+    const int height = (int)(((int64_t)desired.height * client_h + pixels_h - 1) / pixels_h);
+    if (width == client_w && height == client_h) return true;
+    return SDL_SetWindowSize(view->window, width, height) && SDL_SyncWindow(view->window);
 }
 
 bool xtr_sdl_view_size(const XtrSdlView *view, int *width, int *height)
