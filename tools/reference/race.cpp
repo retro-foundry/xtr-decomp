@@ -15,7 +15,7 @@
 #include <vector>
 
 #if XTR_WITH_SDL
-#include "src/sdl_view.h"
+#include "sdl_view.h"
 #include <SDL3/SDL.h>
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>

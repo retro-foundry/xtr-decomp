@@ -54,6 +54,12 @@ tests. Only the comparison tests require the recompiler. Pass `--with-replay`
 to include the replay and controller probes without building the tests.
 Both options need a C++20 compiler and leave live play on the same C runtime.
 
+Game sources live in `src/`, with bundled data in `data/`. Optional
+replay tools are in `tools/replay/`, original-execution proof programs
+are in `tools/reference/`, and the headers they share with the tests
+are in `tools/support/`. None of those tool sources are needed for a
+normal build.
+
 If the game catches a fatal error, it saves the latest diagnostic as
 `last-crash.txt` in its save directory. On Windows this is
 `%APPDATA%\Retro Foundry\XTR`. The report includes the course, engine,

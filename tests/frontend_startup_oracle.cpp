@@ -1,7 +1,7 @@
 #include "blocks.hpp"
 #include "frontend_startup.h"
 #include "program_image.hpp"
-#include "recomp/frontend_init_contract.hpp"
+#include "frontend_init_contract.hpp"
 #include "startup_catalog.h"
 
 #include <algorithm>
