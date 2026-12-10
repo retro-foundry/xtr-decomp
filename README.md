@@ -12,13 +12,8 @@ The SDL executable, host runtime and gameplay use C. They retain the
 original data layouts. C++ is used only for the optional replay tools
 and original-code comparison tests.
 
-The SDL window, direct chunky menu and race presentation, and keyboard mapping live in C,
-as do the starting lights,
-launch boost, race field clock, input cooldown, Single Race picker,
-lap-record decisions, race sound scheduling and mixing, steering, throttle,
-traction, position integration, surface effects, wall rebounds and
-car impacts and the race random streams. See
-[decompilation status](DECOMPILATION.md) for the C boundaries and checks.
+The [XTR research notes](https://github.com/retro-foundry/amiga-decomp/tree/main/projects/xtr/analysis)
+in the parent framework record the decompilation and original-game comparisons.
 
 ## Build and play
 
@@ -55,10 +50,8 @@ to include the replay and controller probes without building the tests.
 Both options need a C++20 compiler and leave live play on the same C runtime.
 
 Game sources live in `src/`, with bundled data in `data/`. Optional
-replay tools are in `tools/replay/`, original-execution proof programs
-are in `tools/reference/`, and the headers they share with the tests
-are in `tools/support/`. None of those tool sources are needed for a
-normal build.
+replay code is in `tools/replay/`, with shared test helpers in
+`tools/support/`. The normal build does not use either directory.
 
 If the game catches a fatal error, it saves the latest diagnostic as
 `last-crash.txt` in its save directory. On Windows this is
