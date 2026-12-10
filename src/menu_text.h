@@ -53,6 +53,7 @@ XtrMenuCredit xtr_menu_credit_next(XtrMenuMemory memory);
 bool xtr_menu_measure_frame(XtrCallbackState *, XtrMenuMemory);
 void xtr_menu_center_frame(XtrCallbackState *, XtrMenuMemory);
 bool xtr_menu_print_frame(XtrCallbackState *, XtrMenuMemory, XtrMenuGlyph, void *context);
+bool xtr_menu_print_literal_frame(XtrCallbackState *, XtrMenuMemory, const char *, XtrMenuGlyph, void *context);
 
 typedef struct { const char *reason; uint32_t address; } XtrMenuTextFault;
 XtrMenuTextFault xtr_menu_credits_frame(XtrCallbackState *, XtrMenuMemory, XtrMenuGlyph, void *context);

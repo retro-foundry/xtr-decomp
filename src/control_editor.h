@@ -14,11 +14,14 @@ enum {
     XTR_CONTROL_KEYS = 0x70,
     XTR_INPUT_ESCAPE = 32, XTR_INPUT_HELP = 64,
     XTR_PAD_FIRE = 1 << 4, XTR_PAD_EXTRA_FACE_BUTTONS = 0xe0,
+    XTR_PAD_ONE_BUTTON = 0, XTR_PAD_TWO_BUTTONS = 1, XTR_PAD_CD32 = 2,
+    XTR_PAD_FOUR_BUTTONS = 3, /* Port addition. Keep the original save values above. */
 };
 
 typedef struct {
     unsigned player, action;
     bool binding, armed;
+    uint8_t before_bind[XTR_CONTROL_BYTES];
 } XtrControlEditor;
 
 typedef struct {
@@ -34,6 +37,7 @@ bool xtr_editor_device(XtrControlEditor *, uint8_t *, int step, bool adaptor);
 bool xtr_editor_type(XtrControlEditor *, uint8_t *, int step);
 void xtr_editor_flag(XtrControlEditor *, uint8_t *, unsigned byte, int step);
 void xtr_editor_begin(XtrControlEditor *, uint8_t *);
+bool xtr_editor_cancel(XtrControlEditor *, uint8_t *);
 bool xtr_editor_bind(XtrControlEditor *, uint8_t *, const XtrInputFrame *,
                      const uint8_t key_labels[XTR_CONTROL_KEYS]);
 unsigned xtr_editor_icon(const uint8_t *slot);

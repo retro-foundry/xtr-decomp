@@ -88,8 +88,12 @@ bool xtr_editor_device(XtrControlEditor *ed, uint8_t *map, int step, bool adapto
 bool xtr_editor_type(XtrControlEditor *ed, uint8_t *map, int step)
 {
     uint8_t *record = slot(ed, map);
-    const unsigned next = shifted(record[1], step, 3);
-    if (record[0] >= 2 || next == record[1]) return false;
+    static const uint8_t types[] = {XTR_PAD_ONE_BUTTON, XTR_PAD_TWO_BUTTONS, XTR_PAD_FOUR_BUTTONS, XTR_PAD_CD32};
+    if (record[0] >= XTR_CONTROL_KEYBOARD || !step) return false;
+    unsigned index = 0;
+    while (index + 1 < sizeof types && types[index] != record[1]) ++index;
+    const uint8_t next = types[shifted(index, step, sizeof types)];
+    if (next == record[1]) return false;
     record[1] = (uint8_t)next;
     default_pad_actions(record);
     return true;
@@ -104,10 +108,19 @@ void xtr_editor_flag(XtrControlEditor *ed, uint8_t *map, unsigned byte, int step
 void xtr_editor_begin(XtrControlEditor *ed, uint8_t *map)
 {
     uint8_t *record = slot(ed, map);
+    memcpy(ed->before_bind, record, XTR_CONTROL_BYTES);
     memset(record + 4, 0, record[0] == XTR_CONTROL_KEYBOARD ? XTR_CONTROL_ACTIONS : XTR_CONTROL_ASSIGNMENTS);
     ed->binding = true;
     ed->armed = false;
     ed->action = 0;
+}
+
+bool xtr_editor_cancel(XtrControlEditor *ed, uint8_t *map)
+{
+    if (!ed->binding) return false;
+    memcpy(slot(ed, map), ed->before_bind, XTR_CONTROL_BYTES);
+    ed->binding = false;
+    return true;
 }
 
 static bool duplicate_key(const uint8_t *map, uint8_t key)
@@ -138,7 +151,9 @@ bool xtr_editor_bind(XtrControlEditor *ed, uint8_t *map, const XtrInputFrame *in
     } else {
         const unsigned device = record[0] < 2 ? record[0] : record[0] - 1u;
         if (device >= XTR_CONTROL_SLOTS) return false;
-        const unsigned mask = record[0] >= 3 || record[1] == 0 ? 31 : record[1] == 1 ? 63 : 1023;
+        // Even the one-button profile can discover Fire 2–4 during
+        // redefinition. The original parallel ports still have one button.
+        const unsigned mask = record[0] > XTR_CONTROL_KEYBOARD ? 31 : record[1] == XTR_PAD_CD32 ? 1023 : 255;
         unsigned pressed = input->port[device] & mask;
         if (!pressed) {
             ed->armed = true;
@@ -152,6 +167,8 @@ bool xtr_editor_bind(XtrControlEditor *ed, uint8_t *map, const XtrInputFrame *in
             pressed >>= 1;
         }
         if (record[4 + physical]) return false;
+        if (device < 2 && record[1] <= XTR_PAD_TWO_BUTTONS && physical > 4u + record[1])
+            record[1] = XTR_PAD_FOUR_BUTTONS;
         record[4 + physical] = (uint8_t)(1u << ed->action);
     }
     if (++ed->action == XTR_CONTROL_ACTIONS) ed->binding = false;
@@ -161,7 +178,7 @@ bool xtr_editor_bind(XtrControlEditor *ed, uint8_t *map, const XtrInputFrame *in
 unsigned xtr_editor_icon(const uint8_t *record)
 {
     if (record[0] == XTR_CONTROL_KEYBOARD) return 3;
-    return record[1] == 0 ? 1 : record[1] == 1 ? 0 : 2;
+    return record[1] == XTR_PAD_ONE_BUTTON ? 1 : record[1] == XTR_PAD_TWO_BUTTONS ? 0 : 2;
 }
 
 uint8_t xtr_replay_raw_key(unsigned key)

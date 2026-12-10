@@ -64,8 +64,11 @@ bool xtr_frontend_tick(const XtrFrontendField *field, const XtrInputFrame *input
         return true;
     }
     if (field->editor->binding) {
+        uint8_t *map = controller_map(m);
         const uint8_t *labels = m.span(m.context, KEY_LABELS, XTR_CONTROL_KEYS);
-        if (xtr_editor_bind(field->editor, controller_map(m), input, labels)) {
+        const bool changed = input->navigation & XTR_INPUT_ESCAPE ?
+            xtr_editor_cancel(field->editor, map) : xtr_editor_bind(field->editor, map, input, labels);
+        if (changed) {
             const XtrCallbackState foreground = *frame;
             field->redraw(m.context);
             *frame = foreground;

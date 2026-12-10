@@ -56,7 +56,7 @@ int main(void)
 
     /* With CD-32 selected the four face buttons can be chosen separately. */
     map[0] = 1;
-    map[1] = 2;
+    map[1] = XTR_PAD_CD32;
     for (unsigned face = 4; face < 8; ++face) {
         xtr_editor_begin(&state, map);
         state.action = 4;
@@ -68,5 +68,27 @@ int main(void)
         for (unsigned other = 4; other < 8; ++other)
             if (other != face) CHECK(map[4 + other] == 0);
     }
+    map[1] = XTR_PAD_ONE_BUTTON;
+    CHECK(xtr_editor_type(&state, map, 1) && map[1] == XTR_PAD_TWO_BUTTONS);
+    CHECK(xtr_editor_type(&state, map, 1) && map[1] == XTR_PAD_FOUR_BUTTONS);
+    CHECK(xtr_editor_type(&state, map, 1) && map[1] == XTR_PAD_CD32);
+    CHECK(!xtr_editor_type(&state, map, 1));
+    CHECK(xtr_editor_type(&state, map, -3) && map[1] == XTR_PAD_ONE_BUTTON);
+
+    const uint16_t modern[] = {16, 2, 4, 8, 128};
+    xtr_editor_begin(&state, map);
+    for (unsigned action = 0; action < XTR_CONTROL_ACTIONS; ++action) {
+        in.port[1] = 0;
+        CHECK(!xtr_editor_bind(&state, map, &in, labels));
+        in.port[1] = modern[action];
+        CHECK(xtr_editor_bind(&state, map, &in, labels));
+        CHECK(map[1] == (action == 4 ? XTR_PAD_FOUR_BUTTONS : XTR_PAD_ONE_BUTTON));
+    }
+    CHECK(!state.binding && map[8] == 1 && map[11] == 16);
+    uint8_t previous[XTR_CONTROL_BYTES];
+    memcpy(previous, map, sizeof previous);
+    xtr_editor_begin(&state, map);
+    CHECK(xtr_editor_cancel(&state, map) && !memcmp(previous, map, sizeof previous));
+    CHECK(!xtr_editor_cancel(&state, map));
     return 0;
 }

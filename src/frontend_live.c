@@ -257,6 +257,9 @@ bool xtr_frontend_live_shutdown(XtrFrontendLive *h)
 {
     if (h->saved) return false;
     h->saved = true;
+    XtrMenuMemory m = h->draw.memory;
+    if (h->draw.editor->binding)
+        xtr_editor_cancel(h->draw.editor, m.span(m.context, XTR_BOOT_INPUT_MAP, XTR_CONTROL_BYTES * XTR_CONTROL_SLOTS));
     xtr_autosave_setup(h->draw.memory, write_setup, h);
     xtr_menu_theme_release(&h->theme);
     return true;

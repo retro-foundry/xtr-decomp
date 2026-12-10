@@ -357,8 +357,12 @@ async function joinGame() {
 async function launchGame() {
   const audioReady = startAudio().catch(error => console.warn('XTR: audio unavailable', error));
   if (!mod) {
-    const { default: createModule } = await import('./xtr-game.js');
+    const version = new URL(import.meta.url).search;
+    const { default: createModule } = await import('./xtr-game.js' + version);
     mod = await createModule({
+      // Keep cached JS and Wasm on the same revision without forcing
+      // another download of the unchanged game data.
+      locateFile: (file, prefix) => prefix + file + (file.endsWith('.wasm') ? version : ''),
       setStatus: message => {
         const match = /\((\d+)\s*\/\s*(\d+)\)/.exec(message);
         launchStatus.textContent = match ?

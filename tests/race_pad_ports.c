@@ -1,5 +1,7 @@
 #include "race_match_control.h"
 #include "race_ram.h"
+#include "race_setup.h"
+#include "control_editor.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,5 +54,16 @@ int main(void)
     CHECK(sample(memory, 32, 0, false) == 4);
     CHECK(sample(memory, 64, 0, false) == 8);
     CHECK(sample(memory, 128, 0, false) == 2);
+
+    static const uint8_t four[XTR_START_CONTROL_BYTES] = {
+        1, XTR_PAD_FOUR_BUTTONS, 0, 0, 0, 0, 0, 0, 1, 2, 4, 16,
+    };
+    const XtrStartControls bindings = xtr_start_controls(four, 0);
+    xtr_ram_write16(memory, XTR_RACE_DEVICE_MODES + 2, bindings.selector);
+    for (unsigned i = 0; i < 6; ++i)
+        xtr_ram_write32(memory, BUTTONS + BUTTON_STRIDE + 4 * i, bindings.buttons[i]);
+    CHECK(sample(memory, 16, 0, false) == 1);
+    CHECK(sample(memory, 128, 0, false) == 16);
+    CHECK(sample(memory, 16 | 128, 0, false) == (1 | 16));
     return 0;
 }

@@ -100,11 +100,21 @@ static XtrFrontMenuFault draw_control_bindings(const XtrFrontMenuDraw *h)
             if (fault.reason) return (XtrFrontMenuFault){.text = fault};
         }
     } else {
-        const uint32_t names = record[1] == 2 ? 0x877ebc : 0x877ea4;
+        static const char fire_labels[][7] = {"FIRE 1", "FIRE 2", "FIRE 3", "FIRE 4"};
+        const uint32_t names = record[1] == XTR_PAD_CD32 ? 0x877ebc : 0x877ea4;
         for (unsigned b = 0; b < XTR_CONTROL_ASSIGNMENTS; ++b) {
             const uint8_t action = record[4 + b];
             if (!action) continue;
             const uint16_t row = action == 1 ? 9 : action == 2 ? 10 : action == 4 ? 11 : action == 8 ? 12 : 13;
+            if (record[1] == XTR_PAD_FOUR_BUTTONS && b >= 4) {
+                if (b >= 8) continue;
+                h->frame->d[0] = BINDING_COL;
+                h->frame->d[1] = row;
+                h->frame->d[2] = BINDING_VALUE_STYLE;
+                if (!xtr_menu_print_literal_frame(h->frame, m, fire_labels[b - 4], glyph, h->art))
+                    return (XtrFrontMenuFault){.text = {"unsupported Fire button label", CONTROL_MENU}};
+                continue;
+            }
             const XtrPreviewLine line = {xtr_menu_read32(m, names + 4u * b), BINDING_COL, row, BINDING_VALUE_STYLE, false};
             const XtrMenuTextFault fault = xtr_front_menu_line(h, line);
             if (fault.reason) return (XtrFrontMenuFault){.text = fault};
@@ -179,11 +189,20 @@ XtrFrontMenuFault xtr_front_menu_rows(const XtrFrontMenuDraw *h)
                 f->a[0] = value;
                 low_word(f, 0, layout.value_column);
                 low_word(f, 1, xtr_menu_read16(m, XTR_MENU_TEXT_ROW));
-                h->call(m.context, value);
-                f->a[0] = xtr_menu_styled_text(m, f->a[0]).text;
+                const bool four_buttons = value == XTR_CONTROLS_CAPTION_TYPE &&
+                                          selected_record(h)[1] == XTR_PAD_FOUR_BUTTONS;
+                if (!four_buttons) {
+                    h->call(m.context, value);
+                    f->a[0] = xtr_menu_styled_text(m, f->a[0]).text;
+                }
                 f->d[2] = xtr_menu_read8(m, XTR_MENU_LABEL_STYLE);
-                fault = xtr_front_menu_text(h);
-                if (fault.reason) return (XtrFrontMenuFault){.text = fault};
+                if (four_buttons) {
+                    if (!xtr_menu_print_literal_frame(f, m, "4 BUTTON", glyph, h->art))
+                        return (XtrFrontMenuFault){.text = {"unsupported controller type label", CONTROL_MENU}};
+                } else {
+                    fault = xtr_front_menu_text(h);
+                    if (fault.reason) return (XtrFrontMenuFault){.text = fault};
+                }
             }
         }
         const uint16_t row = (uint16_t)xtr_callback_sum(f, 16, xtr_menu_read16(m, XTR_MENU_TEXT_ROW), 1, false);
@@ -213,7 +232,9 @@ bool xtr_front_menu_controls(const XtrFrontMenuDraw *h, uint32_t entry)
     switch (entry) {
     case XTR_CONTROLS_CAPTION_PLAYER: f->a[0] = 0x877fb5 + 3u * editor->player; return true;
     case XTR_CONTROLS_CAPTION_DEVICE: f->a[0] = 0x877fc1 + 12u * record[0]; return true;
-    case XTR_CONTROLS_CAPTION_TYPE: f->a[0] = 0x877ffd + 14u * record[1]; return true;
+    case XTR_CONTROLS_CAPTION_TYPE:
+        f->a[0] = 0x877ffd + 14u * (record[1] <= XTR_PAD_CD32 ? record[1] : XTR_PAD_CD32);
+        return true;
     case XTR_CONTROLS_CAPTION_THROTTLE: f->a[0] = 0x878027 + (record[2] ? 5u : 0u); return true;
     case XTR_CONTROLS_CAPTION_STEER: f->a[0] = 0x878031 + (record[3] ? 8u : 0u); return true;
     }

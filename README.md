@@ -148,10 +148,12 @@ Choose **Play XTR** and use the top-right volume and multiplayer controls.
 Use a standard gamepad or a basic USB pad with two axes and four buttons.
 Press a button with the game tab active so the browser can see the pad.
 With the default **1 BUTTON** profile, any of the four face buttons fires.
-For separate bindings, pick **CD-32 JOYPAD** and **Redefine Controls** in
-**Change Controls**. XTR has one Fire action, and each face button can be
-bound independently to Fire or a driving action. The same buttons work
-when playing as Player 2 over WebRTC.
+For separate bindings, highlight **Type** in **Change Controls** and use
+Left/Right to select **4 BUTTON**, then choose **Redefine Controls**. Pressing
+an extra face button during redefinition also switches the profile to
+**4 BUTTON** automatically. For example, assign **Fire 1** to Accelerate and
+**Fire 4** to Fire Weapon. Esc cancels and restores the previous bindings.
+The same buttons work when playing as Player 2 over WebRTC.
 
 To play online, create an invite, choose **2 Players** in XTR and start a race.
 The host runs both original split-screen views and the guest sends Player 2

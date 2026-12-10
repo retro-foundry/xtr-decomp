@@ -1,4 +1,5 @@
 #include "menu_text.h"
+#include <stddef.h>
 
 enum {
     FONT_BASE = 0x876630, FONT_TABLE = 0x87b5b6, FONT_BYTES = 0xa00,
@@ -63,8 +64,8 @@ uint32_t xtr_menu_select_font(XtrMenuMemory m, uint16_t font_index)
     return font;
 }
 
-bool xtr_menu_write_text(XtrMenuMemory m, uint32_t text, uint16_t column, uint16_t row,
-                         uint16_t font_index, XtrMenuGlyph glyph, void *context, XtrMenuText *out)
+static bool write_text(XtrMenuMemory m, uint32_t text, const char *literal, uint16_t column, uint16_t row,
+                       uint16_t font_index, XtrMenuGlyph glyph, void *context, XtrMenuText *out)
 {
     uint8_t *col_ptr = at(m, XTR_MENU_TEXT_COLUMN, 2);
     put16(col_ptr, column);
@@ -73,13 +74,19 @@ bool xtr_menu_write_text(XtrMenuMemory m, uint32_t text, uint16_t column, uint16
     const uint32_t style = font / FONT_BYTES;
     *out = (XtrMenuText){0};
     for (unsigned i = 0; i <= UINT16_MAX; ++i) {
-        const uint8_t ch = *at(m, text + i, 1);
+        const uint8_t ch = literal ? (uint8_t)literal[i] : *at(m, text + i, 1);
         if (!ch) return true;
         if (font % FONT_BYTES || !glyph(context, ch, column, row, style)) return false;
         *out = (XtrMenuText){.last_column = column, .drew = true};
         put16(col_ptr, ++column);
     }
     return false;
+}
+
+bool xtr_menu_write_text(XtrMenuMemory m, uint32_t text, uint16_t column, uint16_t row,
+                         uint16_t font_index, XtrMenuGlyph glyph, void *context, XtrMenuText *out)
+{
+    return write_text(m, text, NULL, column, row, font_index, glyph, context, out);
 }
 
 XtrMenuLayout xtr_menu_layout(XtrMenuMemory m, uint32_t menu)
@@ -108,11 +115,12 @@ void xtr_menu_center_frame(XtrCallbackState *f, XtrMenuMemory m)
     xtr_callback_test(f, 16, f->d[0]);
 }
 
-bool xtr_menu_print_frame(XtrCallbackState *f, XtrMenuMemory m, XtrMenuGlyph glyph, void *context)
+bool xtr_menu_print_literal_frame(XtrCallbackState *f, XtrMenuMemory m, const char *literal,
+                                  XtrMenuGlyph glyph, void *context)
 {
     const uint16_t row = (uint16_t)f->d[1];
     XtrMenuText result;
-    if (!xtr_menu_write_text(m, f->a[0], (uint16_t)f->d[0], row, (uint16_t)f->d[2], glyph, context, &result))
+    if (!write_text(m, f->a[0], literal, (uint16_t)f->d[0], row, (uint16_t)f->d[2], glyph, context, &result))
         return false;
     f->d[0] &= 0xffffff00u;
     if (result.drew) {
@@ -124,6 +132,10 @@ bool xtr_menu_print_frame(XtrCallbackState *f, XtrMenuMemory m, XtrMenuGlyph gly
     return true;
 }
 
+bool xtr_menu_print_frame(XtrCallbackState *f, XtrMenuMemory m, XtrMenuGlyph glyph, void *context)
+{
+    return xtr_menu_print_literal_frame(f, m, NULL, glyph, context);
+}
 XtrMenuTextFault xtr_menu_credits_frame(XtrCallbackState *f, XtrMenuMemory m, XtrMenuGlyph glyph, void *context)
 {
     const uint16_t countdown = read_word(m, XTR_MENU_CREDIT_DELAY);

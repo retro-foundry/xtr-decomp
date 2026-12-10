@@ -31,6 +31,16 @@ PAD_FIXTURE = """
     };
 """
 
+FAST_CLOCK = """
+    window.xtrFast = true;
+    const raf = window.requestAnimationFrame.bind(window);
+    let clock = 0;
+    window.requestAnimationFrame = callback => raf(() => {
+      clock += window.xtrFast ? 80 : 16.667;
+      callback(clock);
+    });
+"""
+
 
 def wire(room, peer, connection, rooms, lock):
     def send(socket, message):
@@ -113,10 +123,59 @@ def main():
                 '--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
             ])
+            verify_remap(browser, site, url)
             verify(browser, site, url)
     finally:
         signal.shutdown()
         http.shutdown()
+
+
+def verify_remap(browser, site, url):
+    # Enter Change Controls, select 4 BUTTON and return to 1 BUTTON. Bind
+    # Fire 1 to Accelerate and Fire 4 to Fire Weapon, then cancel another
+    # redefinition to check it doesn't replace the completed map.
+    tape = {}
+    data = Path(__file__).resolve().parents[1] / 'tests/four_button_remap.input'
+    for row in data.read_text().splitlines()[1:]:
+        _, at, device, *args = row.split()
+        tape[at] = [device, int(args[1]), int(args[-1])]
+    page = browser.new_page(viewport={'width': 720, 'height': 576})
+    page.add_init_script(PAD_FIXTURE + FAST_CLOCK + "xtrAttachPad(2, '', false);")
+    input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
+        const tape = {json.dumps(tape)};
+        const sample = Controls.prototype.write;
+        const directions = {{4: [1, -1], 5: [1, 1], 6: [0, -1], 7: [0, 1]}};
+        const buttons = {{0: 0, 8: 2, 9: 3}};
+        let field = 476;
+        Controls.prototype.write = function (mod) {{
+          const event = tape[++field];
+          if (event) {{
+            const [device, button, down] = event;
+            const pad = window.xtrTestPads[2];
+            if (device === 'K') {{
+              window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', {{ code: 'Escape' }}));
+            }} else if (directions[button]) {{
+              const [axis, sign] = directions[button];
+              pad.axes[axis] = down * sign;
+            }} else pad.buttons[buttons[button]].pressed = !!down;
+          }}
+          sample.call(this, mod);
+          window.xtrRemap = {{ field, fs: mod.FS }};
+        }};
+    """
+    page.route('**/input.js', lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+    page.goto(url)
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrRemap?.field >= 3180', timeout=45000)
+    read_bindings = "Array.from(xtrRemap.fs.readFile('/save/.controls').slice(0, 14))"
+    expected = [1, 3, 0, 0, 0, 2, 4, 8, 1, 0, 0, 16, 0, 0]
+    assert page.evaluate(read_bindings) == expected
+    page.reload()
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrRemap?.field >= 510', timeout=30000)
+    assert page.evaluate(read_bindings) == expected
+    page.close()
+    print('Change Controls binds Fire 1 to Accelerate and Fire 4 to Fire Weapon, cancels safely, and saves across reload.')
 
 
 def verify(browser, site, url):
@@ -127,16 +186,9 @@ def verify(browser, site, url):
         _, at, _, port, button, pressed = row.split()
         tape[at] = [1 - int(port), {0: 16, 5: 2}[int(button)], int(pressed)]
     host = browser.new_page(viewport={'width': 960, 'height': 540})
-    host.add_init_script(PAD_FIXTURE + """
+    host.add_init_script(PAD_FIXTURE + FAST_CLOCK + """
         xtrAttachPad(2, '', false);
         xtrAttachPad(5, 'standard', false);
-        window.xtrFast = true;
-        const raf = window.requestAnimationFrame.bind(window);
-        let clock = 0;
-        window.requestAnimationFrame = callback => raf(() => {
-          clock += window.xtrFast ? 80 : 16.667;
-          callback(clock);
-        });
     """)
     input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
         const tape = {json.dumps(tape)};

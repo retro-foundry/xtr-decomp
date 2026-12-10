@@ -87,7 +87,7 @@ int main(void)
     CHECK(xtr_menu_read16(m, TIMER) == 7 && xtr_menu_read16(m, COOLDOWN) == 6);
     CHECK(f.latched.port[1] == fire << 3); /* Binding still sees the physical button. */
     input.port[1] = fire;
-    input.navigation |= fire;
+    input.navigation = fire;
 
     /* A final keyboard bind repaints without advancing or changing its continuation. */
     f.frame.pc = XTR_MENU_DISPATCH_ENTRY;
