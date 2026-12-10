@@ -183,7 +183,7 @@ static void high_resolution_ui(XtrNativeStorage *s)
     enum { pitch = 1067, rows = 600, scale = 2, left = (pitch - XTR_LIGHT_WIDTH * scale) / 2 };
     static uint8_t pixels[pitch * rows];
     static uint32_t frame[pitch * rows];
-    const XtrRaceCanvas canvas = {pixels, pitch, rows, 1, pitch, rows, 320};
+    const XtrRaceCanvas canvas = {pixels, pitch, rows, 1, pitch, rows, 320, 320};
     const uint32_t lamp = 0xff5aa5ccu;
     put16(s, 0x8e141c, 1);
     put16(s, 0x8e142a, H);

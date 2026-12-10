@@ -25,6 +25,8 @@ XtrScenePoint xtr_scene_marker(XtrScenePoint car, XtrSceneBasis direction);
 XtrScenePoint xtr_scene_effect_position(XtrScenePoint object, XtrScenePoint graphic_offset);
 bool xtr_scene_project(XtrScenePoint camera, XtrSceneBasis basis, XtrScenePoint point,
                        bool car, XtrSceneProjection *projected);
+bool xtr_scene_project_range(XtrScenePoint camera, XtrSceneBasis basis, XtrScenePoint point,
+                             bool car, bool extended, XtrSceneProjection *projected);
 XtrSceneSlot xtr_scene_slot(uint16_t x, bool camera_owner, uint32_t field, uint32_t due);
 void xtr_scene_sort(XtrSceneEntry *scene, size_t count);
 

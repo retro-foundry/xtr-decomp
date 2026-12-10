@@ -43,6 +43,8 @@ bool xtr_road_project_line(XtrRoadView view, uint32_t distance, uint32_t scale,
                            uint16_t width, bool half_step, XtrRoadLine *line);
 XtrProjectionRow xtr_road_sample_depth(uint16_t camera_height, uint16_t horizon, bool tall,
                                        unsigned row, unsigned source_rows, unsigned target_rows);
+XtrProjectionRow xtr_road_sample_depth_range(uint16_t camera_height, uint16_t horizon, bool tall,
+                                             unsigned row, unsigned source_rows, unsigned target_rows, bool extended);
 bool xtr_road_project_sampled_line(XtrRoadView, XtrProjectionRow, unsigned width, bool half_step,
                                    unsigned samples, unsigned output_height, XtrRoadLine *);
 

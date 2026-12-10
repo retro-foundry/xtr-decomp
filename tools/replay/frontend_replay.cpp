@@ -933,6 +933,12 @@ extern "C" int xtr_replay_main(int argc, char** argv) {
         fs::path save;
         if (const auto* path = std::getenv("XTR_TEST_SAVE_DIR")) save = utf8_path(path);
         frontend = std::make_unique<Frontend>(argv[1], argv[2], argv[3], save);
+        if (const auto* option = std::getenv("XTR_TEST_DRAW_DISTANCE")) {
+            const std::string_view distance(option);
+            if (distance != "original" && distance != "extended")
+                throw std::runtime_error("Invalid XTR test draw distance");
+            frontend->native_game()->renderer.extended_distance = distance == "extended";
+        }
         const auto* height = std::getenv("XTR_TEST_RACE_ROWS");
         const auto rows = height ? number(height) : 0;
         if (const auto* width = std::getenv("XTR_TEST_RACE_COLUMNS")) {

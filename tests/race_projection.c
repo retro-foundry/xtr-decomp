@@ -71,5 +71,13 @@ int main(void)
         fprintf(stderr, "higher-resolution depth did not sample between original scanlines\n");
         return EXIT_FAILURE;
     }
+    const XtrProjectionRow far = xtr_road_sample_depth_range(90, 192, true, 185, 256, 256, true);
+    if (xtr_road_sample_depth(90, 192, true, 185, 256, 256).distance ||
+        far.distance != ((90u << 15) / 7u + 0x200u) || !far.reciprocal ||
+        xtr_road_sample_depth_range(90, 192, true, 186, 256, 256, true).distance ||
+        xtr_road_sample_depth_range(90, 192, true, 30, 256, 256, true).distance != base.distance) {
+        fprintf(stderr, "extended road cutoff moved the original projection or failed to add far rows\n");
+        return EXIT_FAILURE;
+    }
     return EXIT_SUCCESS;
 }

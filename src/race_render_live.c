@@ -37,6 +37,7 @@ typedef struct {
     bool linear;
     uint16_t output_height, road_rows;
     unsigned samples;
+    bool extended_distance;
 } Target;
 
 static void finish_callback(XtrCallbackState *f, XtrEffectMemory m)
@@ -201,8 +202,8 @@ static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderS
         bool projected;
         if (dest.output_height) {
             if (sample == dest.road_rows) break;
-            const XtrProjectionRow depth = xtr_road_sample_depth(camera_height, horizon, tall, sample,
-                                                                 native_height, dest.height);
+            const XtrProjectionRow depth = xtr_road_sample_depth_range(camera_height, horizon, tall, sample,
+                                                                       native_height, dest.height, dest.extended_distance);
             projected = xtr_road_project_sampled_line(pose, depth, dest.width, half_step, dest.samples,
                                                      dest.output_height, &line);
         } else {
@@ -246,12 +247,14 @@ typedef struct {
     XtrScenePoint camera;
     XtrSceneBasis basis;
     size_t count;
+    bool extended_distance;
 } Scene;
 
 static bool project(Scene *s, uint32_t object, XtrScenePoint position, bool car)
 {
     XtrSceneEntry entry = {.object = object};
-    if (!xtr_scene_project(s->camera, s->basis, position, car, &entry.projection)) return true;
+    if (!xtr_scene_project_range(s->camera, s->basis, position, car, s->extended_distance, &entry.projection))
+        return true;
     XtrRaceRenderer *r = s->renderer;
     if (s->count == r->scene_capacity) {
         if (r->scene_capacity > SIZE_MAX / sizeof entry / 2u) return false;
@@ -411,6 +414,7 @@ static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRender
         .renderer = r, .memory = m,
         .camera = {xtr_ram_read16(m, view + 0x96), xtr_ram_read16(m, view + 0x98)},
         .basis = {xtr_ram_read16(m, angle), xtr_ram_read16(m, angle + 0x168)},
+        .extended_distance = dest.extended_distance,
     };
     const uint16_t count = xtr_ram_read16(m, CAR_COUNT);
     if (!count || count > 8) return "invalid XTR car count for scene";
@@ -464,11 +468,12 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
     const unsigned count = xtr_ram_read16(m, LOCAL_VIEWS) + (xtr_ram_read16(m, EXTRA_ENABLED) != 0);
     const uint16_t output_height = r->output_height;
     const bool wide = r->output_width > XTR_CHUNKY_WIDTH || output_height;
+    const bool extended_distance = output_height && r->extended_distance;
     /* With width expansion, the native draw owners write a linear canvas
        instead of the old lane buffer. Restore all old banks on return. */
     if (!wide && r->canvas.pixels) xtr_display_reset_dirty_rows(m, (uint16_t)(height - 1u));
     r->canvas = (XtrRaceCanvas){0};
-    uint16_t columns = width, rows = height, road_rows = 0;
+    uint16_t columns = width, rows = height, road_rows = 0, base_road_rows = 0;
     const unsigned samples = count > 1 && width <= XTR_CHUNKY_WIDTH / 2 ? 2u : 1u;
     if (wide) {
         columns = output_height ? r->output_width : (uint16_t)(r->output_width / samples);
@@ -483,8 +488,12 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
             rows = (uint16_t)(reference_rows * output_height / XTR_CHUNKY_HEIGHT);
             const uint16_t horizon = xtr_ram_read16(m, VIEW_ORIGIN);
             const uint16_t camera_height = xtr_ram_read16(m, VIEW_GROUND_HEIGHT);
-            while (road_rows < rows &&
-                   xtr_road_sample_depth(camera_height, horizon, tall, road_rows, height, rows).distance) ++road_rows;
+            for (; road_rows < rows; ++road_rows) {
+                const XtrProjectionRow row = xtr_road_sample_depth_range(camera_height, horizon, tall,
+                    road_rows, height, rows, extended_distance);
+                if (!row.distance) break;
+                if (xtr_road_has_line(row.distance)) ++base_road_rows;
+            }
         }
         const size_t bytes = (size_t)columns * rows * count;
         if (bytes > r->wide_capacity) {
@@ -494,7 +503,7 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
             r->wide_capacity = bytes;
         }
         r->canvas = (XtrRaceCanvas){r->wide_pixels, columns, rows, (uint16_t)count, r->output_width,
-                                   output_height, road_rows};
+                                   output_height, road_rows, base_road_rows};
     }
     const uint32_t view_bytes = (uint32_t)columns * rows;
     unsigned index = 0;
@@ -512,7 +521,7 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
         xtr_ram_write16(m, band, previous);
         xtr_ram_write16(m, DIRTY_BOTTOM, (uint16_t)(xtr_ram_read16(m, ROAD_ROWS) - 1u));
         const Target surface = {wide ? r->wide_pixels + index * view_bytes : span(m, dst, view_bytes),
-                                columns, rows, wide, output_height, road_rows, samples};
+                                columns, rows, wide, output_height, road_rows, samples, extended_distance};
         const char *error = draw_backdrop(m, stats, surface, camera, previous);
         if (!error) error = draw_ground(r, m, stats, surface, dst, camera);
         if (!error) error = render_scene(r, m, stats, surface, camera);

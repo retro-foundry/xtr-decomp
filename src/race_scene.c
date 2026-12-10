@@ -1,4 +1,5 @@
 #include "race_scene.h"
+#include "race_canvas.h"
 
 static int32_t signed_word(uint16_t value)
 {
@@ -38,14 +39,17 @@ XtrScenePoint xtr_scene_effect_position(XtrScenePoint object, XtrScenePoint grap
     return (XtrScenePoint){(uint16_t)(object.x + x), (uint16_t)(object.z + z)};
 }
 
-bool xtr_scene_project(XtrScenePoint camera, XtrSceneBasis basis, XtrScenePoint point,
-                       bool car, XtrSceneProjection *projected)
+bool xtr_scene_project_range(XtrScenePoint camera, XtrSceneBasis basis, XtrScenePoint point,
+                             bool car, bool extended, XtrSceneProjection *projected)
 {
     const int32_t dx = signed_word((uint16_t)(point.x - camera.x));
     const int32_t dz = signed_word((uint16_t)(point.z - camera.z));
     const int32_t bx = signed_word(basis.x), bz = signed_word(basis.z);
     const uint32_t raw_depth = (uint32_t)(dx * bx) + (uint32_t)(dz * bz);
-    const uint32_t cutoff = car ? UINT32_C(0xfed40000) : UINT32_C(0xff2b8000);
+    /* The original signed dot-product thresholds are -1200 and -850 in
+       world units, respectively. Only the far gate changes in long view. */
+    const unsigned distance = (car ? 1200u : 850u) * (extended ? XTR_EXTENDED_DRAW_MULTIPLIER : 1u);
+    const uint32_t cutoff = UINT32_C(0) - ((uint32_t)distance << 14);
     if (!signed_less(cutoff, raw_depth))
         return false;
     const uint16_t depth = (uint16_t)(arithmetic_right(raw_depth, 14) - 2u);
@@ -54,6 +58,12 @@ bool xtr_scene_project(XtrScenePoint camera, XtrSceneBasis basis, XtrScenePoint 
     const uint32_t raw_side = (uint32_t)(dx * bz) - (uint32_t)(dz * bx);
     *projected = (XtrSceneProjection){(uint16_t)(0u - depth), (uint16_t)arithmetic_right(raw_side, 14)};
     return true;
+}
+
+bool xtr_scene_project(XtrScenePoint camera, XtrSceneBasis basis, XtrScenePoint point,
+                       bool car, XtrSceneProjection *projected)
+{
+    return xtr_scene_project_range(camera, basis, point, car, false, projected);
 }
 
 XtrSceneSlot xtr_scene_slot(uint16_t x, bool camera_owner, uint32_t field, uint32_t due)

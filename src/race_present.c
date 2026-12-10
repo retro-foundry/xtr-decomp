@@ -29,6 +29,14 @@ static int gradient_distance(int pixels, int output_height)
                         pixels * HEIGHT / output_height;
 }
 
+static int sampled_gradient(int y, int horizon, int base_horizon, int output_height)
+{
+    /* Keep the existing ramp on the scenery already in view. New floor
+       rows between the two cutoffs use the far end of the ground ramp. */
+    const int distance = y - base_horizon;
+    return gradient_distance(y >= horizon ? max(0, distance) : distance, output_height);
+}
+
 static unsigned view_count(const XtrNativeStorage *state)
 {
     return xtr_storage_peek16(state, LOCAL_CAMERAS) + (unsigned)(xtr_storage_peek16(state, EXTRA_CAMERA) != 0);
@@ -304,6 +312,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
         const unsigned first_row = ((unsigned)output_height - count * panel_height) / 2;
         const int y_horizon = sampled ? (int)panel_height - canvas->road_rows :
                                         (int)view.panel_height * sky_rows / (int)view.rows;
+        const int base_horizon = sampled ? (int)panel_height - canvas->base_road_rows : y_horizon;
         const unsigned local = xtr_storage_peek16(state, LOCAL_CAMERAS);
         const unsigned first = xtr_storage_peek16(state, 0x8e1416) ? xtr_storage_peek16(state, 0x8e1418) : 0;
         const bool double_x = canvas && canvas->columns * 2u == canvas->output_width;
@@ -320,7 +329,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
                 const unsigned row = sampled ? y : y * view.rows / view.panel_height;
                 const uint8_t *src = canvas ? canvas->pixels + (i * canvas->rows + row) * canvas->columns : pixels + start;
                 const int distance = (int)y - y_horizon;
-                const int gradient = sampled ? gradient_distance(distance, output_height) : distance;
+                const int gradient = sampled ? sampled_gradient((int)y, y_horizon, base_horizon, output_height) : distance;
                 raster_row(frame + start, box.width, src, double_x, palette, state, sky, ground, gradient);
             }
             if (show_light)
@@ -334,6 +343,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
         const int height = xtr_storage_peek16(state, VIEW_HEIGHT);
         const int sky_rows = sampled ? output_height - canvas->road_rows :
             (height - horizon) * (xtr_storage_peek16(state, TALL_VIEW) ? 1 : 2);
+        const int base_horizon = sampled ? output_height - canvas->base_road_rows : sky_rows;
         if (canvas && (canvas->count != 1 || canvas->columns != pitch ||
                        canvas->rows != (sampled ? height * output_height / HEIGHT : height)))
             return (XtrRacePresentResult){"invalid XTR wide single-screen canvas", PUBLISHED_FIELD};
@@ -341,7 +351,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
         const XtrChunkyBox box = {0, 0, pitch, output_height};
         for (int y = 0; y < output_height; ++y) {
             const int distance = y - sky_rows;
-            const int gradient = sampled ? gradient_distance(distance, output_height) : distance;
+            const int gradient = sampled ? sampled_gradient(y, sky_rows, base_horizon, output_height) : distance;
             raster_row(frame + y * pitch, pitch, y < top ? NULL : pixels + (y - top) * pitch,
                        false, palette, state, sky, ground, gradient);
         }

@@ -1,4 +1,7 @@
 #include "race_projection.h"
+#include "race_canvas.h"
+
+enum { ORIGINAL_ROAD_CUTOFF = 0x37000 };
 
 static int32_t signed_word(uint16_t word)
 {
@@ -42,7 +45,7 @@ XtrRoadView xtr_road_view(uint16_t x, uint16_t z, uint16_t basis_x, uint16_t bas
 
 bool xtr_road_has_line(uint32_t distance)
 {
-    return signed_long(distance) < 0x37000;
+    return signed_long(distance) < ORIGINAL_ROAD_CUTOFF;
 }
 
 bool xtr_rebuild_road_projection(uint16_t camera_height, uint16_t horizon, bool tall,
@@ -97,8 +100,8 @@ bool xtr_road_project_line(XtrRoadView view, uint32_t distance, uint32_t scale,
     return true;
 }
 
-XtrProjectionRow xtr_road_sample_depth(uint16_t camera_height, uint16_t horizon, bool tall,
-                                       unsigned row, unsigned source_rows, unsigned target_rows)
+XtrProjectionRow xtr_road_sample_depth_range(uint16_t camera_height, uint16_t horizon, bool tall,
+                                             unsigned row, unsigned source_rows, unsigned target_rows, bool extended)
 {
     if (horizon < 2 || !source_rows || !target_rows || row >= target_rows) return (XtrProjectionRow){0};
     const uint32_t y = row * source_rows;
@@ -106,8 +109,15 @@ XtrProjectionRow xtr_road_sample_depth(uint16_t camera_height, uint16_t horizon,
     /* Same perspective as $918ba0, now at fractional original scanlines. */
     const uint64_t height = (uint64_t)camera_height << (tall ? 15 : 14);
     const uint32_t distance = (uint32_t)(height * target_rows / (horizon * target_rows - y)) + 0x200u;
-    return xtr_road_has_line(distance) ? (XtrProjectionRow){distance, UINT32_C(0x10000000) / distance} :
-                                         (XtrProjectionRow){0};
+    const unsigned cutoff = ORIGINAL_ROAD_CUTOFF * (extended ? XTR_EXTENDED_DRAW_MULTIPLIER : 1u);
+    return distance < cutoff ? (XtrProjectionRow){distance, UINT32_C(0x10000000) / distance} :
+                               (XtrProjectionRow){0};
+}
+
+XtrProjectionRow xtr_road_sample_depth(uint16_t camera_height, uint16_t horizon, bool tall,
+                                       unsigned row, unsigned source_rows, unsigned target_rows)
+{
+    return xtr_road_sample_depth_range(camera_height, horizon, tall, row, source_rows, target_rows, false);
 }
 
 bool xtr_road_project_sampled_line(XtrRoadView view, XtrProjectionRow row, unsigned width, bool half_step,

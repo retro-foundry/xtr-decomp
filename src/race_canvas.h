@@ -4,13 +4,14 @@
 #include <stdint.h>
 
 enum { XTR_RACE_MAX_COLUMNS = 16384, XTR_RACE_MAX_ROWS = 4320, XTR_RACE_MAX_PIXELS = 7680 * 4320 };
+enum { XTR_EXTENDED_DRAW_MULTIPLIER = 2 };
 
 /* One linear indexed surface per camera. Zero output_height denotes the
  * classic-height canvas used by original widescreen replays. */
 typedef struct {
     const uint8_t *pixels;
     uint16_t columns, rows, count, output_width;
-    uint16_t output_height, road_rows;
+    uint16_t output_height, road_rows, base_road_rows;
 } XtrRaceCanvas;
 
 static inline unsigned xtr_race_panel_rows(unsigned rows, unsigned count, unsigned tall)

@@ -51,6 +51,11 @@ with `--aspect 32:9` or `--aspect 6016:1080`.
 The canvas limits are 16,384 columns, 4,320 rows and 7,680×4,320 pixels
 total, subject to the SDL renderer's texture limit.
 
+The enhanced race renderer draws terrain, cars and scenery up to twice
+as far ahead. Use `--draw-distance original` to keep the old visibility
+range at the new resolution. The original 5:4 mode always keeps the
+original draw distance.
+
 The output keeps the game data and, on Windows with the shared SDK,
 `SDL3.dll` beside the executable. Arrow keys steer
 and accelerate. Space or Enter confirms in menus and uses an equipped

@@ -64,7 +64,7 @@ static void game_error(const XtrGame *g, const XtrGameError *error)
     }
 }
 
-static int play(int argc, char **argv, bool bundled, unsigned limit, XtrAspect aspect)
+static int play(int argc, char **argv, bool bundled, unsigned limit, XtrAspect aspect, bool extended_distance)
 {
     char *program = NULL, *assets = NULL, *art = NULL, *race = NULL, *packed = NULL, *save = NULL;
     int result = 1;
@@ -100,6 +100,7 @@ static int play(int argc, char **argv, bool bundled, unsigned limit, XtrAspect a
     XtrGame *game = xtr_game_open(&paths, (uint32_t)(entropy ^ (entropy >> 32)), 0, &error);
     if (!game) game_error(NULL, &error);
     else {
+        game->renderer.extended_distance = extended_distance;
         const XtrSdlRunResult played = xtr_sdl_play(game, limit, aspect);
         if (game->error.kind) game_error(game, &game->error);
         else if (played.status != XTR_SDL_RUN_OK) {
@@ -135,17 +136,25 @@ int main(int argc, char **argv)
 #endif
     }
     XtrAspect aspect = {XTR_ASPECT_AUTO, 0, 0};
-    int option = 0;
-    for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--aspect")) { option = i; break; }
-    }
-    if (option) {
-        if (option + 1 >= argc || !xtr_aspect_parse(argv[option + 1], &aspect) ||
-            !xtr_aspect_columns(aspect, XTR_CHUNKY_WIDTH, XTR_CHUNKY_HEIGHT)) {
-            fputs("Invalid XTR aspect. Use auto, original, or a ratio within the canvas limit.\n", stderr);
-            return 2;
+    bool extended_distance = true;
+    for (int at = 1; at < argc;) {
+        if (!strcmp(argv[at], "--aspect")) {
+            if (at + 1 >= argc || !xtr_aspect_parse(argv[at + 1], &aspect) ||
+                !xtr_aspect_columns(aspect, XTR_CHUNKY_WIDTH, XTR_CHUNKY_HEIGHT)) {
+                fputs("Invalid XTR aspect. Use auto, original, or a ratio within the canvas limit.\n", stderr);
+                return 2;
+            }
+        } else if (!strcmp(argv[at], "--draw-distance")) {
+            if (at + 1 >= argc || (strcmp(argv[at + 1], "original") && strcmp(argv[at + 1], "extended"))) {
+                fputs("Invalid XTR draw distance. Use original or extended.\n", stderr);
+                return 2;
+            }
+            extended_distance = !strcmp(argv[at + 1], "extended");
+        } else {
+            ++at;
+            continue;
         }
-        memmove(argv + option, argv + option + 2, (size_t)(argc - option - 1) * sizeof *argv);
+        memmove(argv + at, argv + at + 2, (size_t)(argc - at - 1) * sizeof *argv);
         argc -= 2;
     }
     const bool bundled_limit = argc == 3 && !strcmp(argv[1], "--window-frames");
@@ -153,7 +162,8 @@ int main(int argc, char **argv)
     const bool bundled = argc == 1 || bundled_limit;
     const bool limited = bundled_limit || explicit_limit;
     if (!bundled && argc != 4 && !explicit_limit) {
-        fputs("Usage: xtr_frontend [FrontEnd.xtrp ASSET_DIR ART_DIR] [--window-frames N] [--aspect auto|original|W:H]\n", stderr);
+        fputs("Usage: xtr_frontend [FrontEnd.xtrp ASSET_DIR ART_DIR] [--window-frames N] "
+              "[--aspect auto|original|W:H] [--draw-distance original|extended]\n", stderr);
         return 2;
     }
     unsigned limit = 0;
@@ -161,5 +171,5 @@ int main(int argc, char **argv)
         fputs("Invalid XTR window field limit\n", stderr);
         return 2;
     }
-    return play(argc, argv, bundled, limit, aspect);
+    return play(argc, argv, bundled, limit, aspect, extended_distance);
 }
