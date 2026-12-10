@@ -31,7 +31,7 @@ static bool audio(void *ctx, int16_t *effects, int16_t *music)
     return true;
 }
 
-static const uint32_t *compose(void *ctx, unsigned *columns, unsigned *rows)
+static const uint32_t *compose_frame(void *ctx, unsigned *columns, unsigned *rows, bool smooth, unsigned fraction)
 {
     Player *p = ctx;
     *columns = xtr_game_frame_width(p->game);
@@ -52,7 +52,19 @@ static const uint32_t *compose(void *ctx, unsigned *columns, unsigned *rows)
         }
         pixels = p->wide;
     }
-    return xtr_game_compose_frame(p->game, pixels, needed) ? pixels : NULL;
+    const bool drawn = smooth ? xtr_game_compose_motion(p->game, fraction, pixels, needed) :
+                                xtr_game_compose_frame(p->game, pixels, needed);
+    return drawn ? pixels : NULL;
+}
+
+static const uint32_t *compose(void *ctx, unsigned *columns, unsigned *rows)
+{
+    return compose_frame(ctx, columns, rows, false, 0);
+}
+
+static const uint32_t *compose_motion(void *ctx, unsigned fraction, unsigned *columns, unsigned *rows)
+{
+    return compose_frame(ctx, columns, rows, true, fraction);
 }
 
 static void set_canvas(void *ctx, unsigned columns, unsigned rows)
@@ -68,10 +80,12 @@ static bool shutdown(void *ctx)
     return xtr_game_shutdown(p->game);
 }
 
-XtrSdlRunResult xtr_sdl_play(XtrGame *g, unsigned limit, XtrAspect aspect)
+XtrSdlRunResult xtr_sdl_play(XtrGame *g, unsigned limit, XtrAspect aspect, bool smooth)
 {
     Player player = {.game = g};
-    const XtrSdlRunHooks hooks = {&player, run_state(g), tick, audio, compose, shutdown, aspect, set_canvas};
+    g->renderer.smooth = smooth && aspect.mode != XTR_ASPECT_ORIGINAL;
+    const XtrSdlRunHooks hooks = {&player, run_state(g), tick, audio, compose, shutdown, aspect, set_canvas,
+                                  g->renderer.smooth ? compose_motion : NULL};
     const XtrSdlRunResult result = xtr_sdl_run(&hooks, XTR_CHUNKY_WIDTH, XTR_CHUNKY_HEIGHT, limit);
     free(player.wide);
     return result;

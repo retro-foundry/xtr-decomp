@@ -2,11 +2,25 @@
 #include "sdl_view.h"
 
 #include "race_canvas.h"
+#include "race_render_live.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
 
-enum { FIELD_MS = 20 };
+enum { FIELD_NS = 20000000, PRESENT_HZ = 60, SECOND_NS = 1000000000 };
+
+static Uint64 next_present(Uint64 deadline, Uint64 now, unsigned *remainder)
+{
+    /* Retire missed presentation slots, never replay them in a burst. */
+    if (now - deadline >= SECOND_NS / PRESENT_HZ) {
+        deadline = now;
+        *remainder = 0;
+    }
+    *remainder += SECOND_NS % PRESENT_HZ;
+    const Uint64 next = deadline + SECOND_NS / PRESENT_HZ + *remainder / PRESENT_HZ;
+    *remainder %= PRESENT_HZ;
+    return next;
+}
 
 typedef struct {
     SDL_AudioStream *stream;
@@ -85,7 +99,8 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
     Playback audio = open_audio();
     XtrSdlRunResult result = {XTR_SDL_RUN_OK, {0}};
     XtrSdlRunState state = hooks->state;
-    Uint64 deadline = SDL_GetTicks();
+    Uint64 deadline = SDL_GetTicksNS(), last_field = deadline, display_deadline = deadline;
+    unsigned display_remainder = 0;
     uint8_t key_edge = 0;
     int previous_w = 0, previous_h = 0;
     unsigned want_width = (unsigned)width, want_height = (unsigned)height;
@@ -109,10 +124,12 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
             if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED)
                 xtr_sdl_gamepad_change(view, event.gdevice.which, event.type == SDL_EVENT_GAMEPAD_ADDED);
         }
-        const Uint64 now = SDL_GetTicks();
-        if (now < deadline) {
-            const Uint64 wait = deadline - now;
-            SDL_Delay((Uint32)(wait < 2 ? wait : 2));
+        const Uint64 now = SDL_GetTicksNS();
+        const bool was_smooth = hooks->compose_motion && native_pixels && state.racing && !state.paused;
+        const Uint64 due = was_smooth && display_deadline < deadline ? display_deadline : deadline;
+        if (now < due) {
+            const Uint64 wait = due - now;
+            SDL_DelayPrecise(wait < 2000000 ? wait : 2000000);
             continue;
         }
         int output_w, output_h;
@@ -139,22 +156,45 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
             }
             if (hooks->set_canvas)
                 hooks->set_canvas(hooks->context, want_width, native_pixels &&
-                                  (want_width != (unsigned)width || want_height != (unsigned)height) ? want_height : 0);
+                                  (hooks->compose_motion || want_width != (unsigned)width ||
+                                   want_height != (unsigned)height) ? want_height : 0);
         }
         const unsigned previous_race_frame = state.race_frames;
-        const XtrInputFrame input = xtr_sdl_input(view, key_edge);
-        key_edge = 0;
-        if (!hooks->tick(hooks->context, &input, &state) || !queue_audio(&audio, hooks, state.racing)) {
-            result.status = XTR_SDL_RUN_GAME_ERROR;
-            break;
+        const bool field_due = now >= deadline;
+        if (field_due) {
+            const XtrInputFrame input = xtr_sdl_input(view, key_edge);
+            key_edge = 0;
+            if (!hooks->tick(hooks->context, &input, &state) || !queue_audio(&audio, hooks, state.racing)) {
+                result.status = XTR_SDL_RUN_GAME_ERROR;
+                break;
+            }
+            last_field = deadline;
+            deadline += FIELD_NS;
+            if (deadline < now) {
+                last_field = now;
+                deadline = now;
+            }
+            ++fields;
         }
-        deadline += FIELD_MS;
-        if (deadline < now) deadline = now;
-        ++fields;
+        const bool smooth = hooks->compose_motion && native_pixels && state.racing && !state.paused;
+        if (smooth && !was_smooth) {
+            display_deadline = now;
+            display_remainder = 0;
+        }
+        const Uint64 after_field = SDL_GetTicksNS();
+        if (smooth) {
+            if (after_field < display_deadline && !resized) continue;
+            if (after_field >= display_deadline)
+                display_deadline = next_present(display_deadline, after_field, &display_remainder);
+        } else if (!resized && (!field_due ||
+                   (state.racing && !state.paused && previous_race_frame == state.race_frames))) continue;
         if (output_w <= 0 || output_h <= 0) continue;
-        if (!resized && state.racing && !state.paused && previous_race_frame == state.race_frames) continue;
         unsigned columns = (unsigned)width, rows = (unsigned)height;
-        const uint32_t *pixels = hooks->compose(hooks->context, &columns, &rows);
+        const Uint64 since_field = after_field - last_field;
+        const unsigned fraction = since_field < FIELD_NS ? (unsigned)(since_field * XTR_RACE_BLEND_ONE / FIELD_NS) :
+                                                          XTR_RACE_BLEND_ONE;
+        const uint32_t *pixels = smooth ? hooks->compose_motion(hooks->context, fraction, &columns, &rows) :
+                                         hooks->compose(hooks->context, &columns, &rows);
         if (!pixels) {
             result.status = XTR_SDL_RUN_GAME_ERROR;
             break;

@@ -1,5 +1,6 @@
 #include "sdl_run.h"
 #include "sdl_view.h"
+#include "race_render_live.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -10,11 +11,12 @@
 } } while (0)
 
 enum { WIDTH = 32, HEIGHT = 32 };
-enum Mode { FIELD_LIMIT, GAME_EXIT, WINDOW_CLOSE, AUDIO_FAILURE };
+enum Mode { FIELD_LIMIT, GAME_EXIT, WINDOW_CLOSE, AUDIO_FAILURE, SMOOTH };
 
 typedef struct {
     enum Mode mode;
     unsigned ticks, mixed, shown, shutdown;
+    unsigned motion_tick, repeats;
     uint32_t screen[WIDTH * HEIGHT];
     uint64_t first_tick;
 } Game;
@@ -38,6 +40,10 @@ static bool tick(void *context, const XtrInputFrame *input, XtrSdlRunState *stat
         SDL_Event event = {0};
         event.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
         CHECK(SDL_PushEvent(&event));
+    }
+    if (game->mode == SMOOTH) {
+        CHECK(input->pressed_key == (game->ticks == 2 ? xtr_sdl_raw_key(SDL_SCANCODE_A) : 0));
+        return true;
     }
     if (game->mode != FIELD_LIMIT) {
         state->exited = game->mode == GAME_EXIT;
@@ -91,6 +97,38 @@ static bool shutdown(void *context)
     Game *game = context;
     ++game->shutdown;
     return true;
+}
+
+static const uint32_t *compose_motion(void *context, unsigned fraction, unsigned *columns, unsigned *rows)
+{
+    Game *game = context;
+    CHECK(fraction <= XTR_RACE_BLEND_ONE);
+    CHECK(game->ticks && game->mixed == game->ticks);
+    if (game->motion_tick == game->ticks) ++game->repeats;
+    game->motion_tick = game->ticks;
+    if (!game->shown) push_key(SDL_SCANCODE_A, false);
+    return compose(context, columns, rows);
+}
+
+static void motion_canvas(void *context, unsigned columns, unsigned rows)
+{
+    (void)context;
+    CHECK(columns >= WIDTH && rows >= HEIGHT);
+}
+
+static void exercise_smooth(void)
+{
+    Game game = {.mode = SMOOTH};
+    const XtrSdlRunHooks hooks = {
+        .context = &game, .state = {.race_frames = 1, .racing = true},
+        .tick = tick, .audio = mix, .compose = compose, .shutdown = shutdown,
+        .aspect = {XTR_ASPECT_AUTO, 0, 0},
+        .set_canvas = motion_canvas, .compose_motion = compose_motion,
+    };
+    const XtrSdlRunResult result = xtr_sdl_run(&hooks, 320, 256, 51);
+    CHECK(result.status == XTR_SDL_RUN_OK && game.ticks == 51 && game.mixed == 51);
+    CHECK(game.shown >= 54 && game.shown <= 62 && game.repeats > 0);
+    CHECK(!game.shutdown);
 }
 
 static void exercise(enum Mode mode, unsigned shown, unsigned shutdowns)
@@ -206,6 +244,7 @@ int main(void)
     exercise(WINDOW_CLOSE, 1, 1);
     exercise(AUDIO_FAILURE, 0, 0);
     exercise_wide();
+    exercise_smooth();
     SDL_Quit();
     return 0;
 }

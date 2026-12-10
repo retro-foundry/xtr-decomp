@@ -58,6 +58,16 @@ as far ahead. Use `--draw-distance original` to keep the old visibility
 range at the new resolution. The original 5:4 mode always keeps the
 original draw distance.
 
+The enhanced race view targets 60 frames per second. The original 50 Hz
+game clock still drives controls, opponents, collisions, timers and sound.
+The renderer blends camera and car poses between completed game ticks.
+It does not predict a turn or a collision, so the view trails the simulation
+by one 20 ms tick. Use `--refresh original` to compare with the original
+frame cap without giving up widescreen or the higher-resolution canvas.
+`--aspect original` already preserves the original presentation cadence.
+The inherited FPS line in Pause counts original frame publications, even
+when the enhanced view draws more often.
+
 The output keeps the game data and, on Windows with the shared SDK,
 `SDL3.dll` beside the executable. Arrow keys steer
 and accelerate. Space or Enter confirms in menus and uses an equipped
@@ -108,6 +118,10 @@ For deterministic CLI replays, set `XTR_TEST_FRAME_DIGESTS=1` to write
 contains the field number and the hexadecimal FNV-1a 64 digest of the
 composed RGB bytes, followed by the indexed road digest when a race frame
 is available. Timing, telemetry and other requested captures are unchanged.
+For presentation tests, set `XTR_TEST_SMOOTH_MOTION=1` with a physical race
+canvas. It draws at exact simulated 60 Hz and records selected frame digests
+in `motion-digests.txt`. `XTR_TEST_STORAGE_DIGESTS=1` records game memory
+at the selected fields and verifies that composition leaves it unchanged.
 
 ## Current playable scope
 

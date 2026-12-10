@@ -399,6 +399,10 @@ bool xtr_game_tick(XtrGame *g, const XtrInputFrame *input)
     const XtrMenuScene scene = xtr_frontend_art_scene(g->art);
     if (!xtr_frontend_tick(&g->field, input, scene == XTR_SCENE_PICKER || scene == XTR_SCENE_PREVIEW))
         fatal(g, "FrontEnd did not reach the next tick boundary", g->frame.pc);
+    if (g->renderer.smooth) {
+        if (g->racing && !xtr_game_paused(g)) xtr_render_sample_motion(&g->renderer, render_memory(g));
+        else g->renderer.have_motion = false;
+    }
     return true;
 }
 
@@ -434,6 +438,17 @@ bool xtr_game_compose_frame(XtrGame *g, uint32_t *screen, size_t capacity)
 bool xtr_game_compose(XtrGame *g, uint32_t screen[XTR_CHUNKY_PIXELS])
 {
     return xtr_game_compose_frame(g, screen, XTR_CHUNKY_PIXELS);
+}
+
+bool xtr_game_compose_motion(XtrGame *g, unsigned fraction, uint32_t *screen, size_t capacity)
+{
+    if (g->error.kind || capacity < (size_t)xtr_game_frame_width(g) * xtr_game_frame_height(g)) return false;
+    if (setjmp(g->unwind)) return false;
+    if (g->racing && !xtr_game_paused(g)) {
+        const char *error = xtr_render_present(&g->renderer, render_memory(g), fraction);
+        if (error) fatal(g, error, XTR_RENDER_VIEWPORTS);
+    }
+    return xtr_game_compose_frame(g, screen, capacity);
 }
 
 bool xtr_game_shutdown(XtrGame *g)

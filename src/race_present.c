@@ -374,7 +374,7 @@ XtrRacePresentResult xtr_race_present_draw_canvas(const XtrNativeStorage *state,
                                                  XtrRaceCanvas canvas, const uint32_t palette[256], uint32_t *frame)
 {
     if (!canvas.pixels || canvas.output_width < WIDTH ||
-        (canvas.output_width == WIDTH && canvas.output_height <= HEIGHT) ||
+        (canvas.output_width == WIDTH && !canvas.output_height) ||
         canvas.output_width > XTR_RACE_MAX_COLUMNS || canvas.output_height > XTR_RACE_MAX_ROWS)
         return (XtrRacePresentResult){"invalid XTR wide canvas width", PUBLISHED_FIELD};
     return draw_frame(state, art, canvas.pixels, 0, &canvas, palette, frame);

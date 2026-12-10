@@ -24,6 +24,9 @@ typedef struct {
     bool (*shutdown)(void *);
     XtrAspect aspect;
     void (*set_canvas)(void *, unsigned columns, unsigned rows);
+    /* Optional 60 Hz race presentation. The phase is Q16 between the two
+       most recent 50 Hz fields and never triggers a tick or audio mix. */
+    const uint32_t *(*compose_motion)(void *, unsigned fraction, unsigned *columns, unsigned *rows);
 } XtrSdlRunHooks;
 
 typedef enum {

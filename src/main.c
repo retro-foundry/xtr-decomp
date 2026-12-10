@@ -64,7 +64,8 @@ static void game_error(const XtrGame *g, const XtrGameError *error)
     }
 }
 
-static int play(int argc, char **argv, bool bundled, unsigned limit, XtrAspect aspect, bool extended_distance)
+static int play(int argc, char **argv, bool bundled, unsigned limit, XtrAspect aspect, bool extended_distance,
+                bool smooth)
 {
     char *program = NULL, *assets = NULL, *art = NULL, *race = NULL, *packed = NULL, *save = NULL;
     int result = 1;
@@ -101,7 +102,7 @@ static int play(int argc, char **argv, bool bundled, unsigned limit, XtrAspect a
     if (!game) game_error(NULL, &error);
     else {
         game->renderer.extended_distance = extended_distance;
-        const XtrSdlRunResult played = xtr_sdl_play(game, limit, aspect);
+        const XtrSdlRunResult played = xtr_sdl_play(game, limit, aspect, smooth);
         if (game->error.kind) game_error(game, &game->error);
         else if (played.status != XTR_SDL_RUN_OK) {
             const char *problem = played.status == XTR_SDL_RUN_CREATE_ERROR ? "Create XTR display" :
@@ -137,6 +138,7 @@ int main(int argc, char **argv)
     }
     XtrAspect aspect = {XTR_ASPECT_AUTO, 0, 0};
     bool extended_distance = true;
+    bool smooth = true;
     for (int at = 1; at < argc;) {
         if (!strcmp(argv[at], "--aspect")) {
             if (at + 1 >= argc || !xtr_aspect_parse(argv[at + 1], &aspect) ||
@@ -150,6 +152,12 @@ int main(int argc, char **argv)
                 return 2;
             }
             extended_distance = !strcmp(argv[at + 1], "extended");
+        } else if (!strcmp(argv[at], "--refresh")) {
+            if (at + 1 >= argc || (strcmp(argv[at + 1], "60") && strcmp(argv[at + 1], "original"))) {
+                fputs("Invalid XTR refresh. Use 60 or original.\n", stderr);
+                return 2;
+            }
+            smooth = !strcmp(argv[at + 1], "60");
         } else {
             ++at;
             continue;
@@ -163,7 +171,7 @@ int main(int argc, char **argv)
     const bool limited = bundled_limit || explicit_limit;
     if (!bundled && argc != 4 && !explicit_limit) {
         fputs("Usage: xtr_frontend [FrontEnd.xtrp ASSET_DIR ART_DIR] [--window-frames N] "
-              "[--aspect auto|original|W:H] [--draw-distance original|extended]\n", stderr);
+              "[--aspect auto|original|W:H] [--draw-distance original|extended] [--refresh 60|original]\n", stderr);
         return 2;
     }
     unsigned limit = 0;
@@ -171,5 +179,5 @@ int main(int argc, char **argv)
         fputs("Invalid XTR window field limit\n", stderr);
         return 2;
     }
-    return play(argc, argv, bundled, limit, aspect, extended_distance);
+    return play(argc, argv, bundled, limit, aspect, extended_distance, smooth);
 }

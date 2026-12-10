@@ -17,6 +17,20 @@ typedef struct {
     unsigned cars, effects, objects, sprites, mirrored_sprites;
 } XtrRenderStats;
 
+enum { XTR_RACE_POSE_CARS = 8, XTR_RACE_POSE_EXTRA = XTR_RACE_POSE_CARS, XTR_RACE_BLEND_ONE = 65536 };
+
+typedef struct {
+    uint32_t camera_x, camera_z, car_x, car_z;
+    uint16_t yaw, bearing, height;
+} XtrRaceMotionPose;
+
+typedef struct {
+    XtrRaceMotionPose pose[XTR_RACE_POSE_CARS + 1];
+    uint32_t course, profile, extra_target;
+    uint16_t cars, views, extra_yaw_mode;
+    bool extra;
+} XtrRaceMotion;
+
 /* Zero-initialize once. Buffers grow as needed and are reused by all views. */
 typedef struct {
     XtrSceneEntry *scene;
@@ -27,7 +41,11 @@ typedef struct {
     size_t wide_capacity;
     uint16_t output_width, output_height;
     bool extended_distance;
+    bool smooth;
+    XtrRaceMotion previous, current;
+    bool have_motion;
     XtrRaceCanvas canvas;
+    uint32_t canvas_profile;
     XtrRenderStats stats;
 } XtrRaceRenderer;
 
@@ -35,6 +53,8 @@ void xtr_race_renderer_release(XtrRaceRenderer *renderer);
 const char *xtr_render_snapshot(XtrCallbackState *frame, XtrEffectMemory memory);
 const char *xtr_render_viewports(XtrRaceRenderer *renderer, XtrCallbackState *frame,
                                 XtrEffectMemory memory, bool trace);
+void xtr_render_sample_motion(XtrRaceRenderer *renderer, XtrEffectMemory memory);
+const char *xtr_render_present(XtrRaceRenderer *renderer, XtrEffectMemory memory, unsigned fraction);
 
 #ifdef __cplusplus
 }

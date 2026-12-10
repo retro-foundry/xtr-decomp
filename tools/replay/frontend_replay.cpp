@@ -93,11 +93,13 @@ public:
         if (!xtr_game_tick(game_.get(), &input)) check_game();
     }
 
-    void compose(ReplayImage& screen) {
+    void compose(ReplayImage& screen, std::optional<unsigned> fraction = {}) {
         screen.width = xtr_game_frame_width(game_.get());
         screen.height = xtr_game_frame_height(game_.get());
         screen.pixels.resize(screen.width * screen.height);
-        if (!xtr_game_compose_frame(game_.get(), screen.pixels.data(), screen.pixels.size())) check_game();
+        const bool drawn = fraction ? xtr_game_compose_motion(game_.get(), *fraction, screen.pixels.data(), screen.pixels.size()) :
+                                      xtr_game_compose_frame(game_.get(), screen.pixels.data(), screen.pixels.size());
+        if (!drawn) check_game();
     }
     XtrGame* native_game() const { return game_.get(); }
 
@@ -631,6 +633,17 @@ void digest_frames(std::ostream& out, unsigned field, const ReplayImage& screen,
     if (!out) throw std::runtime_error("Could not write FrontEnd frame digests");
 }
 
+std::uint64_t storage_digest(const XtrNativeStorage& s) {
+    std::uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    const auto append = [&](const u8* data, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i) hash = (hash ^ data[i]) * UINT64_C(0x100000001b3);
+    };
+    if (s.front) append(s.front, XTR_LOW_END);
+    if (s.race) append(s.race, XTR_RACE_END - XTR_LOW_END);
+    if (s.sound) append(s.sound, XTR_DATA_PAGE);
+    return hash;
+}
+
 unsigned number(const char* value) {
     const std::string_view text(value);
     unsigned result{};
@@ -726,7 +739,22 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     unsigned i = 0, race_presents = 0;
     std::optional<SdlView> view;
     if (present) view.emplace();
-    std::ofstream audio, music_audio, music_state, frame_digests;
+    std::ofstream audio, music_audio, music_state, frame_digests, storage_digests, motion_digests;
+    const bool smooth = std::getenv("XTR_TEST_SMOOTH_MOTION") != nullptr;
+    unsigned motion_frames = 0;
+    Uint64 motion_total_ns = 0;
+    Uint64 motion_peak_ns = 0;
+    bool motion_painted = false;
+    unsigned next_motion = 0;
+    if (smooth) {
+        frontend.native_game()->renderer.smooth = true;
+        motion_digests.open(output / "motion-digests.txt");
+        if (!motion_digests) throw std::runtime_error("Could not open XTR motion digests");
+    }
+    if (std::getenv("XTR_TEST_STORAGE_DIGESTS")) {
+        storage_digests.open(output / "storage-digests.txt");
+        if (!storage_digests) throw std::runtime_error("Could not open XTR storage digests");
+    }
     if (std::getenv("XTR_TEST_FRAME_DIGESTS")) {
         frame_digests.open(output / "frame-digests.txt");
         if (!frame_digests) throw std::runtime_error("Could not open FrontEnd frame digests");
@@ -817,8 +845,28 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                 frontend.write_music_witness(music_state, field);
             }
         }
-        const bool show = view && (!frontend.race_started() || frontend.race_paused() ||
-                                   frontend.race_frames() != previous_frame);
+        const auto* game = frontend.native_game();
+        const bool live_motion = smooth && frontend.race_started() && !frontend.race_paused() &&
+                                 game->renderer.canvas.output_height;
+        const auto before_render = capture && storage_digests.is_open() ? storage_digest(game->storage) : 0;
+        // 300 slots/s are an exact common time base for 50 fields/s and 60 draws/s.
+        if (live_motion) {
+            const auto begin = field * 6u;
+            if (!motion_painted) next_motion = begin;
+            for (; next_motion < begin + 6; next_motion += 5) {
+                const auto t0 = SDL_GetTicksNS();
+                frontend.compose(screen, (next_motion - begin) * XTR_RACE_BLEND_ONE / 6u);
+                if (view) view->show(screen);
+                const auto cost = SDL_GetTicksNS() - t0;
+                motion_total_ns += cost;
+                motion_peak_ns = std::max(motion_peak_ns, cost);
+                ++motion_frames;
+                if (capture) digest_frames(motion_digests, next_motion, screen, {});
+            }
+            motion_painted = true;
+        } else motion_painted = false;
+        const bool show = view && !live_motion && (!frontend.race_started() || frontend.race_paused() ||
+                                                   frontend.race_frames() != previous_frame);
         if (capture || show) frontend.compose(screen);
         if (show) {
             SDL_PumpEvents();
@@ -826,6 +874,11 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
             if (frontend.race_started()) ++race_presents;
         }
         if (capture) {
+            if (storage_digests.is_open()) {
+                if (before_render != storage_digest(game->storage))
+                    throw std::runtime_error("XTR presentation modified game storage at field " + std::to_string(field));
+                storage_digests << std::dec << field << ' ' << std::hex << before_render << '\n';
+            }
             if (capture_controllers)
                 frontend.save_controller_witness(output / ("controls-" + std::to_string(field) + ".bin"));
             if (capture_setup_options)
@@ -863,6 +916,9 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
         }
     }
     if (view) std::printf("%u Race frames presented through SDL\n", race_presents);
+    if (motion_frames)
+        std::printf("%u interpolated race frames, mean %.3f ms and peak %.3f ms per draw\n", motion_frames,
+                    static_cast<double>(motion_total_ns) / motion_frames / 1000000.0, motion_peak_ns / 1000000.0);
     frontend.report_race_probes();
     std::printf("%u Race frames. No translated code, interpreter or chipset\n",
                 frontend.race_frames());
