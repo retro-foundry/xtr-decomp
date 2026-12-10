@@ -105,6 +105,7 @@ are covered by replay tests, including independent acceleration.
 The default local assignments use the first two gamepads and then the
 keyboard bindings listed in Change Controls.
 Two-player Death Match is replay-tested through arena selection,
-driving, quitting to scores, and starting another match.
+driving, the three kill displays, quitting to scores, and starting
+another match.
 The original Amiga serial link-up is outside the port's scope. Local
 split-screen does not use it.

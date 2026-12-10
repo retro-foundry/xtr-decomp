@@ -78,8 +78,7 @@ void xtr_pause_display_cells(XtrPauseDisplay display, XtrPauseTextByte read, con
             case 3: line = 0x91d814u + ((display.panorama & 0x8000u) ? 32u : 0u); break;
             case 4: line = option_text(0x91d8b4, display.dust); break;
             case 5:
-                if (display.race_type & 0x8000u) replacement = "     KILL DISPLAY UNAVAILABLE";
-                else line = option_text(0x91d914, display.laps);
+                line = option_text((display.race_type & 0x8000u) ? 0x91d9d4u : 0x91d914u, display.laps);
                 break;
             case 6: replacement = "      DITHERING: AMIGA ONLY"; break;
             }
@@ -198,7 +197,7 @@ void xtr_restore_pause_colors(XtrEffectMemory m)
         set_word(m, RACE_PALETTE + 4 * i, word(m, PAUSE_PALETTE + 2 * i));
 }
 
-static bool option_available(XtrEffectMemory m, uint32_t option)
+static bool option_available(uint32_t option)
 {
     switch (option) {
     case XTR_PAUSE_PREVIOUS: case XTR_PAUSE_NEXT:
@@ -208,13 +207,12 @@ static bool option_available(XtrEffectMemory m, uint32_t option)
     case 0x9120e2: case 0x912118: case 0x91214e: // Camera height
     case 0x9121ac: case 0x9121ec: case 0x912232: // Horizon
     case 0x9124de: // Dust
+    case XTR_PAUSE_LAP_ACTION:
     case XTR_CAMERA_RESET: case XTR_CAMERA_CYCLE:
     case XTR_CAMERA_ROTATE_LEFT: case XTR_CAMERA_ROTATE_RIGHT:
     case XTR_CAMERA_ZOOM_IN: case XTR_CAMERA_ZOOM_OUT:
     case XTR_CAMERA_PREVIOUS: case XTR_CAMERA_NEXT:
         return true;
-    case XTR_PAUSE_LAP_ACTION:
-        return !(word(m, XTR_PAUSE_RACE_TYPE) & 0x8000u);
     default:
         return false;
     }
@@ -231,7 +229,7 @@ void xtr_select_pause_row(XtrEffectMemory m, int direction)
     const int row = word(m, XTR_PAUSE_ROW);
     int next = row + direction;
     if (next == EMPTY_ROW) next += direction;
-    if (next >= FIRST_ROW && next <= LAST_ROW && option_available(m, read_option(m, XTR_PAUSE_FIRE, (unsigned)next)))
+    if (next >= FIRST_ROW && next <= LAST_ROW && option_available(read_option(m, XTR_PAUSE_FIRE, (unsigned)next)))
         set_word(m, XTR_PAUSE_ROW, (uint16_t)next);
 }
 
@@ -240,7 +238,7 @@ uint32_t xtr_pause_option(XtrEffectMemory m, uint32_t table, uint16_t *row)
     *row = word(m, XTR_PAUSE_ROW);
     if (*row < FIRST_ROW || *row > LAST_ROW) return 0;
     const uint32_t option = read_option(m, table, *row);
-    return option_available(m, option) ? option : 0;
+    return option_available(option) ? option : 0;
 }
 
 static XtrPauseAction adjust_projection(XtrEffectMemory m, uint32_t option)
@@ -314,12 +312,11 @@ XtrPauseAction xtr_change_pause_option(XtrEffectMemory m, uint32_t option)
         set_word(m, longword(m, PROFILE) + 12, mode);
         break;
     }
-    case XTR_PAUSE_LAP_ACTION:
-        if (option_available(m, option)) {
-            const int32_t mode = signed_word(word(m, XTR_PAUSE_LAP_TIMES));
-            set_word(m, XTR_PAUSE_LAP_TIMES, (uint16_t)(mode <= -1 ? 1 : mode - 1));
-        }
+    case XTR_PAUSE_LAP_ACTION: {
+        const int32_t mode = signed_word(word(m, XTR_PAUSE_LAP_TIMES));
+        set_word(m, XTR_PAUSE_LAP_TIMES, (uint16_t)(mode <= -1 ? 1 : mode - 1));
         break;
+    }
     case 0x9124de:
         cycle_dust(m);
         break;

@@ -107,9 +107,19 @@ static void split(XtrNativeStorage *s)
 
     put16(s, XTR_PAUSE_RACE_TYPE, 0x8000);
     put16(s, CAR + 0xe0, 123);
+    put16(s, 0x8e1422, 2);
+    put16(s, 0x90fa20 + 32, 0xffff);
+    put16(s, 0x90fa20 + 34, 2 * 16 + 2);
+    fill(s, CAR + 0xd1, 1, 3);
     art.hud[XTR_HUD_LABEL_BYTES + 3 * 64] = 3;
-    draw(s, bytes);
-    CHECK(frame[(top + 1) * W + left + 128 - 8] == 0xfff9f9f9u);
+    for (int mode = -1; mode <= 1; ++mode) {
+        put16(s, XTR_PAUSE_LAP_TIMES, (uint16_t)mode);
+        draw(s, bytes);
+        const uint32_t total = frame[(top + 1) * W + left + 128 - 8];
+        const uint32_t detail = frame[(top + 2) * W + left + 128 - 16];
+        CHECK((total == 0xfff9f9f9u) == (mode >= 0));
+        CHECK((detail == 0xfff9f9f9u) == (mode > 0));
+    }
     put16(s, 0x8e151c, 1);
     put32(s, XTR_PAUSE_TEXT, 0x320000);
     fill(s, 0x320000, 1, 'A');
