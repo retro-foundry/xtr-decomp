@@ -90,5 +90,22 @@ int main(void)
     xtr_editor_begin(&state, map);
     CHECK(xtr_editor_cancel(&state, map) && !memcmp(previous, map, sizeof previous));
     CHECK(!xtr_editor_cancel(&state, map));
+
+    const uint16_t shoulders[] = {XTR_PAD_LEFT_SHOULDER, 2, 4, 8, XTR_PAD_RIGHT_SHOULDER};
+    for (unsigned port = 0; port < XTR_CONTROL_SLOTS; ++port) {
+        memset(map, 0, XTR_CONTROL_BYTES);
+        map[0] = (uint8_t)(port < 2 ? port : port + 1);
+        in = (XtrInputFrame){0};
+        xtr_editor_begin(&state, map);
+        for (unsigned action = 0; action < XTR_CONTROL_ACTIONS; ++action) {
+            in.port[port] = 0;
+            CHECK(!xtr_editor_bind(&state, map, &in, labels));
+            in.port[port] = shoulders[action];
+            CHECK(xtr_editor_bind(&state, map, &in, labels));
+            CHECK(!xtr_editor_bind(&state, map, &in, labels));
+        }
+        CHECK(!state.binding && map[12] == 1 && map[13] == 16);
+        CHECK(map[1] == (port < 2 ? XTR_PAD_FOUR_BUTTONS : XTR_PAD_ONE_BUTTON));
+    }
     return 0;
 }

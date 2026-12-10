@@ -100,19 +100,21 @@ static XtrFrontMenuFault draw_control_bindings(const XtrFrontMenuDraw *h)
             if (fault.reason) return (XtrFrontMenuFault){.text = fault};
         }
     } else {
-        static const char fire_labels[][7] = {"FIRE 1", "FIRE 2", "FIRE 3", "FIRE 4"};
+        static const char *const labels[] = {
+            "FIRE 1", "FIRE 2", "FIRE 3", "FIRE 4", "L SHOULDER", "R SHOULDER",
+        };
         const uint32_t names = record[1] == XTR_PAD_CD32 ? 0x877ebc : 0x877ea4;
         for (unsigned b = 0; b < XTR_CONTROL_ASSIGNMENTS; ++b) {
             const uint8_t action = record[4 + b];
             if (!action) continue;
             const uint16_t row = action == 1 ? 9 : action == 2 ? 10 : action == 4 ? 11 : action == 8 ? 12 : 13;
-            if (record[1] == XTR_PAD_FOUR_BUTTONS && b >= 4) {
-                if (b >= 8) continue;
+            const bool shoulder = b >= 8 && (record[1] != XTR_PAD_CD32 || record[0] > XTR_CONTROL_KEYBOARD);
+            if (shoulder || (b >= 4 && record[1] == XTR_PAD_FOUR_BUTTONS)) {
                 h->frame->d[0] = BINDING_COL;
                 h->frame->d[1] = row;
                 h->frame->d[2] = BINDING_VALUE_STYLE;
-                if (!xtr_menu_print_literal_frame(h->frame, m, fire_labels[b - 4], glyph, h->art))
-                    return (XtrFrontMenuFault){.text = {"unsupported Fire button label", CONTROL_MENU}};
+                if (!xtr_menu_print_literal_frame(h->frame, m, labels[b - 4], glyph, h->art))
+                    return (XtrFrontMenuFault){.text = {"unsupported gamepad button label", CONTROL_MENU}};
                 continue;
             }
             const XtrPreviewLine line = {xtr_menu_read32(m, names + 4u * b), BINDING_COL, row, BINDING_VALUE_STYLE, false};
@@ -197,7 +199,7 @@ XtrFrontMenuFault xtr_front_menu_rows(const XtrFrontMenuDraw *h)
                 }
                 f->d[2] = xtr_menu_read8(m, XTR_MENU_LABEL_STYLE);
                 if (four_buttons) {
-                    if (!xtr_menu_print_literal_frame(f, m, "4 BUTTON", glyph, h->art))
+                    if (!xtr_menu_print_literal_frame(f, m, "GAMEPAD 4+2", glyph, h->art))
                         return (XtrFrontMenuFault){.text = {"unsupported controller type label", CONTROL_MENU}};
                 } else {
                     fault = xtr_front_menu_text(h);

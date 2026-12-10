@@ -43,12 +43,14 @@ int main(void)
     CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_EAST, true));
     CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_WEST, true));
     CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_NORTH, true));
+    CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true));
+    CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, true));
     CHECK(SDL_SetJoystickVirtualButton(two, SDL_GAMEPAD_BUTTON_DPAD_LEFT, true));
     CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_BACK, true));
     SDL_UpdateJoysticks();
 
     const XtrInputFrame input = xtr_sdl_input(view, xtr_sdl_raw_key(SDL_SCANCODE_I));
-    CHECK(input.port[1] == (1 | 16 | 32 | 64 | 128) && input.port[0] == 4);
+    CHECK(input.port[1] == (1 | 16 | 32 | 64 | 128 | XTR_PAD_SHOULDERS) && input.port[0] == 4);
     CHECK(input.navigation == (1 | 16 | XTR_INPUT_PAUSE) && input.pressed_key == 0x17);
     CHECK(!input.port[2] && !input.port[3]);
 

@@ -22,10 +22,11 @@ supports standard gamepads and basic USB pads with two axes and four
 buttons. With the game tab active, press a button to activate the pad.
 
 The default **1 BUTTON** profile maps all four face buttons to Fire.
-To assign them separately, highlight **Type** in **Change Controls**,
-use Left/Right to select **4 BUTTON**, then choose **Redefine Controls**.
-Pressing an extra face button during redefinition also enables the
-four-button profile. Fire 1 can accelerate while Fire 4 fires the weapon.
+To bind them separately along with the two shoulder buttons, select
+**GAMEPAD 4+2** under **Type** in **Change Controls**, then choose
+**Redefine Controls**. Pressing an extra face button or a shoulder during
+redefinition can also enable this profile. Joysticks 3 and 4 keep one
+shared face binding, but their shoulders can be bound separately.
 Esc cancels redefinition and restores the previous bindings.
 
 For online play, open **Multiplayer** in the toolbar and share an invite.

@@ -213,6 +213,7 @@ void xtr_match_read_ports(XtrCallbackState *f, XtrEffectMemory m, const uint16_t
         const uint16_t adapter = ports[2 + socket];
         signals.parallel_lines ^= (uint8_t)((adapter & 15u) << (socket * 4));
         signals.parallel_fire[socket] = (adapter & (XTR_PAD_FIRE | XTR_PAD_EXTRA_FACE_BUTTONS)) != 0;
+        signals.parallel_shoulders[socket] = (uint8_t)((adapter & XTR_PAD_SHOULDERS) / XTR_PAD_LEFT_SHOULDER);
     }
     xtr_match_read_inputs(f, m, &signals);
 }

@@ -151,9 +151,9 @@ bool xtr_editor_bind(XtrControlEditor *ed, uint8_t *map, const XtrInputFrame *in
     } else {
         const unsigned device = record[0] < 2 ? record[0] : record[0] - 1u;
         if (device >= XTR_CONTROL_SLOTS) return false;
-        // Even the one-button profile can discover Fire 2–4 during
-        // redefinition. The original parallel ports still have one button.
-        const unsigned mask = record[0] > XTR_CONTROL_KEYBOARD ? 31 : record[1] == XTR_PAD_CD32 ? 1023 : 255;
+        // Discover the face and shoulder buttons during redefinition even
+        // in 1 BUTTON mode. The adaptor ports still share one face binding.
+        const unsigned mask = device < 2 ? (1u << XTR_CONTROL_ASSIGNMENTS) - 1u : 31u | XTR_PAD_SHOULDERS;
         unsigned pressed = input->port[device] & mask;
         if (!pressed) {
             ed->armed = true;

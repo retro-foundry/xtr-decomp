@@ -132,8 +132,12 @@ XtrControlSample xtr_sample_race_controls(XtrEffectMemory memory, const XtrContr
         sample.packed |= axis_binding(memory, 2, parallel_axis(wires));
         sample.axis = parallel_axis(swapped);
         sample.packed |= axis_binding(memory, 3, sample.axis);
-        for (unsigned i = 0; i < 2; ++i)
+        for (unsigned i = 0; i < 2; ++i) {
             if (signals->parallel_fire[i]) sample.packed |= button_binding(memory, 2 + i, 0);
+            for (unsigned side = 0; side < 2; ++side)
+                if (signals->parallel_shoulders[i] & (1u << side))
+                    sample.packed |= button_binding(memory, 2 + i, 4 + side);
+        }
     }
     set_long(span(memory, CONTROL_WORD, 4), sample.packed);
     return sample;

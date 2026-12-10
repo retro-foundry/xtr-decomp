@@ -17,6 +17,7 @@ typedef struct {
     uint16_t pot_lines;
     uint8_t parallel_lines;
     bool parallel_fire[2];
+    uint8_t parallel_shoulders[2]; /* Local port extension. Bits 0 and 1 are L and R. */
 } XtrControlSignals;
 
 typedef struct {

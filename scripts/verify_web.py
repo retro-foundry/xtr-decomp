@@ -155,6 +155,7 @@ def main():
                 verify_menu_exits(browser, site, url)
                 verify_no_linkup(browser, site, url)
             verify_remap(browser, site, url)
+            verify_shoulder_remap(browser, site, url)
             verify_setup_save(browser, site, url)
             verify_display_save(browser, site, url)
             verify_lap_save(browser, site, url)
@@ -293,14 +294,14 @@ def verify_menu_exits(browser, site, url):
     print('Browser returned from player count, game type, and Cup and Single Race engine selection.')
 
 
-def replay_pad(page, site, name, until, *, select_for_escape=False):
+def replay_pad(page, site, name, until, *, standard_pad=False, select_for_escape=False):
     tape = {}
     data = Path(__file__).resolve().parents[1] / 'tests' / name
     for row in data.read_text().splitlines()[1:]:
         _, at, device, *args = row.split()
         if int(at) <= until:
             tape.setdefault(at, []).append([device, int(args[1]), int(args[-1])])
-    mapping = 'standard' if select_for_escape else ''
+    mapping = 'standard' if standard_pad or select_for_escape else ''
     page.add_init_script(LOADER_PROBE + PAD_FIXTURE + FAST_CLOCK + f"""
         xtrAttachPad(2, {json.dumps(mapping)}, false);
         Object.defineProperty(crypto, 'getRandomValues', {{
@@ -310,7 +311,7 @@ def replay_pad(page, site, name, until, *, select_for_escape=False):
     input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
         const tape = {json.dumps(tape)};
         const sample = Controls.prototype.write;
-        const buttons = {{0: 0, 8: 2, 9: 3}};
+        const buttons = {{0: 0, 1: 1, 8: 2, 9: 3, 10: 4, 11: 5}};
         const held = new Uint8Array(10);
         let field = 476;
         Controls.prototype.write = function (mod) {{
@@ -385,6 +386,23 @@ def verify_remap(browser, site, url):
     assert page.evaluate(read_bindings) == expected
     page.close()
     print('A completed four-button remap survives reload without Save or Quit. An incomplete or cancelled remap does not replace it.')
+
+
+def verify_shoulder_remap(browser, site, url):
+    page = browser.new_page(viewport={'width': 640, 'height': 512})
+    replay_pad(page, site, 'shoulder_remap.input', 2706, standard_pad=True)
+    page.goto(url)
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrSaveTest?.field >= 2730', timeout=45000)
+    read_map = "Array.from(xtrSaveTest.fs.readFile('/save/.controls').slice(0, 14))"
+    expected = [1, 3, 0, 0, 0, 2, 4, 8, 0, 0, 0, 0, 1, 16]
+    assert page.evaluate(read_map) == expected
+    page.reload()
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function('window.xtrSaveTest?.field >= 510', timeout=30000)
+    assert page.evaluate(read_map) == expected
+    page.close()
+    print('Both shoulders can be bound independently in Change Controls and survive a reload.')
 
 
 def verify_setup_save(browser, site, url):
@@ -531,7 +549,7 @@ def verify(browser, site, url):
     assert host.locator('#screen').bounding_box()['height'] == 540
     assert host.locator('#touch-controls').is_hidden()
     verify_pad(host, host, 2, player=1)
-    verify_pad(host, host, 5, player=0)
+    verify_pad(host, host, 5, player=0, buttons=6)
     host.evaluate('xtrTestPads[5].buttons[14].pressed = true')
     host.wait_for_function('window.xtrProbe.ports.join(",") === "4,0"')
     unplugged_at = host.evaluate('() => { xtrDetachPad(2); return window.xtrProbe.field; }')
@@ -602,8 +620,8 @@ def verify_multiplayer_tip(page):
     return tip
 
 
-def verify_pad(page, host, index, player):
-    for button in range(4):
+def verify_pad(page, host, index, player, buttons=4):
+    for button in range(buttons):
         page.evaluate(f'xtrTestPads[{index}].buttons[{button}].pressed = true')
         ports = [0, 0]
         ports[player] = 16 << button

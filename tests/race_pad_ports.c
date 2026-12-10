@@ -18,13 +18,18 @@ static uint8_t *span(void *unused, uint32_t address, uint32_t bytes)
     return memory + address - BASE;
 }
 
-static uint32_t sample(XtrEffectMemory memory, uint16_t p1, uint16_t p2, bool hold_fire)
+static uint32_t sample_ports(XtrEffectMemory memory, const uint16_t ports[4], bool hold_fire)
 {
     XtrCallbackState frame = {0};
     frame.a[7] = STACK;
-    const uint16_t ports[4] = {p2, p1, 0, 0};
     xtr_match_read_ports(&frame, memory, ports, hold_fire);
     return frame.d[6];
+}
+
+static uint32_t sample(XtrEffectMemory memory, uint16_t p1, uint16_t p2, bool hold_fire)
+{
+    const uint16_t ports[4] = {p2, p1, 0, 0};
+    return sample_ports(memory, ports, hold_fire);
 }
 
 int main(void)
@@ -56,7 +61,7 @@ int main(void)
     CHECK(sample(memory, 128, 0, false) == 2);
 
     static const uint8_t four[XTR_START_CONTROL_BYTES] = {
-        1, XTR_PAD_FOUR_BUTTONS, 0, 0, 0, 0, 0, 0, 1, 2, 4, 16,
+        1, XTR_PAD_FOUR_BUTTONS, 0, 0, 0, 0, 0, 0, 1, 2, 4, 16, 8, 4,
     };
     const XtrStartControls bindings = xtr_start_controls(four, 0);
     xtr_ram_write16(memory, XTR_RACE_DEVICE_MODES + 2, bindings.selector);
@@ -65,5 +70,19 @@ int main(void)
     CHECK(sample(memory, 16, 0, false) == 1);
     CHECK(sample(memory, 128, 0, false) == 16);
     CHECK(sample(memory, 16 | 128, 0, false) == (1 | 16));
+    CHECK(sample(memory, XTR_PAD_LEFT_SHOULDER, 0, false) == 8);
+    CHECK(sample(memory, XTR_PAD_RIGHT_SHOULDER, 0, false) == 4);
+    CHECK(sample(memory, XTR_PAD_SHOULDERS | XTR_PAD_FIRE, 0, false) == (8 | 4 | 1));
+
+    uint8_t adapter[XTR_START_CONTROL_BYTES] = {3, XTR_PAD_ONE_BUTTON, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 1, 16};
+    for (unsigned i = 2; i < 4; ++i) {
+        adapter[0] = (uint8_t)(i + 1);
+        const XtrStartControls binding = xtr_start_controls(adapter, i);
+        xtr_ram_write16(memory, XTR_RACE_DEVICE_MODES + 4, binding.selector);
+        for (unsigned b = 0; b < 6; ++b)
+            xtr_ram_write32(memory, BUTTONS + BUTTON_STRIDE * binding.socket + 4 * b, binding.buttons[b]);
+    }
+    const uint16_t split[4] = {0, 0, XTR_PAD_LEFT_SHOULDER, XTR_PAD_RIGHT_SHOULDER | XTR_PAD_FIRE};
+    CHECK(sample_ports(memory, split, false) == ((1u << 16) | (20u << 24)));
     return 0;
 }
