@@ -148,6 +148,7 @@ def main():
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
             ])
             verify_menu_pixels(browser, url)
+            verify_menu_exits(browser, site, url)
             verify_remap(browser, site, url)
             verify(browser, site, url)
     finally:
@@ -243,6 +244,44 @@ def verify_menu_pixels(browser, url):
         delta = max(abs(a - b) for a, b in zip(result['rgb'], expected, strict=True))
         assert delta <= (0 if integer else 2), (result['software'], ow, oh, result['menu'], delta)
     print('Menu pixels match ZXSC at fractional zoom and are exact at integer zoom. Race filtering is unchanged.')
+
+
+def verify_menu_exits(browser, site, url):
+    # The same tape checks the exact parent menu addresses in the native
+    # replay. Run it with the actual browser frontend and Wasm too.
+    tape = {}
+    data = Path(__file__).resolve().parents[1] / 'tests/setup_menu_exits.input'
+    for row in data.read_text().splitlines()[1:]:
+        _, field, _, _, button, pressed = row.split()
+        tape[field] = [int(button), int(pressed)]
+    page = browser.new_page(viewport={'width': 960, 'height': 540})
+    page.add_init_script(PAD_FIXTURE + FAST_CLOCK + "xtrAttachPad(2, '', false);")
+    input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
+        const tape = {json.dumps(tape)};
+        const sample = Controls.prototype.write;
+        let field = 476;
+        Controls.prototype.write = function (mod) {{
+          const event = tape[++field];
+          if (event) {{
+            const [button, down] = event;
+            const pad = window.xtrTestPads[2];
+            if (button === 0) pad.buttons[0].pressed = !!down;
+            else pad.axes[1] = (button === 4 ? -1 : 1) * down;
+          }}
+          sample.call(this, mod);
+          window.xtrExitField = field;
+          if (mod._xtr_web_racing()) window.xtrExitStartedRace = true;
+        }};
+    """
+    page.route('**/input.js', lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
+    page.goto(url)
+    page.get_by_role('button', name='Play XTR').click()
+    page.wait_for_function("""window.xtrExitField >= 3470 ||
+        (window.xtrExitField && document.querySelector('#game').hidden)""", timeout=45000)
+    assert page.locator('#screen').is_visible(), page.locator('#launch-status').text_content()
+    assert not page.evaluate('window.xtrExitStartedRace')
+    page.close()
+    print('Browser returned from player count, game type, and Cup and Single Race engine selection.')
 
 
 def verify_remap(browser, site, url):

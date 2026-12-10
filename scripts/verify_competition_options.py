@@ -1,4 +1,4 @@
-"""Replay the Single Race opponent adjustment and Exit callbacks from cold launch."""
+"""Replay Single Race setup and back navigation from cold launch."""
 
 import argparse
 import os
@@ -50,6 +50,26 @@ def main():
     if 'menu $00876c34' not in last_field or list(backed_out.glob('race-setup-*.bin')):
         raise RuntimeError('Exit from Single Race options did not return to the race-mode menu')
     print('Single Race launched with five computer opponents. Exit returned to the mode menu.')
+
+    # Check the menu around each Exit, not just whether the process survives.
+    setup = (Path(__file__).resolve().parents[1] / 'tests/setup_menu_exits.input').read_text(encoding='ascii')
+    screens = {
+        2140: 0x876ac8, 2190: 0x876a80,  # Players -> Main
+        2370: 0x876c34, 2430: 0x876ccc,  # Game Type -> Cup
+        2550: 0x876d4c, 2610: 0x876ccc,  # Engine -> Cup
+        2910: 0x876d8c, 2970: 0x876d4c,  # Single Race -> Engine
+        3030: 0x876d8c, 3270: 0x876c34,  # Engine -> Single Race -> Game Type
+        3330: 0x876ac8, 3470: 0x876a80,  # Game Type -> Players -> Main
+    }
+    exits = output / 'setup-exits'
+    log = replay(exe, data, exits, setup, (), tuple(screens))
+    for field, address in screens.items():
+        line = next((line for line in log.splitlines() if line.startswith(f'Field {field},')), '')
+        if f'menu ${address:08x}' not in line:
+            raise RuntimeError(f'Expected menu ${address:08x} at field {field}, got {line}')
+    if list(exits.glob('race-setup-*.bin')):
+        raise RuntimeError('Backing out unexpectedly began a race')
+    print('Player count, game type, and both engine exits returned to their previous menus.')
 
 
 if __name__ == '__main__':

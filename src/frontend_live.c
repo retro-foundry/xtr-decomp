@@ -9,13 +9,24 @@
 
 enum {
     RESET_MENU_INPUT = 0x86c674, MENU_DISPLAY_BOUNDARY = 0x86c65a, MENU_ADJUSTMENT = 0x876a76,
-    MAIN_MENU = 0x876a80, SETUP_MENU = 0x876b84, TITLE_EXIT = 0x8773f2,
+    MAIN_MENU = 0x876a80, PLAYER_COUNT_MENU = 0x876ac8, LINK_UP_MENU = 0x876b10, SETUP_MENU = 0x876b84,
+    CUP_MENU = 0x876ccc, SINGLE_RACE_MENU = 0x876d8c, TITLE_EXIT = 0x8773f2,
     MENU_DISPLAY_TOKEN = 0xdff000, OPT_APPLIED = 0x86e5dc,
 };
 
 static void call(XtrFrontendLive *h, uint32_t entry)
 {
     h->draw.call(h->draw.memory.context, entry);
+}
+
+static void open_menu_on_confirm(XtrFrontendLive *h, uint32_t menu)
+{
+    XtrCallbackState *f = h->draw.frame;
+    xtr_callback_compare(f, 16, xtr_menu_read16(h->draw.memory, MENU_ADJUSTMENT), 0);
+    if (f->z) {
+        f->a[0] = menu;
+        call(h, XTR_MENU_OPEN_ENTRY);
+    }
 }
 
 static void push(XtrFrontendLive *h, uint32_t continuation)
@@ -379,14 +390,10 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
     case OPT_APPLIED:
         f->pc = XTR_MENU_DRAW_ENTRY;
         return true;
-    case 0x86e612: case 0x86e62a: case 0x86e642: case 0x86ebde:
-        xtr_callback_compare(f, 16, xtr_menu_read16(m, MENU_ADJUSTMENT), 0);
-        if (f->z) {
-            f->a[0] = f->pc == 0x86e612 ? 0x876ac8 : f->pc == 0x86e62a ? 0x876b10 :
-                        f->pc == 0x86e642 ? SETUP_MENU : MAIN_MENU;
-            call(h, XTR_MENU_OPEN_ENTRY);
-        }
-        break;
+    case 0x86e612: case 0x86ee34: open_menu_on_confirm(h, PLAYER_COUNT_MENU); break;
+    case 0x86e62a: open_menu_on_confirm(h, LINK_UP_MENU); break;
+    case 0x86e642: open_menu_on_confirm(h, SETUP_MENU); break;
+    case 0x86e73e: case 0x86ebde: open_menu_on_confirm(h, MAIN_MENU); break;
     case 0x86ebc2:
         xtr_callback_compare(f, 16, xtr_menu_read16(m, MENU_ADJUSTMENT), 0);
         if (f->z) {
@@ -516,7 +523,7 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
             f->x = xtr_menu_read16(m, XTR_BOOT_PREFERENCES + 0xc) >
                      (uint16_t)(XTR_DRIVER_COUNT - xtr_menu_read16(m, XTR_BOOT_PREFERENCES + 0xa));
         }
-        f->a[0] = arena ? XTR_ARENA_MENU : 0x876d8c;
+        f->a[0] = arena ? XTR_ARENA_MENU : SINGLE_RACE_MENU;
         call(h, XTR_MENU_OPEN_ENTRY);
         f->a[0] = XTR_BOOT_PREFERENCES;
         xtr_menu_write16(m, XTR_BOOT_PREFERENCES, arena ? 4 : 3);
@@ -542,8 +549,15 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
             xtr_callback_test(f, 16, 3);
         } else xtr_callback_compare(f, 16, xtr_menu_read16(m, XTR_MENU_OPTION_STEP), 0);
         break;
+    case 0x86ef70: {
+        // The Amiga jumps to Game Type here. The port backs up one level
+        // instead, retaining the selected cup or the Single Race options.
+        const uint16_t mode = xtr_menu_read16(m, XTR_DRIVER_SETTINGS);
+        open_menu_on_confirm(h, mode == 1 ? CUP_MENU : mode == 3 ? SINGLE_RACE_MENU : XTR_RACE_MODE_MENU);
+        break;
+    }
     case 0x86ee4c: case 0x86eea4: case 0x86eef8: case 0x86ef20: case 0x86ef48:
-    case 0x86ef88: case 0x86ee8c: case 0x86eee0: case 0x86ef70: case 0x86eff0: {
+    case 0x86ef88: case 0x86ee8c: case 0x86eee0: case 0x86eff0: {
         const XtrCompetitionOption option = entry == 0x86ee4c ? XTR_PICK_SEASON : entry == 0x86eea4 ? XTR_PICK_CUP :
                             entry == 0x86eef8 ? XTR_PICK_THREE_WHEELER :
                             entry == 0x86ef20 ? XTR_PICK_FUEL_INJECTION :
