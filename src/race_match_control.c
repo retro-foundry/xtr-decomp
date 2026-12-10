@@ -1,4 +1,5 @@
 #include "race_match_control.h"
+#include "control_editor.h"
 #include "race_clock.h"
 #include "race_ram.h"
 #include "race_start_signal.h"
@@ -201,13 +202,17 @@ void xtr_match_read_ports(XtrCallbackState *f, XtrEffectMemory m, const uint16_t
     for (unsigned socket = 0; socket < 2; ++socket) {
         const uint16_t port = ports[socket];
         signals.joystick[socket] = xtr_control_joystick_word(port);
-        signals.fire[socket] = (port & 16u) && (socket != 1 || !hold_fire);
+        /* For the default 1 BUTTON profile, accept every modern face
+           button as its single Fire. The other profiles retain raw lanes. */
+        const bool fire = (port & XTR_PAD_FIRE) ||
+            ((port & XTR_PAD_EXTRA_FACE_BUTTONS) && (xtr_ram_read16(m, XTR_RACE_DEVICE_MODES + socket * 2u) & 0x8000u));
+        signals.fire[socket] = fire && (socket != 1 || !hold_fire);
         if (port & 32u) signals.pot_lines ^= socket ? 0x4000u : 0x0400u;
         for (unsigned p = 0; p < sizeof pad_bits / sizeof *pad_bits; ++p)
             if (port & (32u << p)) signals.serial_pad[socket] |= (uint8_t)(1u << pad_bits[p]);
         const uint16_t adapter = ports[2 + socket];
         signals.parallel_lines ^= (uint8_t)((adapter & 15u) << (socket * 4));
-        signals.parallel_fire[socket] = (adapter & 16u) != 0;
+        signals.parallel_fire[socket] = (adapter & (XTR_PAD_FIRE | XTR_PAD_EXTRA_FACE_BUTTONS)) != 0;
     }
     xtr_match_read_inputs(f, m, &signals);
 }

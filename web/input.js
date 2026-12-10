@@ -16,12 +16,20 @@ for (let i = 0; i < 10; i++) {
 }
 const navBit = { ArrowUp: 1, ArrowDown: 2, ArrowLeft: 4, ArrowRight: 8, Space: 16, Enter: 16,
                  Escape: 32, Insert: 64 };
-const padButtons = [12, 13, 14, 15, 0, 1, 2, 3, 4, 5];
 const padPorts = [1, 0, 2, 3];
+
+function usablePad(pad) {
+  return pad && pad.connected !== false &&
+    (pad.mapping === 'standard' || (!pad.mapping && pad.axes.length >= 2 && pad.buttons.length >= 4));
+}
 
 function padBits(pad) {
   let mask = 0;
-  for (let i = 0; i < padButtons.length; i++) if (pad.buttons[padButtons[i]]?.pressed) mask |= 1 << i;
+  // Browser-standard pads put the D-pad at 12–15. Unmapped USB four-button
+  // pads use their first two axes for directions and buttons 0–3 for Fire.
+  if (pad.mapping === 'standard')
+    for (let i = 0; i < 4; i++) if (pad.buttons[12 + i]?.pressed) mask |= 1 << i;
+  for (let i = 0; i < 6; i++) if (pad.buttons[i]?.pressed) mask |= 16 << i;
   if (pad.axes[1] < -.49) mask |= 1;
   if (pad.axes[1] > .49) mask |= 2;
   if (pad.axes[0] < -.49) mask |= 4;
@@ -37,10 +45,18 @@ export class Controls {
     this.raw = new Uint8Array(112);
     this.rawByCode = Object.create(null);
     this.ports = new Uint16Array(4);
-    this.padCount = this.edge = this.pending = this.guestPad = this.lastSent = 0;
+    this.padSlots = new Int32Array(4).fill(-1);
+    this.scanPads = true;
+    this.edge = this.pending = this.guestPad = this.lastSent = 0;
     this.touchButtons = document.querySelectorAll('[data-mask]');
-    window.addEventListener('gamepadconnected', () => this.padCount++);
-    window.addEventListener('gamepaddisconnected', () => this.padCount = Math.max(0, this.padCount - 1));
+    const scan = () => { this.scanPads = true; };
+    window.addEventListener('focus', scan);
+    window.addEventListener('gamepadconnected', scan);
+    window.addEventListener('gamepaddisconnected', ({ gamepad }) => {
+      const slot = this.padSlots.indexOf(gamepad.index);
+      if (slot >= 0) this.padSlots[slot] = -1;
+      scan();
+    });
     window.addEventListener('keydown', event => this.key(event, true));
     window.addEventListener('keyup', event => this.key(event, false));
     for (const button of this.touchButtons) {
@@ -103,7 +119,7 @@ export class Controls {
 
   sendGuest() {
     if (!this.guest) return;
-    const mask = (this.heldMask() | this.guestPad) & 31;
+    const mask = (this.heldMask() & 31) | this.guestPad;
     if (this.lastSent === mask) return;
     this.lastSent = mask;
     this.send(mask);
@@ -111,19 +127,36 @@ export class Controls {
 
   pollPads() {
     this.ports.fill(0);
-    if (!this.padCount || document.hidden) return;
-    const pads = navigator.getGamepads?.();
+    if (!this.scanPads || document.hidden) return;
+    this.scanPads = false;
+    let pads;
+    try { pads = navigator.getGamepads?.(); } catch { /* Embeds may block the API. */ }
     if (!pads) return;
-    let i = 0;
-    for (const pad of pads) {
-      if (pad?.mapping === 'standard') this.ports[padPorts[i++]] = padBits(pad);
-      if (i === padPorts.length) break;
+    for (let i = 0; i < this.padSlots.length; i++) {
+      if (!usablePad(pads[this.padSlots[i]])) this.padSlots[i] = -1;
+    }
+    for (let i = 0, next = this.padSlots.indexOf(-1); i < pads.length && next >= 0; i++) {
+      if (usablePad(pads[i]) && !this.padSlots.includes(i)) {
+        this.padSlots[next] = i;
+        next = this.padSlots.indexOf(-1);
+      }
+    }
+    for (let i = 0; i < this.padSlots.length; i++) {
+      if (this.padSlots[i] < 0) continue;
+      this.scanPads = true;
+      this.ports[padPorts[i]] = padBits(pads[this.padSlots[i]]);
     }
   }
 
   pollGuest() {
     this.pollPads();
-    this.guestPad = this.ports[1];
+    this.guestPad = 0;
+    if (!document.hidden)
+      for (let i = 0; i < this.padSlots.length; i++) {
+        if (this.padSlots[i] < 0) continue;
+        this.guestPad = this.ports[padPorts[i]];
+        break;
+      }
     this.sendGuest();
   }
 

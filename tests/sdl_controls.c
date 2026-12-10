@@ -29,26 +29,25 @@ int main(void)
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
     int count = 0;
     SDL_JoystickID *devices = SDL_GetGamepads(&count);
-    SDL_free(devices);
-    if (count) {
-        SDL_Quit();
-        puts("Physical pads are connected, so virtual socket order cannot be isolated.");
-        return 77;
-    }
-
+    CHECK(devices);
     XtrSdlView *view = xtr_sdl_view_create("XTR virtual input", 320, 256);
     CHECK(view != NULL);
+    /* Empty only the test window's slots. Leave real devices connected. */
+    for (int i = 0; i < count; ++i) xtr_sdl_gamepad_change(view, devices[i], false);
+    SDL_free(devices);
     const SDL_JoystickID primary = attach(view), secondary = attach(view);
     SDL_Joystick *one = SDL_OpenJoystick(primary), *two = SDL_OpenJoystick(secondary);
     CHECK(one && two);
     CHECK(SDL_SetJoystickVirtualAxis(one, SDL_GAMEPAD_AXIS_LEFTY, -24000));
     CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_SOUTH, true));
     CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_EAST, true));
+    CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_WEST, true));
+    CHECK(SDL_SetJoystickVirtualButton(one, SDL_GAMEPAD_BUTTON_NORTH, true));
     CHECK(SDL_SetJoystickVirtualButton(two, SDL_GAMEPAD_BUTTON_DPAD_LEFT, true));
     SDL_UpdateJoysticks();
 
     const XtrInputFrame input = xtr_sdl_input(view, xtr_sdl_raw_key(SDL_SCANCODE_I));
-    CHECK(input.port[1] == (1 | 16 | 32) && input.port[0] == 4);
+    CHECK(input.port[1] == (1 | 16 | 32 | 64 | 128) && input.port[0] == 4);
     CHECK(input.navigation == (1 | 16) && input.pressed_key == 0x17);
     CHECK(!input.port[2] && !input.port[3]);
 

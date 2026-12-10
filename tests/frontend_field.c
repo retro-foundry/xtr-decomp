@@ -73,8 +73,8 @@ int main(void)
     map[0] = XTR_CONTROL_KEYBOARD;
     map[XTR_CONTROL_BYTES] = 1; /* P2 owns slot 1. */
     const unsigned fire = 16;
-    XtrInputFrame input = {.navigation = fire | XTR_INPUT_HELP | XTR_INPUT_ESCAPE};
-    input.port[1] = fire;
+    XtrInputFrame input = {.navigation = XTR_INPUT_HELP | XTR_INPUT_ESCAPE};
+    input.port[1] = fire << 3; /* The fourth face button also confirms. */
     f.frame.pc = XTR_MENU_DISPATCH_ENTRY;
     f.step_end = XTR_COURSE_PREVIEW_WAIT;
     xtr_menu_write16(m, TIMER, 8);
@@ -85,6 +85,9 @@ int main(void)
     CHECK(xtr_menu_read32(m, MENU_INPUT) == (fire | 1u << 10 | 1u << 5));
     CHECK(xtr_menu_read32(m, PLAYER_INPUT) == fire << 8);
     CHECK(xtr_menu_read16(m, TIMER) == 7 && xtr_menu_read16(m, COOLDOWN) == 6);
+    CHECK(f.latched.port[1] == fire << 3); /* Binding still sees the physical button. */
+    input.port[1] = fire;
+    input.navigation |= fire;
 
     /* A final keyboard bind repaints without advancing or changing its continuation. */
     f.frame.pc = XTR_MENU_DISPATCH_ENTRY;

@@ -53,5 +53,20 @@ int main(void)
         CHECK(!xtr_editor_bind(&state, map, &in, labels));
     }
     CHECK(!state.binding && map[4] == 16 && map[8] == 1);
+
+    /* With CD-32 selected the four face buttons can be chosen separately. */
+    map[0] = 1;
+    map[1] = 2;
+    for (unsigned face = 4; face < 8; ++face) {
+        xtr_editor_begin(&state, map);
+        state.action = 4;
+        in.port[1] = 0;
+        CHECK(!xtr_editor_bind(&state, map, &in, labels));
+        in.port[1] = (uint16_t)(1u << face);
+        CHECK(xtr_editor_bind(&state, map, &in, labels));
+        CHECK(!state.binding && map[4 + face] == 16);
+        for (unsigned other = 4; other < 8; ++other)
+            if (other != face) CHECK(map[4 + other] == 0);
+    }
     return 0;
 }

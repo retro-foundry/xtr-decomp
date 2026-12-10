@@ -7,7 +7,7 @@
 #include "native_menu_race.h"
 
 enum {
-    MENU_DIRECTIONS_AND_FIRE = 31, FIRE = 16, MENU_INPUT = 0x878b32, PLAYER_INPUT = 0x878b36,
+    MENU_DIRECTIONS_AND_FIRE = 31, FIRE = XTR_PAD_FIRE, MENU_INPUT = 0x878b32, PLAYER_INPUT = 0x878b36,
     KEY_LABELS = 0x878184, COURSE_ALTERNATE_VIEW = 1u << 5, COURSE_CANCEL = 1u << 10,
     MAX_MENU_STEPS = 500000
 };
@@ -36,7 +36,12 @@ static void publish_menu_controls(const XtrFrontendField *field, const XtrInputF
     xtr_menu_write32(m, MENU_INPUT, controls | (cancel ? COURSE_CANCEL : 0) | (layout ? COURSE_ALTERNATE_VIEW : 0));
 
     const uint8_t *map = controller_map(m);
-    uint32_t players = xtr_sample_frontend_players(map, input);
+    /* The original menu only has one Fire action. Alias the four face
+       buttons here, leaving the raw input intact for Change Controls. */
+    XtrInputFrame menu = *input;
+    for (unsigned port = 0; port < XTR_CONTROL_SLOTS; ++port)
+        if (menu.port[port] & XTR_PAD_EXTRA_FACE_BUTTONS) menu.port[port] |= FIRE;
+    uint32_t players = xtr_sample_frontend_players(map, &menu);
     /* Solo retains the navigation shortcuts after a remap. Multiplayer must
        not mirror a reassigned socket. */
     const bool solo = xtr_menu_read16(m, XTR_DRIVER_SETTINGS + 0xa) == 1 &&
@@ -52,6 +57,7 @@ bool xtr_frontend_tick(const XtrFrontendField *field, const XtrInputFrame *input
     const XtrMenuMemory m = field->memory;
     if (frame->pc == XTR_FRONTEND_SHUTDOWN) return true;
     *field->latched = *input;
+    if (input->port[1] & XTR_PAD_EXTRA_FACE_BUTTONS) field->latched->navigation |= FIRE;
     input = field->latched;
     if (*field->racing) {
         field->race(m.context, (uint8_t)(input->navigation & ~XTR_INPUT_HELP));

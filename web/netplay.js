@@ -82,9 +82,11 @@ export class Netplay {
     };
     if (this.role === 'host') {
       dc.onmessage = ({ data }) => {
-        if (this.dc !== dc || !(data instanceof ArrayBuffer) || data.byteLength !== 1) return;
-        const mask = new Uint8Array(data)[0];
-        if (mask <= 31) this.receive(mask);
+        if (this.dc !== dc || !(data instanceof ArrayBuffer)) return;
+        if (data.byteLength !== 1 && data.byteLength !== 2) return;
+        const bytes = new Uint8Array(data);
+        const mask = data.byteLength === 1 ? bytes[0] : bytes[0] | (bytes[1] << 8);
+        if (mask <= (data.byteLength === 1 ? 31 : 0x3ff)) this.receive(mask);
       };
     }
   }
@@ -95,7 +97,10 @@ export class Netplay {
       this.fail(new Error('The input connection cannot keep up.'));
       return;
     }
-    try { this.dc.send(Uint8Array.of(mask)); } catch (error) { this.fail(error); }
+    // Retain the original one-byte keyboard/touch packets. Extended packets
+    // carry the complete native pad mask, including independently bound Fire.
+    const packet = mask <= 31 ? Uint8Array.of(mask) : Uint8Array.of(mask & 255, mask >> 8);
+    try { this.dc.send(packet); } catch (error) { this.fail(error); }
   }
 
   async setRemote(description) {

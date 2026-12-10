@@ -14,6 +14,24 @@ from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
 
+PAD_FIXTURE = """
+    window.xtrTestPads = [];
+    Object.defineProperty(navigator, 'getGamepads', { value: () => window.xtrTestPads });
+    window.xtrAttachPad = (index, mapping, announce = true) => {
+      const pad = { index, mapping, connected: true, axes: [0, 0], buttons: [] };
+      for (let i = 0; i < (mapping === 'standard' ? 17 : 4); i++)
+        pad.buttons.push({ pressed: false });
+      window.xtrTestPads[index] = pad;
+      if (announce) window.dispatchEvent(new Event('gamepadconnected'));
+    };
+    window.xtrDetachPad = index => {
+      const pad = window.xtrTestPads[index];
+      window.xtrTestPads[index] = null;
+      window.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: pad }));
+    };
+"""
+
+
 def wire(room, peer, connection, rooms, lock):
     def send(socket, message):
         try:
@@ -102,14 +120,16 @@ def main():
 
 
 def verify(browser, site, url):
-    # Reuse the native split-screen test tape. The probe drives only the
-    # menu setup and records the ports after the actual browser input adapter.
+    # Replay the menu setup through the browser gamepad adapter using a
+    # four-button USB pad for P1 and a standard pad for P2.
     tape = {}
     for row in (Path(__file__).resolve().parents[1] / 'tests/local_two_player.input').read_text().splitlines()[1:]:
         _, at, _, port, button, pressed = row.split()
         tape[at] = [1 - int(port), {0: 16, 5: 2}[int(button)], int(pressed)]
     host = browser.new_page(viewport={'width': 960, 'height': 540})
-    host.add_init_script("""
+    host.add_init_script(PAD_FIXTURE + """
+        xtrAttachPad(2, '', false);
+        xtrAttachPad(5, 'standard', false);
         window.xtrFast = true;
         const raf = window.requestAnimationFrame.bind(window);
         let clock = 0;
@@ -122,22 +142,19 @@ def verify(browser, site, url):
         const tape = {json.dumps(tape)};
         const sample = Controls.prototype.write;
         let field = 476;
-        const playback = [0, 0];
         window.xtrProbe = {{ ports: [0, 0], seenRemote: 0, field }};
         Controls.prototype.write = function (mod) {{
+          if (tape[++field]) {{
+            const [port, bit, down] = tape[field];
+            const pad = window.xtrTestPads[port === 1 ? 2 : 5];
+            if (bit === 2) pad.axes[1] = down ? 1 : 0;
+            else pad.buttons[port === 1 ? 3 : 0].pressed = !!down;
+          }}
           sample.call(this, mod);
           window.xtrProbe.mod = mod;
-          window.xtrProbe.field = ++field;
+          window.xtrProbe.field = field;
           window.xtrProbe.racing = !!mod._xtr_web_racing();
           const at = this.address / 2;
-          if (tape[field]) {{
-            const [port, bit, down] = tape[field];
-            if (down) playback[port] |= bit;
-            else playback[port] &= ~bit;
-          }}
-          mod.HEAP16[at] |= playback[0];
-          mod.HEAP16[at + 1] |= playback[1];
-          mod.HEAPU8[this.address + 121] |= playback[1];
           window.xtrProbe.ports[0] = mod.HEAP16[at];
           window.xtrProbe.ports[1] = mod.HEAP16[at + 1];
           if (field >= 3540) window.xtrProbe.seenRemote |= mod.HEAP16[at];
@@ -157,6 +174,15 @@ def verify(browser, site, url):
     host.wait_for_function('document.querySelector("canvas").width === 960')
     assert host.locator('#screen').bounding_box()['height'] == 540
     assert host.locator('#touch-controls').is_hidden()
+    verify_pad(host, host, 2, player=1)
+    verify_pad(host, host, 5, player=0)
+    host.evaluate('xtrTestPads[5].buttons[14].pressed = true')
+    host.wait_for_function('window.xtrProbe.ports.join(",") === "4,0"')
+    unplugged_at = host.evaluate('() => { xtrDetachPad(2); return window.xtrProbe.field; }')
+    host.wait_for_function('field => window.xtrProbe.field > field && window.xtrProbe.ports.join(",") === "4,0"',
+                           arg=unplugged_at)
+    host.evaluate('xtrAttachPad(2, ""); xtrTestPads[5].buttons[14].pressed = false')
+    host.wait_for_function('window.xtrProbe.ports.join(",") === "0,0"')
     volume = host.get_by_role('slider', name='Volume')
     volume.fill('65')
     assert host.evaluate("localStorage.getItem('xtr:volume')") == '65'
@@ -165,6 +191,7 @@ def verify(browser, site, url):
     host.wait_for_function('!document.querySelector("#invite-row").hidden')
     invite = host.locator('#invite-link').input_value()
     guest = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    guest.add_init_script(PAD_FIXTURE + "xtrAttachPad(4, '', false);")
     guest.on('pageerror', lambda error: errors.append(str(error)))
     assets = []
     guest.on('request', lambda request: assets.append(request.url) if 'xtr-game.' in request.url else None)
@@ -190,12 +217,27 @@ def verify(browser, site, url):
     host.wait_for_function('window.xtrProbe.ports.join(",") === "0,0"')
     guest.get_by_role('button', name='Fire / Confirm').tap()
     host.wait_for_function('(window.xtrProbe.seenRemote & 16) !== 0')
+    verify_pad(guest, host, 4, player=0)
+    guest.evaluate('xtrTestPads[4].buttons[3].pressed = true')
+    host.wait_for_function('window.xtrProbe.ports.join(",") === "128,0"')
+    guest.evaluate('xtrDetachPad(4)')
+    host.wait_for_function('window.xtrProbe.ports.join(",") === "0,0"')
     assert guest.locator('#touch-controls').bounding_box()['width'] <= 390
     guest.locator('#multiplayer').click()
     guest.get_by_role('button', name='Leave match').click()
     host.wait_for_function('document.querySelector("#network-status").textContent === "Waiting for Player 2"')
     assert not errors, errors
-    print('XTR boots with bundled assets, enters a widescreen race, and shares real WebRTC video, audio and Player 2 input.')
+    print('XTR boots with bundled assets and shares WebRTC video and audio. All four fire buttons work on each local pad and on the guest pad.')
+
+
+def verify_pad(page, host, index, player):
+    for button in range(4):
+        page.evaluate(f'xtrTestPads[{index}].buttons[{button}].pressed = true')
+        ports = [0, 0]
+        ports[player] = 16 << button
+        host.wait_for_function('ports => window.xtrProbe.ports.join(",") === ports.join(",")', arg=ports)
+        page.evaluate(f'xtrTestPads[{index}].buttons[{button}].pressed = false')
+        host.wait_for_function('window.xtrProbe.ports.join(",") === "0,0"')
 
 
 if __name__ == '__main__':

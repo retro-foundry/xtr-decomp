@@ -3,7 +3,7 @@
 enum {
     RAW_COMMAND = 0x8dd8d6, KEY_LATCHES = 0x8dd8d8, KEY_SLOTS = 6,
     KEY_BINDINGS = 0x912e14, CONTROL_WORD = 0x912c26, INITIAL_CONTROLS = 0x912c2a,
-    DEVICE_MODES = 0x912c2e, ADAPTER_ENABLED = 0x912c32, AXIS_BINDINGS = 0x912c34, AXIS_STRIDE = 0x2c,
+    ADAPTER_ENABLED = 0x912c32, AXIS_BINDINGS = 0x912c34, AXIS_STRIDE = 0x2c,
     BUTTON_BINDINGS = 0x912ce4, BUTTON_STRIDE = 0x18, COMMAND_LATCH = 0x912c1a,
 };
 
@@ -68,7 +68,7 @@ static void sample_buttons(XtrEffectMemory memory, unsigned socket, const XtrCon
                            XtrControlSample *sample)
 {
     if (signals->fire[socket]) sample->packed |= button_binding(memory, socket, 0);
-    const uint16_t mode = word(span(memory, DEVICE_MODES + socket * 2u, 2));
+    const uint16_t mode = word(span(memory, XTR_RACE_DEVICE_MODES + socket * 2u, 2));
     if (mode & 0x8000u) return;
     if (!mode) {
         const uint16_t mask = socket ? 0x4000 : 0x0400;

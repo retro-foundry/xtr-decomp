@@ -3,6 +3,8 @@
 
 #include "race_effects.h"
 
+enum { XTR_RACE_DEVICE_MODES = 0x912c2e };
+
 #ifdef __cplusplus
 extern "C" {
 #endif
