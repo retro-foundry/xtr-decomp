@@ -5,7 +5,14 @@ set(XTR_FRAMEWORK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../.." CACHE PATH
     "Amiga recompilation framework or pinned baseline toolchain checkout")
 
 set(XTR_RACE_RULES_ORACLE_DIR "" CACHE PATH "Original race effects and item test fragment")
-option(XTR_WITH_SDL "Build the standalone SDL windows" ON)
+if(EMSCRIPTEN)
+  set(XTR_WEB_SIGNALING "https://tiny-signal.retrofoundry.workers.dev" CACHE STRING
+      "Tiny Signal origin used by XTR multiplayer (empty for same origin)")
+  set(XTR_SDL_DEFAULT OFF)
+else()
+  set(XTR_SDL_DEFAULT ON)
+endif()
+option(XTR_WITH_SDL "Build the standalone SDL windows" ${XTR_SDL_DEFAULT})
 option(XTR_BUILD_TESTS "Build unit tests for the lifted XTR C code" OFF)
 option(XTR_WITH_REPLAY "Include the C++ replay and controller diagnostics in xtr_frontend" ${XTR_BUILD_TESTS})
 set(XTR_TOOL_SUPPORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/support")
@@ -52,6 +59,33 @@ add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow
 target_compile_features(xtr_menu_rules PUBLIC c_std_11)
 target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(xtr_menu_rules PRIVATE xtr_storage)
+
+if(EMSCRIPTEN)
+  add_executable(xtr_web_game src/web_game.c src/game_runtime.c src/game_report.c
+      src/frontend_live.c src/race_live.c)
+  target_link_libraries(xtr_web_game PRIVATE xtr_menu_rules xtr_race_rules xtr_storage)
+  # Keep the shipped game data separate from the Wasm and exclude recomp inputs.
+  set(XTR_WEB_DATA FrontEnd.xtrp Race.xtrp assets packed art)
+  foreach(entry IN LISTS XTR_WEB_DATA)
+    target_link_options(xtr_web_game PRIVATE "SHELL:--preload-file \"${CMAKE_CURRENT_SOURCE_DIR}/data/${entry}@/game/${entry}\"")
+  endforeach()
+  file(GLOB_RECURSE XTR_WEB_ASSETS CONFIGURE_DEPENDS
+       "${CMAKE_CURRENT_SOURCE_DIR}/data/*.xtrp" "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/*"
+       "${CMAKE_CURRENT_SOURCE_DIR}/data/packed/*" "${CMAKE_CURRENT_SOURCE_DIR}/data/art/*")
+  set_target_properties(xtr_web_game PROPERTIES OUTPUT_NAME xtr-game SUFFIX .js
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/site" LINK_DEPENDS "${XTR_WEB_ASSETS}")
+  target_link_options(xtr_web_game PRIVATE --no-entry -lidbfs.js -sMODULARIZE=1 -sEXPORT_ES6=1
+      -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=2097152
+      -sEXPORTED_RUNTIME_METHODS=FS,HEAPU8,HEAP16,UTF8ToString)
+  configure_file(web/index.html "${CMAKE_BINARY_DIR}/site/index.html" @ONLY)
+  add_custom_target(xtr_web ALL DEPENDS xtr_web_game
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/web/display.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/input.js"
+        "${CMAKE_CURRENT_SOURCE_DIR}/web/launch.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/netplay.js"
+        "${CMAKE_CURRENT_SOURCE_DIR}/web/pcm-worklet.js" "${CMAKE_CURRENT_SOURCE_DIR}/web/retro-foundry.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/web/style.css" "${CMAKE_BINARY_DIR}/site")
+endif()
+
 if(XTR_BUILD_TESTS)
   enable_testing()
   add_executable(xtr_program_data_test tests/program_data.c)

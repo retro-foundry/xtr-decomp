@@ -128,6 +128,41 @@ selected frame digests in `motion-digests.txt`. The replay reports indexed
 draw and RGB composition times separately. `XTR_TEST_STORAGE_DIGESTS=1` records
 game memory at the selected fields and verifies that composition leaves it unchanged.
 
+## Browser build
+
+Activate the Emscripten SDK (tested with 5.0.0), then configure with
+Emscripten and serve the generated static site over HTTP:
+
+```console
+emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/web --target xtr_web
+python -m http.server 8000 --directory build/web/site
+```
+
+Keep CMake's build directory outside the checkout if the local build cache is
+close to its size limit. Publish only its `site/` directory. The packaged
+`xtr-game.data` is about 47 MiB uncompressed and includes the game data without
+an ADF, LHA, ROM or emulator. Guests do not fetch the bundle.
+
+Choose **Play XTR** and use the top-right volume and multiplayer controls.
+To play online, create an invite, choose **2 Players** in XTR and start a race.
+The host runs both original split-screen views and the guest sends Player 2
+controls. Keep the host tab visible. The default Tiny Signal service is the
+same as SWOS and accepts the Retro Foundry site origin, not localhost. To
+host elsewhere, set `-DXTR_WEB_SIGNALING=https://your-signal-host.example`
+at configure time and allow your site's origin on that service. The smoke
+test provides its own local signaling endpoint. Direct WebRTC needs HTTPS
+(or localhost) and can fail on networks that require a TURN relay.
+
+The browser build runs the same 50 Hz C simulation and interpolates the
+native renderer at the browser's display rate. Settings and lap records use
+the game's normal save paths backed by IndexedDB on that browser origin.
+The optional smoke test uses Chromium, Python Playwright and websockets 15+:
+
+```console
+python scripts/verify_web.py build/web/site
+```
+
 ## Current playable scope
 
 The baseline covers the one-player Three Wheeler Tortoise Cup through its

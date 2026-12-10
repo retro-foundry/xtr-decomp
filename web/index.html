@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="xtr-signaling" content="@XTR_WEB_SIGNALING@">
+  <title>Ultimate XTreme Racing | Retro Foundry</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="launcher">
+    <img class="brand" src="retro-foundry.png" alt="Retro Foundry" width="526" height="355">
+    <h1>Ultimate XTreme Racing</h1>
+    <p id="launch-help">Race with the original tracks, cars and music, included in the browser build.</p>
+    <button id="play" class="primary" type="button">Play XTR</button>
+    <p id="launch-status" role="status"></p>
+  </main>
+  <main id="game" hidden>
+    <div class="display">
+      <canvas id="screen" tabindex="0" aria-label="Game display"></canvas>
+      <video id="remote-video" tabindex="0" aria-label="Host game display" muted autoplay playsinline hidden></video>
+      <audio id="remote-audio" muted hidden></audio>
+    </div>
+    <div class="toolbar">
+      <nav class="credit-overlay" aria-label="Game options, multiplayer and volume">
+        <button id="options" class="icon-button" type="button" aria-label="Options" title="Options"
+                aria-controls="options-panel" aria-expanded="false">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10"/>
+            <circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>
+          </svg>
+        </button>
+        <button id="multiplayer" class="icon-button" type="button" aria-label="Multiplayer" title="Multiplayer"
+                aria-controls="network-panel" aria-expanded="false">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="9" cy="8" r="3"/>
+            <path d="M3 19v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1m2-14a3 3 0 0 1 0 6m1 3a4 4 0 0 1 3 4v1"/>
+          </svg>
+        </button>
+        <label class="volume-control">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 9v6h4l5 4V5L7 9H3zm12 0v6a3 3 0 0 0 0-6zm0-5v2a6 6 0 0 1 0 12v2a8 8 0 0 0 0-16z"/>
+          </svg>
+          <input id="game-volume" type="range" min="0" max="100" value="0" aria-label="Volume">
+        </label>
+      </nav>
+      <p id="multiplayer-tip" class="toolbar-tip" role="tooltip" hidden>Invite a friend from the Multiplayer menu.</p>
+      <section id="options-panel" class="game-panel" aria-label="Options" hidden>
+        <button id="fullscreen" type="button">Fullscreen</button>
+        <label id="touch-option"><input id="touch-toggle" type="checkbox"> On-screen controls</label>
+        <p class="keys">Use arrows to drive, Space to fire, and Esc to pause.</p>
+      </section>
+      <section id="network-panel" class="game-panel" aria-label="Multiplayer" hidden>
+        <strong>WebRTC multiplayer</strong>
+        <p id="network-status" role="status"></p>
+        <p id="network-help" class="keys">Select 2 Players in XTR, then start a race. Keep the host tab visible while playing.</p>
+        <div id="invite-row" class="invite-row" hidden>
+          <input id="invite-link" type="url" aria-label="Join link" readonly>
+          <button id="copy-invite" type="button">Copy</button>
+        </div>
+        <button id="host-match" type="button">Create invite link</button>
+        <button id="leave-match" type="button" hidden>Stop hosting</button>
+      </section>
+    </div>
+    <div id="touch-controls" aria-label="On-screen controls" hidden>
+      <div class="pad arrows">
+        <button data-mask="1" aria-label="Accelerate / Up">▲</button>
+        <button data-mask="4" aria-label="Left">◀</button>
+        <button data-mask="2" aria-label="Brake / Down">▼</button>
+        <button data-mask="8" aria-label="Right">▶</button>
+      </div>
+      <div class="pad actions">
+        <button data-mask="32" aria-label="Pause">Ⅱ</button>
+        <button data-mask="16" aria-label="Fire / Confirm">●</button>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="launch.js"></script>
+</body>
+</html>
