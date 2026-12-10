@@ -10,7 +10,7 @@ or linking translated 68000 code. It does not run a CPU interpreter or
 Amiga chipset, and the game no longer needs the Amiga framework to build.
 The SDL executable, host runtime and gameplay use C. They retain the
 original data layouts. C++ is used only for the optional replay tools
-and original-code comparison tests. Whole-game coverage is outstanding.
+and original-code comparison tests.
 
 The SDL window, direct chunky menu and race presentation, and keyboard mapping live in C,
 as do the starting lights,
@@ -84,10 +84,14 @@ The baseline covers the one-player Three Wheeler Tortoise Cup through its
 trophy and menu return, several Single Race courses and lap-record saves.
 The Single Race picker wraps in both directions, and the original launch
 boost, race sound effects, and the original title, menu and race music are present.
-Choose a race soundtrack under Set-up Options → Module. Higher engine classes have
-startup checks. Silltunna and Maniac Grandprix have both been replayed
-through all 12 regular races, the garage screens and final standings.
-The Maniac replay also bought championship points in the garage.
+Choose a race soundtrack under Set-up Options → Module. All six Cup
+schedules reached the award screen with Fuel Injection or Turbo Nutter.
+Silltunna and Maniac Grandprix each ran all 12 regular races, the garage
+screens and final standings. A separate Maniac replay also bought
+championship points in the garage. The full Cup and bonus Season runs
+used the game's built-in qualification override to reach the bonus
+tracks. Normal Tortoise Cup victory and Kiwi Cup elimination were tested
+separately without it.
 The Save button persists Setup and lap
 records, and the two autosave options apply independently on exit.
 Change Controls can rebind the five driving actions. Use Enter to
@@ -98,6 +102,5 @@ The default local assignments use the first two gamepads and then the
 keyboard bindings listed in Change Controls.
 Two-player Death Match is replay-tested through arena selection,
 driving, quitting to scores, and starting another match.
-Season bonus rounds, the remaining Cups and some other routes are not yet fully qualified.
 The original Amiga serial link-up is outside the port's scope. Local
 split-screen does not use it.

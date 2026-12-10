@@ -83,13 +83,6 @@ public:
         }
     }
 
-    void tick(u8 controls) {
-        XtrInputFrame input{};
-        input.navigation = controls;
-        input.port[1] = controls & 31u;
-        tick(input);
-    }
-
     void tick(const XtrInputFrame& input) {
         if (!xtr_game_tick(game_.get(), &input)) check_game();
     }
@@ -245,7 +238,13 @@ public:
                         race_word(player + 0x2c), race_word(player + 0x20),
                         race_word(player + 0x22), race_word(player + 0x64),
                         game_->racing ? race_word(0x903558) + 1 : 0);
-        if (trace_season_)
+        if (trace_season_) {
+            const auto menu = peek32(0x876a72);
+            std::printf(",\"menu\":%u,\"menu_row\":%u,\"competition_mode\":%u,\"engine_class\":%u,"
+                        "\"cup_index\":%u,\"unrestricted\":%u",
+                        menu, menu ? unsigned(peek16(menu + 0x16)) : 0u, unsigned(peek16(XTR_SEASON_SETTINGS)),
+                        unsigned(peek16(XTR_SEASON_SETTINGS + 2)), unsigned(peek16(XTR_SEASON_SETTINGS + 0x64)),
+                        unsigned(peek8(XTR_SEASON_SETTINGS + 0x68) != 0));
             std::printf(",\"scene\":%u,\"lap_limit\":%d,\"season_leg\":%u,\"season_cup\":%u,"
                         "\"season_round\":%u,\"final_standings\":%u,\"results_page\":%u,"
                         "\"season_points\":%u,\"season_cash\":%u,\"checkpoint\":%d,\"player_speed\":%d",
@@ -254,6 +253,7 @@ public:
                         unsigned(peek16(XTR_SEASON_ROUND)), unsigned(peek8(XTR_SEASON_FINAL_STANDINGS) != 0),
                         unsigned(game_->front.panels.result_page), unsigned(peek16(XTR_SEASON_ROSTER + 6)),
                         peek32(XTR_SEASON_ROSTER + 8), race_word(player + 0xae), race_word(player + 0x64));
+        }
         if (game_->frame.pc == 0x87156e) {
             const auto driver = peek32(XTR_GARAGE_DRIVER);
             std::printf(",\"garage_seat\":%u,\"garage_cash\":%u,\"garage_points\":%u,\"garage_option\":%u,"
@@ -831,13 +831,35 @@ void probe_controller(Frontend& frontend, unsigned start, unsigned end, bool pre
     if (present) view.emplace();
     frontend.controller_probe(start);
     for (unsigned field = start + 1; field <= end; ++field) {
-        unsigned input = 0;
-        const auto read = std::scanf("%u", &input);
+        // Ordinary joystick masks remain valid. An optional :KEY suffix
+        // is one libretro keyboard edge, using the same map as a replay tape.
+        char token[32];
+        const auto read = std::scanf("%31s", token);
         if (read == EOF) return;
-        if (read != 1 || input > 127) throw std::runtime_error("Invalid XTR controller probe mask");
+        if (read != 1) throw std::runtime_error("Invalid XTR controller probe mask");
+        const std::string_view field_input(token);
+        const auto colon = field_input.find(':');
+        const auto mask = field_input.substr(0, colon);
+        unsigned nav = 0;
+        const auto value = std::from_chars(mask.data(), mask.data() + mask.size(), nav);
+        if (value.ec != std::errc{} || value.ptr != mask.data() + mask.size() || nav > 127)
+            throw std::runtime_error("Invalid XTR controller probe mask");
+        XtrInputFrame input{};
+        input.navigation = static_cast<u8>(nav);
+        input.port[1] = nav & 31u;
+        if (colon != std::string_view::npos) {
+            const auto key = field_input.substr(colon + 1);
+            unsigned code = 0;
+            const auto parsed = std::from_chars(key.data(), key.data() + key.size(), code);
+            const auto raw = xtr_replay_raw_key(code);
+            if (parsed.ec != std::errc{} || parsed.ptr != key.data() + key.size() || !raw)
+                throw std::runtime_error("Invalid XTR controller probe key");
+            input.pressed_key = raw;
+            input.key[raw] = 1;
+        }
         const auto previous = frontend.race_frames();
         try {
-            frontend.tick(static_cast<u8>(input));
+            frontend.tick(input);
         } catch (...) {
             std::fprintf(stderr, "Controller probe stopped at field %u\n", field);
             throw;
