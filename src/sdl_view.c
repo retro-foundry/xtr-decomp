@@ -179,7 +179,12 @@ bool xtr_sdl_view_size(const XtrSdlView *view, int *width, int *height)
 
 bool xtr_sdl_view_fullscreen(XtrSdlView *view)
 {
-    return SDL_SetWindowFullscreen(view->window, !(SDL_GetWindowFlags(view->window) & SDL_WINDOW_FULLSCREEN));
+    return SDL_SetWindowFullscreen(view->window, !xtr_sdl_view_is_fullscreen(view)) && SDL_SyncWindow(view->window);
+}
+
+bool xtr_sdl_view_is_fullscreen(const XtrSdlView *view)
+{
+    return (SDL_GetWindowFlags(view->window) & SDL_WINDOW_FULLSCREEN) != 0;
 }
 
 XtrDisplayRate xtr_sdl_view_refresh(const XtrSdlView *view)

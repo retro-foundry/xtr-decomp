@@ -223,6 +223,75 @@ static bool resize_mix(void *context, int16_t *effects, int16_t *music)
     return true;
 }
 
+typedef struct { Resize size; int before_w, before_h; } Fullscreen;
+
+static bool fullscreen_tick(void *context, const XtrInputFrame *input, XtrSdlRunState *state)
+{
+    (void)state;
+    Fullscreen *run = context;
+    CHECK(!input->pressed_key); /* F11 is a window shortcut, never Amiga input. */
+    int count, w, h;
+    SDL_Window **windows = SDL_GetWindows(&count);
+    CHECK(windows && count == 1 && SDL_GetWindowSizeInPixels(windows[0], &w, &h));
+    const bool full = (SDL_GetWindowFlags(windows[0]) & SDL_WINDOW_FULLSCREEN) != 0;
+    switch (++run->size.tick) {
+    case 1:
+        CHECK(!full);
+        run->before_w = w;
+        run->before_h = h;
+        push_key(SDL_SCANCODE_F11, false);
+        break;
+    case 2:
+        CHECK(full && w > run->before_w && h > run->before_h);
+        CHECK(run->size.columns == (unsigned)w && run->size.rows == (unsigned)h);
+        push_key(SDL_SCANCODE_F11, true);
+        break;
+    case 3: {
+        CHECK(full);
+        /* On the dummy 1024x768 desktop the old 2x picture left the
+           bottom row black, even though the window was fullscreen. */
+        CHECK(xtr_aspect_fit_ui(320, 256, w, h).height < h);
+        SDL_Surface *image = SDL_RenderReadPixels(SDL_GetRenderer(windows[0]), NULL);
+        Uint8 red, green, blue, alpha;
+        CHECK(image && SDL_ReadSurfacePixel(image, w / 2, h - 1, &red, &green, &blue, &alpha));
+        CHECK(red == 0x5b && green == 0xa7 && blue == 0x32);
+        SDL_DestroySurface(image);
+        push_key(SDL_SCANCODE_F11, false);
+        break;
+    }
+    case 4:
+        CHECK(!full && w == run->before_w && h == run->before_h);
+        CHECK(run->size.columns == (unsigned)w && run->size.rows == (unsigned)h);
+        break;
+    }
+    SDL_free(windows);
+    return true;
+}
+
+static XtrSdlFrame fullscreen_compose(void *context)
+{
+    (void)context;
+    static uint32_t pixels[320 * 256];
+    for (unsigned i = 0; i < sizeof pixels / sizeof *pixels; ++i) pixels[i] = 0xff5ba732;
+    return (XtrSdlFrame){pixels, 320, 256, 320};
+}
+
+static bool fullscreen_canvas(void *context, unsigned columns, unsigned rows)
+{
+    return resized(&((Fullscreen *)context)->size, columns, rows);
+}
+
+static void exercise_fullscreen(void)
+{
+    Fullscreen run = {0};
+    const XtrSdlRunHooks hooks = {
+        .context = &run, .tick = fullscreen_tick, .audio = resize_mix, .compose = fullscreen_compose,
+        .aspect = {XTR_ASPECT_AUTO, 0, 0}, .set_canvas = fullscreen_canvas,
+    };
+    const XtrSdlRunResult result = xtr_sdl_run(&hooks, 320, 256, 4);
+    CHECK(result.status == XTR_SDL_RUN_OK && run.size.tick == 4);
+}
+
 static void exercise_wide(void)
 {
     XtrAspect aspect;
@@ -235,6 +304,10 @@ static void exercise_wide(void)
     CHECK(!xtr_aspect_parse("16:0", &aspect) && !xtr_aspect_parse("4294967296:1", &aspect));
     fit = xtr_aspect_fit_ui(320, 256, 1365, 768);
     CHECK(fit.width == 640 && fit.height == 512 && fit.x == 362 && fit.y == 128);
+    fit = xtr_aspect_fit_picture(320, 256, 2560, 1440, true);
+    CHECK(fit.width == 1800 && fit.height == 1440 && fit.x == 380 && !fit.y);
+    fit = xtr_aspect_fit_picture(320, 256, 2560, 1440, false);
+    CHECK(fit.width == 1280 && fit.height == 1024 && fit.x == 640 && fit.y == 208);
     fit = xtr_aspect_fit_ui(320, 256, 200, 239);
     CHECK(fit.width == 160 && fit.height == 128 && fit.x == 20 && fit.y == 55);
     fit = xtr_aspect_fit_ui(1811, 679, 1100, 500);
@@ -266,6 +339,7 @@ int main(void)
     exercise(WINDOW_CLOSE, 1, 1);
     exercise(AUDIO_FAILURE, 0, 0);
     exercise_wide();
+    exercise_fullscreen();
     const unsigned automatic = exercise_smooth(false, 0);
     const unsigned fast = exercise_smooth(true, 240);
     const unsigned uncapped = exercise_smooth(true, 0);

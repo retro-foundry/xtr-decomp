@@ -42,12 +42,13 @@ On Linux with SDL3 installed in the standard location, run
 `python3 scripts/build_native.py` followed by `build/native/xtr_frontend`.
 
 Races follow the window's shape by default. Maximize the window or press
-**F11** for fullscreen. Wider views show more of the track. Larger
+**F11** to toggle borderless fullscreen. Wider views show more of the track. Larger
 viewports also draw it at the actual output resolution using the same
-renderer and original artwork. The HUD, countdown, pause panel and menus
-only double or halve in size, keeping their pixels sharp at odd window
-sizes. The starting window fits the menu height at one of those scales.
-Widescreen menus keep their proportions, with spare space at the sides.
+renderer and original artwork. The HUD, countdown and pause panel use
+power-of-two sizes. Windowed menus follow those same steps, and the
+starting window fits the menu height at one of those scales. Fullscreen
+menus use the largest fit that preserves their proportions, with nearest
+sampling and space at the sides on widescreen displays.
 Use `--aspect original` for the 320×256 raster, or pin a ratio
 with `--aspect 32:9` or `--aspect 6016:1080`.
 The canvas limits are 16,384 columns, 4,320 rows and 7,680×4,320 pixels

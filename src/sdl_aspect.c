@@ -91,6 +91,15 @@ XtrDisplayRect xtr_aspect_fit_ui(int width, int height, int output_width, int ou
                             divisor > 1 && crop_h < source_height ? crop_h : 0};
 }
 
+XtrDisplayRect xtr_aspect_fit_picture(int width, int height, int output_width, int output_height, bool fullscreen)
+{
+    if (!fullscreen) return xtr_aspect_fit_ui(width, height, output_width, output_height);
+    if (width <= 0 || height <= 0) return (XtrDisplayRect){0};
+    /* Fullscreen should use the available area even when the next whole
+       doubling of a baked menu or a held race image would not fit. */
+    return xtr_aspect_fit((XtrAspect){XTR_ASPECT_FIXED, (uint32_t)width, (uint32_t)height}, output_width, output_height);
+}
+
 XtrDisplayRect xtr_aspect_startup_window(XtrAspect aspect, int menu_width, int menu_height, int usable_width, int usable_height)
 {
     const XtrAspect base = {XTR_ASPECT_FIXED, (uint32_t)menu_width, (uint32_t)menu_height};

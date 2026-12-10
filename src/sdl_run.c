@@ -95,7 +95,7 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
     int previous_w = 0, previous_h = 0;
     unsigned want_width = (unsigned)width, want_height = (unsigned)height;
     XtrDisplayRect viewport = {0};
-    bool sampled = false, visible = true, force_present = false;
+    bool sampled = false, visible = true, force_present = false, fullscreen = false;
     for (unsigned fields = 0; !state.exited && (!limit || fields < limit);) {
         SDL_Event event;
         bool refresh_changed = false, check_size = false;
@@ -110,14 +110,15 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
                         result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
                         goto done;
                     }
-                    check_size = refresh_changed = true;
+                    check_size = refresh_changed = force_present = true;
                 } else if (!key_edge) key_edge = xtr_sdl_raw_key(event.key.scancode);
             }
             if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED)
                 xtr_sdl_gamepad_change(view, event.gdevice.which, event.type == SDL_EVENT_GAMEPAD_ADDED);
-            if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED ||
-                event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN)
+            if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED)
                 refresh_changed = true;
+            if (event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN)
+                check_size = refresh_changed = force_present = true;
             if (event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_HIDDEN) visible = false;
             if (event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_SHOWN ||
                 event.type == SDL_EVENT_WINDOW_MAXIMIZED) {
@@ -143,13 +144,14 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
         }
         const bool was_smooth = visible && hooks->compose_motion && sampled && state.racing && !state.paused;
         const Uint64 due = was_smooth && display.next < deadline ? display.next : deadline;
-        if (now < due && !check_size && !force_present) {
+        if (now < due && !check_size && !(visible && force_present)) {
             const Uint64 wait = due - now;
             SDL_DelayPrecise(wait < 2000000 ? wait : 2000000);
             continue;
         }
         int output_w = previous_w, output_h = previous_h;
         const bool field_due = now >= deadline;
+        if (check_size) fullscreen = xtr_sdl_view_is_fullscreen(view);
         if ((check_size || field_due) && !xtr_sdl_view_size(view, &output_w, &output_h)) {
             result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
             break;
@@ -218,16 +220,16 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
             result.status = XTR_SDL_RUN_GAME_ERROR;
             break;
         }
-        /* The live scene fills a physical viewport 1:1. A menu or a held
-           race frame during resize can only double or halve as a unit. */
+        /* The live scene fills its physical viewport 1:1. Keep the
+           proportions of a menu or held frame while fitting fullscreen. */
         const bool live = state.racing && (columns != (unsigned)width || rows != (unsigned)height) &&
                           columns == want_width && rows == want_height &&
                           columns == (unsigned)viewport.width && rows == (unsigned)viewport.height;
         XtrDisplayRect dest = viewport;
         if (!live) {
             const bool fit_race = state.racing && hooks->aspect.mode != XTR_ASPECT_ORIGINAL;
-            dest = xtr_aspect_fit_ui((int)columns, (int)rows, fit_race ? viewport.width : output_w,
-                                    fit_race ? viewport.height : output_h);
+            dest = xtr_aspect_fit_picture((int)columns, (int)rows, fit_race ? viewport.width : output_w,
+                                         fit_race ? viewport.height : output_h, fullscreen);
             if (fit_race) {
                 dest.x += viewport.x;
                 dest.y += viewport.y;
