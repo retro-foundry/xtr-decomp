@@ -359,14 +359,20 @@ async function launchGame() {
   if (!mod) {
     const version = new URL(import.meta.url).search;
     const { default: createModule } = await import('./xtr-game.js' + version);
+    let assetBytes = 0;
     mod = await createModule({
       // Keep cached JS and Wasm on the same revision without forcing
       // another download of the unchanged game data.
       locateFile: (file, prefix) => prefix + file + (file.endsWith('.wasm') ? version : ''),
+      getPreloadedPackage: (_file, size) => {
+        // The reader counts decoded bytes, but a compressed response's
+        // Content-Length counts wire bytes. Use the built bundle's size.
+        assetBytes = size;
+      },
       setStatus: message => {
-        const match = /\((\d+)\s*\/\s*(\d+)\)/.exec(message);
-        launchStatus.textContent = match ?
-          `Loading game assets… ${Math.floor(100 * Number(match[1]) / Number(match[2]))}%` : 'Loading XTR…';
+        const transfer = /^Downloading data\.\.\. \((\d+)\/\d+\)$/.exec(message);
+        launchStatus.textContent = transfer && assetBytes > 0 ?
+          `Loading game assets… ${Math.min(100, Math.floor(100 * Number(transfer[1]) / assetBytes))}%` : 'Loading XTR…';
       },
     });
     await mountSaves(mod.FS);

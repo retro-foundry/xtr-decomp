@@ -1,6 +1,7 @@
 """Exercise the staged XTR web build with real Chromium peers and local signaling."""
 
 import argparse
+import gzip
 import json
 import re
 from functools import partial
@@ -41,6 +42,20 @@ FAST_CLOCK = """
     });
 """
 
+LOADER_PROBE = """
+    window.xtrProgress = [];
+    document.addEventListener('DOMContentLoaded', () => {
+      const status = document.querySelector('#launch-status');
+      new MutationObserver(records => {
+        for (const record of records)
+          for (const node of record.addedNodes) {
+            const match = /([0-9]+)%/.exec(node.textContent);
+            if (match) window.xtrProgress.push(Number(match[1]));
+          }
+      }).observe(status, { childList: true });
+    });
+"""
+
 
 def wire(room, peer, connection, rooms, lock):
     def send(socket, message):
@@ -78,6 +93,9 @@ def main():
     parser.add_argument('--browser', help='alternate Chromium executable')
     args = parser.parse_args()
     site = args.site.resolve()
+    # Match Pages: Content-Length is compressed, whereas fetch's body
+    # reader yields decoded bytes.
+    compressed = gzip.compress((site / 'xtr-game.data').read_bytes(), compresslevel=1)
     lock = Lock()
     rooms = {}
 
@@ -93,10 +111,13 @@ def main():
             pass
 
         def do_GET(self):
-            if urlparse(self.path).path == '/':
+            path = urlparse(self.path).path
+            if path == '/':
                 data = (site / 'index.html').read_text(encoding='utf8')
                 data = re.sub(r'(name="xtr-signaling" content=")[^"]*', r'\1', data)
                 self.reply(data.encode(), 'text/html; charset=utf-8')
+            elif path == '/xtr-game.data':
+                self.reply(compressed, 'application/octet-stream', encoding='gzip')
             else:
                 super().do_GET()
 
@@ -106,10 +127,12 @@ def main():
             url = f"ws://127.0.0.1:{signal_port}/?room={invite['room']}&peer={invite['peer']}"
             self.reply(json.dumps(dict(wsUrl=url)).encode(), 'application/json')
 
-        def reply(self, data, content_type):
+        def reply(self, data, content_type, encoding=None):
             self.send_response(200)
             self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(data)))
+            if encoding:
+                self.send_header('Content-Encoding', encoding)
             self.end_headers()
             self.wfile.write(data)
 
@@ -140,7 +163,7 @@ def verify_remap(browser, site, url):
         _, at, device, *args = row.split()
         tape[at] = [device, int(args[1]), int(args[-1])]
     page = browser.new_page(viewport={'width': 720, 'height': 576})
-    page.add_init_script(PAD_FIXTURE + FAST_CLOCK + "xtrAttachPad(2, '', false);")
+    page.add_init_script(LOADER_PROBE + PAD_FIXTURE + FAST_CLOCK + "xtrAttachPad(2, '', false);")
     input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
         const tape = {json.dumps(tape)};
         const sample = Controls.prototype.write;
@@ -167,6 +190,9 @@ def verify_remap(browser, site, url):
     page.goto(url)
     page.get_by_role('button', name='Play XTR').click()
     page.wait_for_function('window.xtrRemap?.field >= 3180', timeout=45000)
+    progress = page.evaluate('window.xtrProgress')
+    assert progress and 0 <= progress[0] < 100 and progress == sorted(progress) and progress[-1] == 100, progress[-12:]
+    print(f'Gzip-compressed game data reports progress from {progress[0]}% through {progress[-1]}%.')
     read_bindings = "Array.from(xtrRemap.fs.readFile('/save/.controls').slice(0, 14))"
     expected = [1, 3, 0, 0, 0, 2, 4, 8, 1, 0, 0, 16, 0, 0]
     assert page.evaluate(read_bindings) == expected
