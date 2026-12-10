@@ -34,6 +34,8 @@ XtrRacePresentResult xtr_race_present_draw(const XtrNativeStorage *state, const 
                                            uint32_t frame[XTR_CHUNKY_PIXELS]);
 XtrRacePresentResult xtr_race_present_draw_canvas(const XtrNativeStorage *state, const XtrRaceArt *art,
                                                  XtrRaceCanvas canvas, const uint32_t palette[256], uint32_t *frame);
+XtrRacePresentResult xtr_race_present_draw_pitched(const XtrNativeStorage *, const XtrRaceArt *, XtrRaceCanvas,
+                                                  const uint32_t palette[256], uint32_t *frame, unsigned pitch);
 
 #ifdef __cplusplus
 }

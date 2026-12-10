@@ -27,9 +27,9 @@ XtrBackdropBand xtr_backdrop_band(uint16_t width, uint16_t height, uint16_t prev
 XtrPanorama xtr_panorama_plan(uint16_t width, uint16_t bottom, uint16_t view_heading,
                               bool dense_columns, bool tall_view);
 uint64_t xtr_panorama_source_size(XtrPanorama plot);
-bool xtr_panorama_draw_linear(XtrPanorama plot, uint16_t width, uint16_t height,
+bool xtr_panorama_draw_linear(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height,
                               uint8_t *destination, const uint8_t *source);
-bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t height, uint16_t source_rows,
+bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height, uint16_t source_rows,
                                uint16_t road_rows, unsigned x_scale, uint8_t *destination, const uint8_t *source);
 
 /* Blit the column-major panorama into the race's byte-lane indexed buffer.

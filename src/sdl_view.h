@@ -24,6 +24,8 @@ bool xtr_sdl_view_prepare_canvas(XtrSdlView *, int columns, int rows);
 bool xtr_sdl_view_recreate_textures(XtrSdlView *);
 bool xtr_sdl_view_present_canvas(XtrSdlView *, const uint32_t *pixels, int columns, int rows,
                                  XtrDisplayRect destination);
+bool xtr_sdl_view_present_pitched(XtrSdlView *, const uint32_t *pixels, int columns, int rows,
+                                  unsigned pitch, XtrDisplayRect destination);
 uint8_t xtr_sdl_game_keys(void);
 uint8_t xtr_sdl_raw_key(int scancode);
 void xtr_sdl_gamepad_change(XtrSdlView *, uint32_t id, bool added);

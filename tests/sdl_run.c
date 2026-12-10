@@ -81,15 +81,13 @@ static bool mix(void *context, int16_t *effects, int16_t *music)
     return game->mode != AUDIO_FAILURE;
 }
 
-static const uint32_t *compose(void *context, unsigned *columns, unsigned *rows)
+static XtrSdlFrame compose(void *context)
 {
     Game *game = context;
     CHECK(game->mixed == game->ticks);
     CHECK(game->mode != FIELD_LIMIT || game->ticks != 3);
     ++game->shown;
-    *columns = WIDTH;
-    *rows = HEIGHT;
-    return game->screen;
+    return (XtrSdlFrame){game->screen, WIDTH, HEIGHT, WIDTH};
 }
 
 static bool shutdown(void *context)
@@ -99,7 +97,7 @@ static bool shutdown(void *context)
     return true;
 }
 
-static const uint32_t *compose_motion(void *context, unsigned fraction, unsigned *columns, unsigned *rows)
+static XtrSdlFrame compose_motion(void *context, unsigned fraction)
 {
     Game *game = context;
     CHECK(fraction <= XTR_RACE_BLEND_ONE);
@@ -107,7 +105,7 @@ static const uint32_t *compose_motion(void *context, unsigned fraction, unsigned
     if (game->motion_tick == game->ticks) ++game->repeats;
     game->motion_tick = game->ticks;
     if (!game->shown) push_key(SDL_SCANCODE_A, false);
-    return compose(context, columns, rows);
+    return compose(context);
 }
 
 static bool motion_canvas(void *context, unsigned columns, unsigned rows)
@@ -205,18 +203,17 @@ static bool resized(void *context, unsigned columns, unsigned rows)
     return true;
 }
 
-static const uint32_t *resize_compose(void *context, unsigned *columns, unsigned *rows)
+static XtrSdlFrame resize_compose(void *context)
 {
-    static uint32_t pixels[1731 * 768];
+    static uint32_t pixels[1744 * 768];
     Resize *run = context;
     CHECK(run->columns && run->columns <= 4096);
-    *columns = run->columns;
-    *rows = run->rows;
-    CHECK((size_t)*columns * *rows <= sizeof pixels / sizeof *pixels);
-    if (run->tick == 2) CHECK(*columns == 1731 && *rows == 469);
-    if (run->tick == 4) CHECK(*columns == 640 && *rows == 512);
+    const unsigned pitch = (run->columns + 15u) & ~15u;
+    CHECK((size_t)pitch * run->rows <= sizeof pixels / sizeof *pixels);
+    if (run->tick == 2) CHECK(run->columns == 1731 && run->rows == 469);
+    if (run->tick == 4) CHECK(run->columns == 640 && run->rows == 512);
     ++run->uploads;
-    return pixels;
+    return (XtrSdlFrame){pixels, run->columns, run->rows, pitch};
 }
 
 static bool resize_mix(void *context, int16_t *effects, int16_t *music)

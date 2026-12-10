@@ -64,9 +64,9 @@ uses 60 Hz. Use `--render-hz 0` for uncapped presentation, or for example
 `--render-hz 144` to set an explicit rate. The original 50 Hz game clock
 still drives controls, opponents, collisions, timers and sound. The renderer
 blends camera and car poses between completed game ticks, so the view trails
-the simulation by one 20 ms tick. Rendering reuses its working buffers and
-textures between frames. Use `--refresh original` to compare with the
-original frame cap without giving up widescreen or higher resolution.
+the simulation by one 20 ms tick. Rendering reuses its textures and
+64-byte-aligned frame buffers between frames. Use `--refresh original` to
+compare with the original cap without giving up widescreen or higher resolution.
 `--aspect original` already preserves the original presentation cadence.
 The inherited FPS line in Pause counts original frame publications, even
 when the enhanced view draws more often.
@@ -123,8 +123,9 @@ composed RGB bytes, followed by the indexed road digest when a race frame
 is available. Timing, telemetry and other requested captures are unchanged.
 For presentation tests, set `XTR_TEST_SMOOTH_MOTION=1` with a physical race
 canvas. It draws at exact simulated 60 Hz (or `XTR_TEST_MOTION_HZ`) and records
-selected frame digests in `motion-digests.txt`. `XTR_TEST_STORAGE_DIGESTS=1` records game memory
-at the selected fields and verifies that composition leaves it unchanged.
+selected frame digests in `motion-digests.txt`. The replay reports indexed
+draw and RGB composition times separately. `XTR_TEST_STORAGE_DIGESTS=1` records
+game memory at the selected fields and verifies that composition leaves it unchanged.
 
 ## Current playable scope
 

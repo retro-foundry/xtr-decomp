@@ -209,13 +209,12 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
         } else if (!resized && !force_present && (!field_due ||
                    (state.racing && !state.paused && previous_race_frame == state.race_frames))) continue;
         force_present = false;
-        unsigned columns = (unsigned)width, rows = (unsigned)height;
         const Uint64 since_field = after_field - last_field;
         const unsigned fraction = since_field < FIELD_NS ? (unsigned)(since_field * XTR_RACE_BLEND_ONE / FIELD_NS) :
                                                           XTR_RACE_BLEND_ONE;
-        const uint32_t *pixels = smooth ? hooks->compose_motion(hooks->context, fraction, &columns, &rows) :
-                                         hooks->compose(hooks->context, &columns, &rows);
-        if (!pixels) {
+        const XtrSdlFrame frame = smooth ? hooks->compose_motion(hooks->context, fraction) : hooks->compose(hooks->context);
+        const unsigned columns = frame.columns, rows = frame.rows;
+        if (!frame.pixels) {
             result.status = XTR_SDL_RUN_GAME_ERROR;
             break;
         }
@@ -234,7 +233,7 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
                 dest.y += viewport.y;
             }
         }
-        if (!xtr_sdl_view_present_canvas(view, pixels, (int)columns, (int)rows, dest)) {
+        if (!xtr_sdl_view_present_pitched(view, frame.pixels, (int)columns, (int)rows, frame.pitch, dest)) {
             result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
             break;
         }

@@ -1,4 +1,5 @@
 #include "race_present.h"
+#include "frame_memory.h"
 #include "race_pause.h"
 
 #include <stdio.h>
@@ -180,7 +181,8 @@ static void wide_countdown(XtrNativeStorage *s)
 
 static void high_resolution_ui(XtrNativeStorage *s)
 {
-    enum { pitch = 1067, rows = 600, scale = 2, left = (pitch - XTR_LIGHT_WIDTH * scale) / 2 };
+    enum { pitch = 1067, rows = 600, scale = 2, left = (pitch - XTR_LIGHT_WIDTH * scale) / 2,
+           indexed_pitch = 1088, rgb_pitch = 1072 };
     static uint8_t pixels[pitch * rows];
     static uint32_t frame[pitch * rows];
     const XtrRaceCanvas canvas = {pixels, pitch, rows, 1, pitch, rows, 320, 320};
@@ -194,6 +196,26 @@ static void high_resolution_ui(XtrNativeStorage *s)
         for (unsigned x = left; x < left + 2; ++x) CHECK(frame[y * pitch + x] == lamp);
     CHECK(frame[15 * pitch + left] != lamp && frame[18 * pitch + left] != lamp &&
           frame[16 * pitch + left - 1] != lamp && frame[16 * pitch + left + 2] != lamp);
+
+    uint8_t *indexed = xtr_frame_alloc((size_t)indexed_pitch * rows);
+    uint32_t *rgb = xtr_frame_alloc((size_t)rgb_pitch * rows * sizeof *rgb);
+    CHECK(indexed && rgb && (uintptr_t)indexed % XTR_CACHE_LINE == 0 && (uintptr_t)rgb % XTR_CACHE_LINE == 0);
+    CHECK(xtr_cache_pitch(pitch) == indexed_pitch && xtr_cache_pitch(pitch * sizeof *rgb) / sizeof *rgb == rgb_pitch);
+    for (unsigned y = 0; y < rows; ++y) {
+        memset(indexed + y * indexed_pitch, 0xee, indexed_pitch);
+        for (unsigned x = 0; x < pitch; ++x) pixels[y * pitch + x] = (uint8_t)(x ^ y);
+        memcpy(indexed + y * indexed_pitch, pixels + y * pitch, pitch);
+    }
+    memset(rgb, 0xa5, (size_t)rgb_pitch * rows * sizeof *rgb);
+    const XtrRaceCanvas padded = {indexed, pitch, rows, 1, pitch, rows, 320, 320, indexed_pitch};
+    CHECK(!xtr_race_present_draw_canvas(s, &art, canvas, palette, frame).error);
+    CHECK(!xtr_race_present_draw_pitched(s, &art, padded, palette, rgb, rgb_pitch).error);
+    for (unsigned y = 0; y < rows; ++y) {
+        CHECK(!memcmp(rgb + y * rgb_pitch, frame + y * pitch, pitch * sizeof *rgb));
+        CHECK(rgb[y * rgb_pitch + pitch] == 0xa5a5a5a5u);
+    }
+    xtr_frame_free(rgb);
+    xtr_frame_free(indexed);
 }
 
 int main(void)

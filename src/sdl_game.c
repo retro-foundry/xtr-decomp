@@ -1,11 +1,12 @@
 #include "sdl_game.h"
+#include "frame_memory.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 
 typedef struct {
     XtrGame *game;
-    uint32_t screen[XTR_CHUNKY_PIXELS];
+    _Alignas(XTR_CACHE_LINE) uint32_t screen[XTR_CHUNKY_PIXELS];
     uint32_t *wide;
     size_t capacity;
 } Player;
@@ -31,40 +32,42 @@ static bool audio(void *ctx, int16_t *effects, int16_t *music)
     return true;
 }
 
-static const uint32_t *compose_frame(void *ctx, unsigned *columns, unsigned *rows, bool smooth, unsigned fraction)
+static XtrSdlFrame compose_frame(void *ctx, bool smooth, unsigned fraction)
 {
     Player *p = ctx;
-    *columns = xtr_game_frame_width(p->game);
-    *rows = xtr_game_frame_height(p->game);
-    const size_t needed = (size_t)*columns * *rows;
+    const unsigned columns = xtr_game_frame_width(p->game), rows = xtr_game_frame_height(p->game);
+    const unsigned pitch = (unsigned)(xtr_cache_pitch(columns * sizeof(uint32_t)) / sizeof(uint32_t));
+    const size_t needed = (size_t)pitch * rows;
     uint32_t *pixels = p->screen;
     if (needed > XTR_CHUNKY_PIXELS) {
-        if (needed > p->capacity) return NULL;
+        if (needed > p->capacity) return (XtrSdlFrame){0};
         pixels = p->wide;
     }
-    const bool drawn = smooth ? xtr_game_compose_motion(p->game, fraction, pixels, needed) :
-                                xtr_game_compose_frame(p->game, pixels, needed);
-    return drawn ? pixels : NULL;
+    const bool drawn = (!smooth || xtr_game_prepare_motion(p->game, fraction)) &&
+                       xtr_game_compose_pitched(p->game, pixels, pitch, needed);
+    return (XtrSdlFrame){drawn ? pixels : NULL, columns, rows, pitch};
 }
 
-static const uint32_t *compose(void *ctx, unsigned *columns, unsigned *rows)
+static XtrSdlFrame compose(void *ctx)
 {
-    return compose_frame(ctx, columns, rows, false, 0);
+    return compose_frame(ctx, false, 0);
 }
 
-static const uint32_t *compose_motion(void *ctx, unsigned fraction, unsigned *columns, unsigned *rows)
+static XtrSdlFrame compose_motion(void *ctx, unsigned fraction)
 {
-    return compose_frame(ctx, columns, rows, true, fraction);
+    return compose_frame(ctx, true, fraction);
 }
 
 static bool set_canvas(void *ctx, unsigned columns, unsigned rows)
 {
     Player *p = ctx;
     XtrRaceRenderer *renderer = &p->game->renderer;
-    const size_t pixels = (size_t)columns * (rows ? rows : XTR_CHUNKY_HEIGHT);
+    const size_t pixels = xtr_cache_pitch(columns * sizeof(uint32_t)) / sizeof(uint32_t) *
+                          (rows ? rows : XTR_CHUNKY_HEIGHT);
     if (pixels > XTR_CHUNKY_PIXELS && pixels > p->capacity) {
-        uint32_t *next = realloc(p->wide, pixels * sizeof *next);
+        uint32_t *next = xtr_frame_alloc(pixels * sizeof *next);
         if (!next) goto no_memory;
+        xtr_frame_free(p->wide);
         p->wide = next;
         p->capacity = pixels;
     }
@@ -91,6 +94,6 @@ XtrSdlRunResult xtr_sdl_play(XtrGame *g, unsigned limit, XtrAspect aspect, bool 
     const XtrSdlRunHooks hooks = {&player, run_state(g), tick, audio, compose, shutdown, aspect, set_canvas,
                                   g->renderer.smooth ? compose_motion : NULL, fixed_rate, render_hz};
     const XtrSdlRunResult result = xtr_sdl_run(&hooks, XTR_CHUNKY_WIDTH, XTR_CHUNKY_HEIGHT, limit);
-    free(player.wide);
+    xtr_frame_free(player.wide);
     return result;
 }

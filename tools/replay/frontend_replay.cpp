@@ -1,5 +1,6 @@
 #include "native_callback.hpp"
 #include "game_runtime.h"
+#include "frame_memory.h"
 #include "lap_record.h"
 #include "race_pause.h"
 #include "race_ai.h"
@@ -50,7 +51,23 @@ using PcmField = std::array<std::int16_t, XTR_RACE_PCM_SAMPLES>;
 struct ReplayImage {
     unsigned width = xtr::width;
     unsigned height = xtr::screen_height;
-    std::vector<u32> pixels;
+    unsigned pitch = xtr::width;
+    size_t capacity = 0;
+    std::unique_ptr<u32, decltype(&xtr_frame_free)> pixels{nullptr, xtr_frame_free};
+
+    void size(unsigned w, unsigned h) {
+        width = w;
+        height = h;
+        pitch = static_cast<unsigned>(xtr_cache_pitch(w * sizeof(u32)) / sizeof(u32));
+        const auto needed = static_cast<size_t>(pitch) * height;
+        if (needed > capacity) {
+            auto* next = static_cast<u32*>(xtr_frame_alloc(needed * sizeof(u32)));
+            if (!next) throw std::bad_alloc{};
+            pixels.reset(next);
+            capacity = needed;
+        }
+    }
+    std::span<const u32> row(unsigned y) const { return {pixels.get() + static_cast<size_t>(y) * pitch, width}; }
 };
 
 class Frontend {
@@ -94,12 +111,14 @@ public:
         if (!xtr_game_tick(game_.get(), &input)) check_game();
     }
 
-    void compose(ReplayImage& screen, std::optional<unsigned> fraction = {}) {
-        screen.width = xtr_game_frame_width(game_.get());
-        screen.height = xtr_game_frame_height(game_.get());
-        screen.pixels.resize(screen.width * screen.height);
-        const bool drawn = fraction ? xtr_game_compose_motion(game_.get(), *fraction, screen.pixels.data(), screen.pixels.size()) :
-                                      xtr_game_compose_frame(game_.get(), screen.pixels.data(), screen.pixels.size());
+    void compose(ReplayImage& screen, std::optional<unsigned> fraction = {}, Uint64* raster_ns = nullptr) {
+        screen.size(xtr_game_frame_width(game_.get()), xtr_game_frame_height(game_.get()));
+        if (fraction) {
+            const auto start = raster_ns ? SDL_GetTicksNS() : 0;
+            if (!xtr_game_prepare_motion(game_.get(), *fraction)) check_game();
+            if (raster_ns) *raster_ns += SDL_GetTicksNS() - start;
+        }
+        const bool drawn = xtr_game_compose_pitched(game_.get(), screen.pixels.get(), screen.pitch, screen.capacity);
         if (!drawn) check_game();
     }
     XtrGame* native_game() const { return game_.get(); }
@@ -282,8 +301,15 @@ public:
 
     std::span<const u8> race_frame() const {
         const auto& canvas = game_->renderer.canvas;
-        if (canvas.pixels)
-            return {canvas.pixels, static_cast<size_t>(canvas.columns) * canvas.rows * canvas.count};
+        if (canvas.pixels) {
+            const auto rows = static_cast<size_t>(canvas.rows) * canvas.count;
+            const auto pitch = xtr_race_canvas_pitch(&canvas);
+            if (pitch == canvas.columns) return {canvas.pixels, rows * canvas.columns};
+            packed_race_.resize(rows * canvas.columns);
+            for (size_t y = 0; y < rows; ++y)
+                std::copy_n(canvas.pixels + y * pitch, canvas.columns, packed_race_.data() + y * canvas.columns);
+            return packed_race_;
+        }
         return {game_->indices, game_->indexed_bytes};
     }
 
@@ -568,6 +594,7 @@ public:
     }
 
 private:
+    mutable std::vector<u8> packed_race_;
     u8* track_memory(u32 at, u32 size) const {
         if (auto* bytes = xtr_storage_write_span(&game_->storage, at, size)) return bytes;
         throw FatalError{"track loader buffer is outside its storage range", at};
@@ -610,9 +637,11 @@ std::array<char, 3> screen_rgb(u32 colour) {
 void screenshot(const fs::path& out, const ReplayImage& screen) {
     std::ofstream file(out, std::ios::binary);
     file << "P6\n" << screen.width << ' ' << screen.height << "\n255\n";
-    for (const auto colour : screen.pixels) {
-        const auto rgb = screen_rgb(colour);
-        file.write(rgb.data(), rgb.size());
+    for (unsigned y = 0; y < screen.height; ++y) {
+        for (const auto colour : screen.row(y)) {
+            const auto rgb = screen_rgb(colour);
+            file.write(rgb.data(), rgb.size());
+        }
     }
     if (!file) throw std::runtime_error("Could not write frontend screen " + out.string());
 }
@@ -622,8 +651,9 @@ void digest_frames(std::ostream& out, unsigned field, const ReplayImage& screen,
     constexpr std::uint64_t offset = UINT64_C(0xcbf29ce484222325);
     auto byte = [](std::uint64_t hash, u8 data) { return (hash ^ data) * UINT64_C(0x100000001b3); };
     std::uint64_t rgb = offset;
-    for (const auto colour : screen.pixels)
-        for (unsigned char channel : screen_rgb(colour)) rgb = byte(rgb, channel);
+    for (unsigned y = 0; y < screen.height; ++y)
+        for (const auto colour : screen.row(y))
+            for (unsigned char channel : screen_rgb(colour)) rgb = byte(rgb, channel);
     out << std::dec << field << ' ' << std::hex << rgb;
     if (!road.empty()) {
         std::uint64_t indexed = offset;
@@ -676,8 +706,8 @@ public:
     void show(const ReplayImage& screen) {
         int width = 0, height = 0;
         if (!xtr_sdl_view_size(view_.get(), &width, &height) ||
-            !xtr_sdl_view_present_canvas(view_.get(), screen.pixels.data(), static_cast<int>(screen.width),
-                                         static_cast<int>(screen.height),
+            !xtr_sdl_view_present_pitched(view_.get(), screen.pixels.get(), static_cast<int>(screen.width),
+                                         static_cast<int>(screen.height), screen.pitch,
                                          xtr_aspect_fit_ui(screen.width, screen.height, width, height)))
             throw sdl_error("Present chunky XTR frame");
     }
@@ -749,6 +779,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     const unsigned field_slots = motion_hz / divisor, present_slots = 50u / divisor;
     unsigned motion_frames = 0;
     Uint64 motion_total_ns = 0;
+    Uint64 raster_total_ns = 0;
     Uint64 motion_peak_ns = 0;
     bool motion_painted = false;
     unsigned next_motion = 0;
@@ -865,7 +896,7 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
                 const auto canvas = game->renderer.wide_pixels;
                 const auto bytes = game->renderer.wide_capacity;
                 const auto t0 = SDL_GetTicksNS();
-                frontend.compose(screen, (next_motion - begin) * XTR_RACE_BLEND_ONE / field_slots);
+                frontend.compose(screen, (next_motion - begin) * XTR_RACE_BLEND_ONE / field_slots, &raster_total_ns);
                 if (view) view->show(screen);
                 const auto cost = SDL_GetTicksNS() - t0;
                 if (game->renderer.scene != scene || game->renderer.scene_capacity != capacity ||
@@ -932,6 +963,10 @@ void replay(Frontend& frontend, int argc, char** argv, bool present) {
     if (motion_frames)
         std::printf("%u interpolated race frames, mean %.3f ms and peak %.3f ms per draw\n", motion_frames,
                     static_cast<double>(motion_total_ns) / motion_frames / 1000000.0, motion_peak_ns / 1000000.0);
+    if (motion_frames)
+        std::printf("Mean indexed render %.3f ms, composition%s %.3f ms\n",
+                    static_cast<double>(raster_total_ns) / motion_frames / 1000000.0, view ? " and SDL" : "",
+                    static_cast<double>(motion_total_ns - raster_total_ns) / motion_frames / 1000000.0);
     frontend.report_race_probes();
     std::printf("%u Race frames. No translated code, interpreter or chipset\n",
                 frontend.race_frames());

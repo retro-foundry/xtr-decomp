@@ -15,18 +15,23 @@ typedef struct {
 } XtrSdlRunState;
 
 typedef struct {
+    const uint32_t *pixels;
+    unsigned columns, rows, pitch; /* Pitch in pixels, including row padding. */
+} XtrSdlFrame;
+
+typedef struct {
     void *context;
     /* State starts at entry and is refreshed by each successful field. */
     XtrSdlRunState state;
     bool (*tick)(void *, const XtrInputFrame *, XtrSdlRunState *);
     bool (*audio)(void *, int16_t *effects, int16_t *music);
-    const uint32_t *(*compose)(void *, unsigned *columns, unsigned *rows);
+    XtrSdlFrame (*compose)(void *);
     bool (*shutdown)(void *);
     XtrAspect aspect;
     bool (*set_canvas)(void *, unsigned columns, unsigned rows);
     /* Optional independent race presentation. The phase is Q16 between the two
        most recent 50 Hz fields and never triggers a tick or audio mix. */
-    const uint32_t *(*compose_motion)(void *, unsigned fraction, unsigned *columns, unsigned *rows);
+    XtrSdlFrame (*compose_motion)(void *, unsigned fraction);
     bool fixed_render_rate; /* False follows the active display. */
     unsigned render_hz;    /* A fixed zero is uncapped. */
 } XtrSdlRunHooks;

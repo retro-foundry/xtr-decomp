@@ -423,12 +423,20 @@ unsigned xtr_game_frame_height(const XtrGame *g)
 
 bool xtr_game_compose_frame(XtrGame *g, uint32_t *screen, size_t capacity)
 {
-    if (g->error.kind || capacity < (size_t)xtr_game_frame_width(g) * xtr_game_frame_height(g)) return false;
+    return xtr_game_compose_pitched(g, screen, xtr_game_frame_width(g), capacity);
+}
+
+bool xtr_game_compose_pitched(XtrGame *g, uint32_t *screen, unsigned pitch, size_t capacity)
+{
+    const unsigned width = xtr_game_frame_width(g);
+    if (g->error.kind || pitch < width || pitch > XTR_RACE_MAX_COLUMNS ||
+        capacity < (size_t)pitch * xtr_game_frame_height(g) ||
+        (pitch != width && (!g->racing || !g->renderer.canvas.pixels))) return false;
     if (setjmp(g->unwind)) return false;
     if (!g->racing) xtr_frontend_live_compose(&g->front, screen);
     else {
         const XtrRacePresentResult result = g->renderer.canvas.pixels ?
-            xtr_race_present_draw_canvas(&g->storage, &g->race_art, g->renderer.canvas, g->palette, screen) :
+            xtr_race_present_draw_pitched(&g->storage, &g->race_art, g->renderer.canvas, g->palette, screen, pitch) :
             xtr_race_present_draw(&g->storage, &g->race_art, g->indices, g->indexed_bytes, g->palette, screen);
         require_present(g, result);
     }
@@ -440,15 +448,15 @@ bool xtr_game_compose(XtrGame *g, uint32_t screen[XTR_CHUNKY_PIXELS])
     return xtr_game_compose_frame(g, screen, XTR_CHUNKY_PIXELS);
 }
 
-bool xtr_game_compose_motion(XtrGame *g, unsigned fraction, uint32_t *screen, size_t capacity)
+bool xtr_game_prepare_motion(XtrGame *g, unsigned fraction)
 {
-    if (g->error.kind || capacity < (size_t)xtr_game_frame_width(g) * xtr_game_frame_height(g)) return false;
+    if (g->error.kind) return false;
     if (setjmp(g->unwind)) return false;
     if (g->racing && !xtr_game_paused(g)) {
         const char *error = xtr_render_present(&g->renderer, render_memory(g), fraction);
         if (error) fatal(g, error, XTR_RENDER_VIEWPORTS);
     }
-    return xtr_game_compose_frame(g, screen, capacity);
+    return true;
 }
 
 bool xtr_game_shutdown(XtrGame *g)

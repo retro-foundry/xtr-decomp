@@ -13,7 +13,13 @@ typedef struct {
     const uint8_t *pixels;
     uint16_t columns, rows, count, output_width;
     uint16_t output_height, road_rows, base_road_rows;
+    uint16_t pitch; /* Indexed bytes per row. Zero denotes a packed canvas. */
 } XtrRaceCanvas;
+
+static inline unsigned xtr_race_canvas_pitch(const XtrRaceCanvas *canvas)
+{
+    return canvas->pitch ? canvas->pitch : canvas->columns;
+}
 
 static inline unsigned xtr_race_panel_rows(unsigned rows, unsigned count, unsigned tall)
 {

@@ -60,26 +60,28 @@ static bool create_texture(SDL_Renderer *renderer, XtrSdlTexture *texture, int w
     return true;
 }
 
-static bool upload(const XtrSdlTexture *texture, const uint32_t *pixels, int width, int height)
+static bool upload(const XtrSdlTexture *texture, const uint32_t *pixels, int width, int height, unsigned pitch)
 {
-    const unsigned pitch = (unsigned)width * sizeof *pixels;
+    const unsigned row_bytes = (unsigned)width * sizeof *pixels;
 #ifdef _WIN32
     if (texture->staging) {
         D3D11_MAPPED_SUBRESOURCE map;
         ID3D11Resource *staging = (ID3D11Resource *)texture->staging;
         const HRESULT result = ID3D11DeviceContext_Map(texture->context, staging, 0, D3D11_MAP_WRITE, 0, &map);
         if (FAILED(result)) return SDL_SetError("Map XTR upload texture (0x%08x)", (unsigned)result);
-        if (map.RowPitch == pitch) SDL_memcpy(map.pData, pixels, (size_t)pitch * height);
+        if (map.RowPitch == row_bytes && pitch == (unsigned)width)
+            SDL_memcpy(map.pData, pixels, (size_t)row_bytes * height);
         else for (int y = 0; y < height; ++y)
-            SDL_memcpy((uint8_t *)map.pData + (size_t)y * map.RowPitch, pixels + (size_t)y * width, pitch);
+            SDL_memcpy((uint8_t *)map.pData + (size_t)y * map.RowPitch, pixels + (size_t)y * pitch, row_bytes);
         ID3D11DeviceContext_Unmap(texture->context, staging, 0);
         ID3D11DeviceContext_CopyResource(texture->context, (ID3D11Resource *)texture->target, staging);
         return true;
     }
 #else
     (void)height;
+    (void)row_bytes;
 #endif
-    return SDL_UpdateTexture(texture->handle, NULL, pixels, (int)pitch);
+    return SDL_UpdateTexture(texture->handle, NULL, pixels, (int)(pitch * sizeof *pixels));
 }
 
 void xtr_sdl_view_destroy(XtrSdlView *view)
@@ -138,7 +140,7 @@ fail: {
 
 bool xtr_sdl_view_present(const XtrSdlView *view, const uint32_t *pixels)
 {
-    return upload(&view->texture, pixels, view->width, view->height) &&
+    return upload(&view->texture, pixels, view->width, view->height, (unsigned)view->width) &&
            SDL_RenderClear(view->renderer) &&
            SDL_RenderTexture(view->renderer, view->texture.handle, NULL, NULL) &&
            SDL_RenderPresent(view->renderer);
@@ -215,6 +217,13 @@ bool xtr_sdl_view_recreate_textures(XtrSdlView *view)
 
 bool xtr_sdl_view_present_canvas(XtrSdlView *view, const uint32_t *pixels, int columns, int rows, XtrDisplayRect dest)
 {
+    return xtr_sdl_view_present_pitched(view, pixels, columns, rows, (unsigned)columns, dest);
+}
+
+bool xtr_sdl_view_present_pitched(XtrSdlView *view, const uint32_t *pixels, int columns, int rows, unsigned pitch,
+                                 XtrDisplayRect dest)
+{
+    if (pitch < (unsigned)columns) return SDL_SetError("Invalid XTR texture upload pitch");
     if (!view->positioned) {
         if (!SDL_SetRenderLogicalPresentation(view->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED)) return false;
         view->positioned = true;
@@ -225,7 +234,7 @@ bool xtr_sdl_view_present_canvas(XtrSdlView *view, const uint32_t *pixels, int c
     const SDL_FRect dst = {(float)dest.x, (float)dest.y, (float)dest.width, (float)dest.height};
     const SDL_FRect src = {0, 0, (float)(dest.source_width ? dest.source_width : columns),
                                 (float)(dest.source_height ? dest.source_height : rows)};
-    return upload(texture, pixels, columns, rows) &&
+    return upload(texture, pixels, columns, rows, pitch) &&
            SDL_RenderClear(view->renderer) &&
            SDL_RenderTexture(view->renderer, texture->handle, &src, &dst) &&
            SDL_RenderPresent(view->renderer);
