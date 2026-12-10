@@ -162,8 +162,11 @@ def verify_remap(browser, site, url):
     for row in data.read_text().splitlines()[1:]:
         _, at, device, *args = row.split()
         tape[at] = [device, int(args[1]), int(args[-1])]
-    page = browser.new_page(viewport={'width': 720, 'height': 576})
-    page.add_init_script(LOADER_PROBE + PAD_FIXTURE + FAST_CLOCK + "xtrAttachPad(2, '', false);")
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    page.add_init_script(LOADER_PROBE + PAD_FIXTURE + FAST_CLOCK + """
+        localStorage.setItem('xtr:multiplayer-tip', 'seen');
+        xtrAttachPad(2, '', false);
+    """)
     input_probe = (site / 'input.js').read_text(encoding='utf8') + f"""
         const tape = {json.dumps(tape)};
         const sample = Controls.prototype.write;
@@ -189,6 +192,7 @@ def verify_remap(browser, site, url):
     page.route('**/input.js', lambda route: route.fulfill(body=input_probe, content_type='text/javascript'))
     page.goto(url)
     page.get_by_role('button', name='Play XTR').click()
+    verify_multiplayer_tip(page)
     page.wait_for_function('window.xtrRemap?.field >= 3180', timeout=45000)
     progress = page.evaluate('window.xtrProgress')
     assert progress and 0 <= progress[0] < 100 and progress == sorted(progress) and progress[-1] == 100, progress[-12:]
@@ -198,6 +202,7 @@ def verify_remap(browser, site, url):
     assert page.evaluate(read_bindings) == expected
     page.reload()
     page.get_by_role('button', name='Play XTR').click()
+    verify_multiplayer_tip(page)
     page.wait_for_function('window.xtrRemap?.field >= 510', timeout=30000)
     assert page.evaluate(read_bindings) == expected
     page.close()
@@ -244,6 +249,11 @@ def verify(browser, site, url):
     host.goto(url)
     assert host.locator('input[type=file]').count() == 0
     host.get_by_role('button', name='Play XTR').click()
+    tip = verify_multiplayer_tip(host)
+    host.get_by_role('button', name='Multiplayer').click()
+    tip.wait_for(state='hidden')
+    assert host.locator('#network-panel').is_visible()
+    host.get_by_role('button', name='Multiplayer').click()
     host.wait_for_function('window.xtrProbe?.field > 800', timeout=30000)
     assert host.locator('#screen').evaluate('canvas => canvas.toDataURL().length') > 10000
     host.wait_for_function('window.xtrProbe?.racing', timeout=45000)
@@ -289,6 +299,7 @@ def verify(browser, site, url):
     guest.wait_for_function('!document.querySelector("#touch-controls").hidden')
     assert guest.locator('#network-status').text_content() == 'Connected as Player 2'
     assert guest.locator('#screen').is_hidden() and not assets
+    assert guest.locator('#multiplayer-tip').is_hidden()
     guest.keyboard.down('ArrowUp')
     host.wait_for_function('window.xtrProbe.ports.join(",") === "1,0"')
     guest.keyboard.up('ArrowUp')
@@ -306,6 +317,21 @@ def verify(browser, site, url):
     host.wait_for_function('document.querySelector("#network-status").textContent === "Waiting for Player 2"')
     assert not errors, errors
     print('XTR boots with bundled assets and shares WebRTC video and audio. All four fire buttons work on each local pad and on the guest pad.')
+
+
+def verify_multiplayer_tip(page):
+    tip = page.get_by_role('tooltip', name='Choose Multiplayer to invite a friend.')
+    tip.wait_for(state='visible', timeout=45000)
+    assert page.get_by_role('button', name='Multiplayer').get_attribute('aria-describedby') == 'multiplayer-tip'
+    assert tip.evaluate("""tip => {
+      const icon = document.getElementById('multiplayer').getBoundingClientRect();
+      const box = tip.getBoundingClientRect();
+      const arrow = getComputedStyle(tip, '::before');
+      const pointerX = box.right - parseFloat(arrow.right) - parseFloat(arrow.width) / 2;
+      return box.left >= 0 && box.right <= innerWidth && box.top >= icon.bottom &&
+             Math.abs(pointerX - (icon.left + icon.width / 2)) < 1;
+    }""")
+    return tip
 
 
 def verify_pad(page, host, index, player):

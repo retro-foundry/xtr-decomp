@@ -17,6 +17,7 @@ const leave = byId('leave-match');
 const inviteRow = byId('invite-row');
 const inviteLink = byId('invite-link');
 const tip = byId('multiplayer-tip');
+const toolbar = game.querySelector('.toolbar');
 const touch = byId('touch-controls');
 const touchToggle = byId('touch-toggle');
 const options = byId('options');
@@ -77,8 +78,30 @@ touchToggle.onchange = () => {
   focusGame();
 };
 
-function showPanel(button) {
+function positionMultiplayerTip() {
+  if (tip.hidden) return;
+  const dock = toolbar.getBoundingClientRect();
+  const button = multiplayer.getBoundingClientRect();
+  tip.style.setProperty('--tip-top', `${button.bottom - dock.top + 9}px`);
+  tip.style.setProperty('--tip-arrow-end', `${dock.right - button.left - button.width / 2}px`);
+}
+
+function hideMultiplayerTip() {
+  clearTimeout(tipTimer);
   tip.hidden = true;
+  multiplayer.removeAttribute('aria-describedby');
+}
+
+function showMultiplayerTip() {
+  clearTimeout(tipTimer);
+  tip.hidden = false;
+  multiplayer.setAttribute('aria-describedby', tip.id);
+  positionMultiplayerTip();
+  tipTimer = setTimeout(hideMultiplayerTip, 10000);
+}
+
+function showPanel(button) {
+  hideMultiplayerTip();
   for (const control of [options, multiplayer]) {
     const shown = control === button;
     byId(control.getAttribute('aria-controls')).hidden = !shown;
@@ -92,6 +115,13 @@ for (const button of [options, multiplayer]) {
   };
 }
 display.onpointerdown = () => { showPanel(); focusGame(); };
+game.addEventListener('pointerdown', event => {
+  if (!toolbar.contains(event.target) || event.target === volume) hideMultiplayerTip();
+});
+game.addEventListener('keydown', event => {
+  if (event.code === 'Escape' || event.target === canvas) hideMultiplayerTip();
+});
+new ResizeObserver(positionMultiplayerTip).observe(toolbar);
 
 const fullscreen = byId('fullscreen');
 fullscreen.disabled = !document.fullscreenEnabled;
@@ -244,7 +274,6 @@ function stopHosting(message = defaultStatus) {
 function finish(message) {
   active = false;
   cancelAnimationFrame(frameRequest);
-  clearTimeout(tipTimer);
   controls.clear();
   stopHosting();
   showPanel();
@@ -394,11 +423,7 @@ async function launchGame() {
   networkStatus.textContent = defaultStatus;
   showGame();
   activate();
-  if (!readSetting('multiplayer-tip')) {
-    tip.hidden = false;
-    tipTimer = setTimeout(() => { tip.hidden = true; }, 5000);
-    saveSetting('multiplayer-tip', 'seen');
-  }
+  showMultiplayerTip();
 }
 
 canvas.addEventListener('webglcontextlost', event => {

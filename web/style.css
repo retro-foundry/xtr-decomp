@@ -68,7 +68,7 @@ video { width: 100%; height: 100%; object-fit: contain; }
 .volume-control { display: flex; align-items: center; gap: .4rem; }
 .volume-control .icon { fill: currentColor; stroke: none; }
 #game-volume { width: clamp(4.3rem, 16vw, 7rem); accent-color: #c5d5ee; }
-.game-panel, .toolbar-tip {
+.game-panel {
   position: absolute;
   right: 0;
   top: calc(100% + .4rem);
@@ -79,7 +79,30 @@ video { width: 100%; height: 100%; object-fit: contain; }
   border: 1px solid #464b57;
   border-radius: .6rem;
 }
-.toolbar-tip { width: max-content; max-width: calc(100vw - 1.5rem); font-size: .83rem; }
+.toolbar-tip {
+  position: absolute;
+  top: var(--tip-top);
+  right: 0;
+  width: min(17rem, calc(100vw - max(.4rem, env(safe-area-inset-left)) - max(.4rem, env(safe-area-inset-right))));
+  margin: 0;
+  padding: .55rem .75rem;
+  background: #d7e6ff;
+  color: #101827;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px #0008;
+  font-size: .875rem;
+  pointer-events: none;
+}
+.toolbar-tip::before {
+  content: "";
+  position: absolute;
+  top: -.3rem;
+  right: calc(var(--tip-arrow-end) - .3rem);
+  width: .6rem;
+  height: .6rem;
+  background: inherit;
+  transform: rotate(45deg);
+}
 #options-panel { width: max-content; max-width: calc(100vw - 1.5rem); }
 #options-panel label { margin-left: .5rem; }
 .game-panel p { margin: .45rem 0 .7rem; }
