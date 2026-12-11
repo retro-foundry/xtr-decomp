@@ -19,6 +19,10 @@ struct XtrSdlView {
     SDL_Window *window;
     SDL_Renderer *renderer;
     XtrSdlTexture texture, wide_texture;
+    XtrSdlTexture menu_mip[2];
+    uint32_t *menu_pixels, *menu_scratch;
+    size_t menu_capacity, menu_scratch_capacity;
+    int menu_columns, menu_rows, menu_level;
     int width, height, wide_columns, wide_rows;
     bool gamepads, positioned;
     SDL_Gamepad *pad[XTR_CONTROL_SLOTS];
@@ -92,6 +96,9 @@ void xtr_sdl_view_destroy(XtrSdlView *view)
     if (view->gamepads) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     destroy_texture(&view->texture);
     destroy_texture(&view->wide_texture);
+    for (int i = 0; i < 2; ++i) destroy_texture(&view->menu_mip[i]);
+    SDL_free(view->menu_pixels);
+    SDL_free(view->menu_scratch);
     if (view->renderer) SDL_DestroyRenderer(view->renderer);
     if (view->window) SDL_DestroyWindow(view->window);
     SDL_free(view);
@@ -216,8 +223,96 @@ bool xtr_sdl_view_recreate_textures(XtrSdlView *view)
 {
     destroy_texture(&view->texture);
     destroy_texture(&view->wide_texture);
+    for (int i = 0; i < 2; ++i) destroy_texture(&view->menu_mip[i]);
     view->wide_columns = view->wide_rows = 0;
     return create_texture(view->renderer, &view->texture, view->width, view->height);
+}
+
+static bool reserve_pixels(uint32_t **pixels, size_t *capacity, size_t count)
+{
+    if (count <= *capacity) return true;
+    uint32_t *next = SDL_realloc(*pixels, count * sizeof *next);
+    if (!next) return false;
+    *pixels = next;
+    *capacity = count;
+    return true;
+}
+
+/* Match web/display.js: box-filter the virtual 12x nearest image at
+   each mip level, then let SDL do the bilinear samples and mip blend.
+   Only fractional menu upscales reach this code. */
+static bool menu_mip(XtrSdlView *view, int slot, int step, int columns, int rows)
+{
+    enum { factor = 12 };
+    const int w = columns * factor / step, h = rows * factor / step;
+    XtrSdlTexture *mip = &view->menu_mip[slot];
+    if (!mip->handle && (!create_texture(view->renderer, mip, w, h) ||
+                        !SDL_SetTextureScaleMode(mip->handle, SDL_SCALEMODE_LINEAR))) return false;
+    if (!reserve_pixels(&view->menu_scratch, &view->menu_scratch_capacity, (size_t)w * h)) return false;
+    for (int y = 0; y < h; ++y) {
+        const int sy = y * step / factor, ey = (y * step + step - 1) / factor;
+        const unsigned wy = sy == ey ? 0 : (y + 1) * step - (sy + 1) * factor;
+        for (int x = 0; x < w; ++x) {
+            const int sx = x * step / factor, ex = (x * step + step - 1) / factor;
+            const unsigned wx = sx == ex ? 0 : (x + 1) * step - (sx + 1) * factor;
+            const uint32_t *p = view->menu_pixels;
+            const uint32_t a = p[sy * columns + sx], b = p[sy * columns + ex];
+            const uint32_t c = p[ey * columns + sx], d = p[ey * columns + ex];
+            uint32_t colour = 0xff000000u;
+            for (unsigned s = 0; s < 24; s += 8) {
+                const unsigned top = ((a >> s) & 255u) * (step - wx) + ((b >> s) & 255u) * wx;
+                const unsigned bot = ((c >> s) & 255u) * (step - wx) + ((d >> s) & 255u) * wx;
+                colour |= ((top * (step - wy) + bot * wy + step * step / 2) / (step * step)) << s;
+            }
+            view->menu_scratch[y * w + x] = colour;
+        }
+    }
+    return upload(mip, view->menu_scratch, w, h, (unsigned)w);
+}
+
+bool xtr_sdl_view_present_menu(XtrSdlView *view, const uint32_t *pixels, int columns, int rows,
+                              unsigned pitch, XtrDisplayRect dest)
+{
+    if (columns <= 0 || rows <= 0 || pitch < (unsigned)columns)
+        return SDL_SetError("Invalid XTR menu dimensions");
+    if (dest.width < columns || dest.height < rows ||
+        (dest.width % columns == 0 && dest.height % rows == 0))
+        return xtr_sdl_view_present_pitched(view, pixels, columns, rows, pitch, dest);
+    const double x = 12.0 * columns / dest.width, y = 12.0 * rows / dest.height;
+    const double ratio = x > y ? x : y;
+    const double lod = ratio > 1.0 ? SDL_log(ratio) / SDL_log(2.0) : 0.0;
+    const int level = (int)lod;
+    const Uint8 blend = (Uint8)((lod - level) * 255.0 + 0.5);
+    const bool layout_changed = columns != view->menu_columns || rows != view->menu_rows ||
+                                level != view->menu_level;
+    bool dirty = layout_changed || !view->menu_mip[0].handle || !view->menu_mip[1].handle;
+    if (layout_changed)
+        for (int i = 0; i < 2; ++i) destroy_texture(&view->menu_mip[i]);
+    if (!reserve_pixels(&view->menu_pixels, &view->menu_capacity, (size_t)columns * rows)) return false;
+    for (int row = 0; row < rows; ++row)
+        if (dirty || SDL_memcmp(view->menu_pixels + (size_t)row * columns, pixels + (size_t)row * pitch,
+                               (size_t)columns * sizeof *pixels)) {
+            SDL_memcpy(view->menu_pixels + (size_t)row * columns, pixels + (size_t)row * pitch,
+                       (size_t)columns * sizeof *pixels);
+            dirty = true;
+        }
+    if (dirty && (!menu_mip(view, 0, 1 << level, columns, rows) ||
+                  !menu_mip(view, 1, 2 << level, columns, rows))) return false;
+    view->menu_columns = columns;
+    view->menu_rows = rows;
+    view->menu_level = level;
+    if (!view->positioned) {
+        if (!SDL_SetRenderLogicalPresentation(view->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED)) return false;
+        view->positioned = true;
+    }
+    SDL_Texture *first = view->menu_mip[0].handle, *second = view->menu_mip[1].handle;
+    const SDL_FRect dst = {(float)dest.x, (float)dest.y, (float)dest.width, (float)dest.height};
+    return SDL_RenderClear(view->renderer) && SDL_SetTextureBlendMode(first, SDL_BLENDMODE_NONE) &&
+           SDL_RenderTexture(view->renderer, first, NULL, &dst) &&
+           (!blend || (SDL_SetTextureBlendMode(second, SDL_BLENDMODE_BLEND) &&
+                       SDL_SetTextureAlphaMod(second, blend) &&
+                       SDL_RenderTexture(view->renderer, second, NULL, &dst))) &&
+           SDL_RenderPresent(view->renderer);
 }
 
 bool xtr_sdl_view_present_canvas(XtrSdlView *view, const uint32_t *pixels, int columns, int rows, XtrDisplayRect dest)

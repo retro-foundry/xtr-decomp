@@ -229,13 +229,16 @@ XtrSdlRunResult xtr_sdl_run(const XtrSdlRunHooks *hooks, int width, int height, 
         if (!live) {
             const bool fit_race = state.racing && hooks->aspect.mode != XTR_ASPECT_ORIGINAL;
             dest = xtr_aspect_fit_picture((int)columns, (int)rows, fit_race ? viewport.width : output_w,
-                                         fit_race ? viewport.height : output_h, fullscreen);
+                                         fit_race ? viewport.height : output_h, fullscreen || !state.racing);
             if (fit_race) {
                 dest.x += viewport.x;
                 dest.y += viewport.y;
             }
         }
-        if (!xtr_sdl_view_present_pitched(view, frame.pixels, (int)columns, (int)rows, frame.pitch, dest)) {
+        const bool presented = state.racing ?
+            xtr_sdl_view_present_pitched(view, frame.pixels, (int)columns, (int)rows, frame.pitch, dest) :
+            xtr_sdl_view_present_menu(view, frame.pixels, (int)columns, (int)rows, frame.pitch, dest);
+        if (!presented) {
             result = display_error(XTR_SDL_RUN_PRESENT_ERROR);
             break;
         }

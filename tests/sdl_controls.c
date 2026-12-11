@@ -69,6 +69,17 @@ int main(void)
     CHECK(back.port[0] == 4 && back.navigation == XTR_INPUT_PAUSE && back.pressed_key == 0);
 
     SDL_CloseJoystick(two);
+    static uint32_t menu[320 * 256];
+    menu[0] = 0xffff0000u;
+    XtrDisplayRect picture = xtr_aspect_fit_picture(320, 256, 1916, 2040, true);
+    CHECK(picture.width == 1916 && picture.height == 1533);
+    CHECK(xtr_sdl_view_present_menu(view, menu, 320, 256, 320, picture));
+    CHECK(xtr_sdl_view_present_menu(view, menu, 320, 256, 320, picture));
+    picture = xtr_aspect_fit_picture(320, 256, 349, 290, true);
+    menu[0] = 0xff0000ffu;
+    CHECK(xtr_sdl_view_present_menu(view, menu, 320, 256, 320, picture));
+    CHECK(xtr_sdl_view_recreate_textures(view));
+    CHECK(xtr_sdl_view_present_menu(view, menu, 320, 256, 320, picture));
     xtr_sdl_view_destroy(view);
     CHECK(SDL_DetachVirtualJoystick(secondary));
     CHECK(SDL_DetachVirtualJoystick(third));
