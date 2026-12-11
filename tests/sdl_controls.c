@@ -75,6 +75,8 @@ int main(void)
     CHECK(picture.width == 1916 && picture.height == 1533);
     CHECK(xtr_sdl_view_present_menu(view, menu, 320, 256, 320, picture));
     CHECK(xtr_sdl_view_present_menu(view, menu, 320, 256, 320, picture));
+    menu[91 * 320 + 37] = 0xff00ff00u;
+    CHECK(xtr_sdl_view_present_menu(view, menu, 320, 256, 320, picture));
     picture = xtr_aspect_fit_picture(320, 256, 349, 290, true);
     menu[0] = 0xff0000ffu;
     CHECK(xtr_sdl_view_present_menu(view, menu, 320, 256, 320, picture));

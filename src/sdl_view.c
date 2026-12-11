@@ -241,7 +241,8 @@ static bool reserve_pixels(uint32_t **pixels, size_t *capacity, size_t count)
 /* Match web/display.js: box-filter the virtual 12x nearest image at
    each mip level, then let SDL do the bilinear samples and mip blend.
    Only fractional menu upscales reach this code. */
-static bool menu_mip(XtrSdlView *view, int slot, int step, int columns, int rows)
+static bool menu_mip(XtrSdlView *view, int slot, int step, int columns, int rows,
+                     int first_row, int past_row)
 {
     enum { factor = 12 };
     const int w = columns * factor / step, h = rows * factor / step;
@@ -249,7 +250,19 @@ static bool menu_mip(XtrSdlView *view, int slot, int step, int columns, int rows
     if (!mip->handle && (!create_texture(view->renderer, mip, w, h) ||
                         !SDL_SetTextureScaleMode(mip->handle, SDL_SCALEMODE_LINEAR))) return false;
     if (!reserve_pixels(&view->menu_scratch, &view->menu_scratch_capacity, (size_t)w * h)) return false;
-    for (int y = 0; y < h; ++y) {
+    const int start = first_row * factor / step;
+    const int end = SDL_min(h, (past_row * factor + step - 1) / step);
+    if (step <= 4) {
+        const int repeat = factor / step;
+        for (int sy = first_row; sy < past_row; ++sy) {
+            uint32_t *row = view->menu_scratch + (size_t)sy * repeat * w;
+            const uint32_t *src = view->menu_pixels + (size_t)sy * columns;
+            for (int x = 0; x < columns; ++x)
+                for (int i = 0; i < repeat; ++i) row[x * repeat + i] = src[x];
+            for (int i = 1; i < repeat; ++i)
+                SDL_memcpy(row + (size_t)i * w, row, (size_t)w * sizeof *row);
+        }
+    } else for (int y = start; y < end; ++y) {
         const int sy = y * step / factor, ey = (y * step + step - 1) / factor;
         const unsigned wy = sy == ey ? 0 : (y + 1) * step - (sy + 1) * factor;
         for (int x = 0; x < w; ++x) {
@@ -267,7 +280,11 @@ static bool menu_mip(XtrSdlView *view, int slot, int step, int columns, int rows
             view->menu_scratch[y * w + x] = colour;
         }
     }
-    return upload(mip, view->menu_scratch, w, h, (unsigned)w);
+    if (start >= end) return true;
+    if (start == 0 && end == h) return upload(mip, view->menu_scratch, w, h, (unsigned)w);
+    const SDL_Rect rect = {0, start, w, end - start};
+    return SDL_UpdateTexture(mip->handle, &rect, view->menu_scratch + (size_t)start * w,
+                             (int)((size_t)w * sizeof *view->menu_scratch));
 }
 
 bool xtr_sdl_view_present_menu(XtrSdlView *view, const uint32_t *pixels, int columns, int rows,
@@ -285,19 +302,22 @@ bool xtr_sdl_view_present_menu(XtrSdlView *view, const uint32_t *pixels, int col
     const Uint8 blend = (Uint8)((lod - level) * 255.0 + 0.5);
     const bool layout_changed = columns != view->menu_columns || rows != view->menu_rows ||
                                 level != view->menu_level;
-    bool dirty = layout_changed || !view->menu_mip[0].handle || !view->menu_mip[1].handle;
+    const bool rebuild = layout_changed || !view->menu_mip[0].handle || !view->menu_mip[1].handle;
     if (layout_changed)
         for (int i = 0; i < 2; ++i) destroy_texture(&view->menu_mip[i]);
     if (!reserve_pixels(&view->menu_pixels, &view->menu_capacity, (size_t)columns * rows)) return false;
+    int first_row = rows, past_row = 0;
     for (int row = 0; row < rows; ++row)
-        if (dirty || SDL_memcmp(view->menu_pixels + (size_t)row * columns, pixels + (size_t)row * pitch,
+        if (rebuild || SDL_memcmp(view->menu_pixels + (size_t)row * columns, pixels + (size_t)row * pitch,
                                (size_t)columns * sizeof *pixels)) {
             SDL_memcpy(view->menu_pixels + (size_t)row * columns, pixels + (size_t)row * pitch,
                        (size_t)columns * sizeof *pixels);
-            dirty = true;
+            first_row = SDL_min(first_row, row);
+            past_row = row + 1;
         }
-    if (dirty && (!menu_mip(view, 0, 1 << level, columns, rows) ||
-                  !menu_mip(view, 1, 2 << level, columns, rows))) return false;
+    if (first_row < past_row &&
+        (!menu_mip(view, 0, 1 << level, columns, rows, first_row, past_row) ||
+         !menu_mip(view, 1, 2 << level, columns, rows, first_row, past_row))) return false;
     view->menu_columns = columns;
     view->menu_rows = rows;
     view->menu_level = level;
