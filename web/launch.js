@@ -399,9 +399,10 @@ async function launchGame() {
     const { default: createModule } = await import('./xtr-game.js' + version);
     let assetBytes = 0;
     mod = await createModule({
-      // Keep cached JS and Wasm on the same revision without forcing
-      // another download of the unchanged game data.
-      locateFile: (file, prefix) => prefix + file + (file.endsWith('.wasm') ? version : ''),
+      // The data has its own revision so a code-only update can reuse it.
+      // A new asset pack must never use offsets from an old cached pack.
+      locateFile: (file, prefix) => prefix + file +
+        (file === 'xtr-game.data' ? '?v=tracks-2' : file.endsWith('.wasm') ? version : ''),
       getPreloadedPackage: (_file, size) => {
         // The reader counts decoded bytes, but a compressed response's
         // Content-Length counts wire bytes. Use the built bundle's size.

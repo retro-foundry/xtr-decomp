@@ -28,7 +28,9 @@ static void result(XtrCallbackState *f, uint32_t value)
 
 /* Directory hook $9fb1ba accepts ordinary tracks by the nibble of
  * their last byte before .Trk. The Death Match selector instead uses
- * the slave's original D-bit mask. Bonus tracks stay out of Single Race. */
+ * the slave's original D-bit mask. The two extra courses below have
+ * complete race routes but their original filenames aren't numeric.
+ * Keep the stock filter for all other courses, including bonus tracks. */
 typedef struct {
     char names[TRACK_LIMIT][TRACK_BYTES];
     unsigned count;
@@ -49,7 +51,9 @@ static bool catalogue_member(void *opaque, const char *name)
     if (!c->sounds) {
         const unsigned mask = c->deathmatch ? 0x44 : 0xf0;
         const unsigned expected = c->deathmatch ? 0x44 : 0x30;
-        if (((unsigned char)name[n - 5] & mask) != expected) return true;
+        if (((unsigned char)name[n - 5] & mask) != expected &&
+            (c->deathmatch || (strcmp(name, "Road_Circuit_S.Trk") && strcmp(name, "Skull_Army_10B.Trk"))))
+            return true;
     }
     const unsigned limit = c->sounds ? SOUND_LIMIT : TRACK_LIMIT;
     const unsigned stride = c->sounds ? SOUND_BYTES : TRACK_BYTES;

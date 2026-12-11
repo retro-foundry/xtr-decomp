@@ -206,9 +206,14 @@ python scripts/verify_web.py build/web/site
 
 ## Current playable scope
 
+Single Race has 126 courses. The 22 from the supplemental collection include
+Christmas Demo 2, Hell Below 3, Mega Finish, Road Circuit S, three Pauwal/Pawall
+tracks and 15 Skull Army tracks. The original Cup and Season schedules are
+unchanged.
+
 The baseline covers the one-player Three Wheeler Tortoise Cup through its
-trophy and menu return, plus lap-record saves. All 104 Single Race courses
-have passed launch, early driving, and return to the picker on each engine.
+trophy and menu return, plus lap-record saves. Its 104 Single Race courses
+passed launch, early driving, and return to the picker on each engine.
 The Single Race picker wraps in both directions, and the original launch
 boost, race sound effects, and the original title, menu and race music are present.
 Choose a race soundtrack under Set-up Options → Module. All six Cup
