@@ -26,11 +26,8 @@ static void result(XtrCallbackState *f, uint32_t value)
     xtr_callback_test(f, 32, value);
 }
 
-/* Directory hook $9fb1ba accepts ordinary tracks by the nibble of
- * their last byte before .Trk. The Death Match selector instead uses
- * the slave's original D-bit mask. The two extra courses below have
- * complete race routes but their original filenames aren't numeric.
- * Keep the stock filter for all other courses, including bonus tracks. */
+/* The bundled arenas end in _D. List other tracks in Single Race
+ * regardless of filename, including custom and bonus courses. */
 typedef struct {
     char names[TRACK_LIMIT][TRACK_BYTES];
     unsigned count;
@@ -49,11 +46,9 @@ static bool catalogue_member(void *opaque, const char *name)
         if (ch != (unsigned char)extension[i]) return true;
     }
     if (!c->sounds) {
-        const unsigned mask = c->deathmatch ? 0x44 : 0xf0;
-        const unsigned expected = c->deathmatch ? 0x44 : 0x30;
-        if (((unsigned char)name[n - 5] & mask) != expected &&
-            (c->deathmatch || (strcmp(name, "Road_Circuit_S.Trk") && strcmp(name, "Skull_Army_10B.Trk"))))
-            return true;
+        const bool arena = n >= 6 && name[n - 6] == '_' &&
+                           (name[n - 5] == 'D' || name[n - 5] == 'd');
+        if (arena != c->deathmatch) return true;
     }
     const unsigned limit = c->sounds ? SOUND_LIMIT : TRACK_LIMIT;
     const unsigned stride = c->sounds ? SOUND_BYTES : TRACK_BYTES;

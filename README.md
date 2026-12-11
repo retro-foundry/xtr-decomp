@@ -206,7 +206,9 @@ python scripts/verify_web.py build/web/site
 
 ## Current playable scope
 
-Single Race has 126 courses. The 22 from the supplemental collection include
+Single Race has 138 courses, including custom and bonus tracks such as
+Step On. Death Match arenas remain in the Death Match picker.
+The 22 from the supplemental collection include
 Christmas Demo 2, Hell Below 3, Mega Finish, Road Circuit S, three Pauwal/Pawall
 tracks and 15 Skull Army tracks. The original Cup and Season schedules are
 unchanged.
