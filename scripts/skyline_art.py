@@ -7,7 +7,9 @@ TILE = 64
 VOID_TILE = 40
 PICKUP_TILE = 41
 JUMP_ENTRY = 75
+EAST_GRID = 76
 JUMP_DECK, JUMP_LIP, JUMP_LANDING, ROLLER_TILE = 97, 98, 99, 163
+GRATE, BRACED_GRATE = 164, 165
 DIRECTIONS = ((0, -1), (1, 0), (0, 1), (-1, 0))
 EDGE_BANKS = (60, 80, 80, 128, 148)
 
@@ -99,6 +101,10 @@ def texture(tile):
         return rotate(bridge_panel(tile == 96), 1)
     if tile in (JUMP_ENTRY, JUMP_DECK, JUMP_LIP, JUMP_LANDING, ROLLER_TILE):
         return launch_panel(tile)
+    if EAST_GRID <= tile < EAST_GRID + 3:
+        return rotate(texture(9 + tile - EAST_GRID), 1)
+    if tile in (GRATE, BRACED_GRATE):
+        return grating(tile == BRACED_GRATE)
     pic = pavement(NAVY)
     if tile in (5, 6, 7, 8):
         # Broken guide line at the fastest approaches. Directions rotate it
@@ -211,6 +217,21 @@ def bridge_panel(marked):
     return pic
 
 
+def grating(braced):
+    pic = Pixels(TILE, TILE, 32)
+    for z in range(64):
+        for x in range(64):
+            weave = min((x + z) % 16, (x - z) % 16)
+            if weave < 3:
+                pic.data[z*64+x] = (SLATE, RAIL_LIGHT, SEAM)[weave]
+    pic.rect(0, 0, 64, 3, SLATE)
+    pic.rect(0, 0, 3, 64, SLATE)
+    if braced:
+        for i in range(4):
+            pic.line(0, i, 63-i, 63, STEEL if i < 2 else SEAM)
+    return pic
+
+
 def launch_panel(tile):
     pic = panel(CHARCOAL if tile == ROLLER_TILE else PLUM, MIDNIGHT, SEAM)
     if tile == JUMP_ENTRY:
@@ -235,7 +256,7 @@ def launch_panel(tile):
         for z in range(10, 60, 10):
             pic.rect(2, z, 62, z+5, SEAM)
             pic.rect(8, z+1, 56, z+2, AMBER)
-    return rotate(pic, 3 if tile == ROLLER_TILE else 1)
+    return rotate(pic, 3)
 
 
 def shoulder(mask):
