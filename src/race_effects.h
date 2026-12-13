@@ -80,6 +80,12 @@ bool xtr_emit_surface_spray(XtrEffectMemory memory, uint32_t car, uint32_t mater
 int xtr_next_projectile(XtrProjectileScan *scan, const uint8_t slots[XTR_PROJECTILE_SLOTS * XTR_PROJECTILE_BYTES]);
 XtrProjectileClock xtr_tick_projectile_clock(uint8_t slot[XTR_PROJECTILE_BYTES]);
 uint32_t xtr_retire_projectile(uint8_t slot[XTR_PROJECTILE_BYTES], uint8_t active_last[2]);
+/* The sprite bank reserves X=0 for a free slot. Keep the full position in the projectile. */
+static inline uint16_t xtr_projectile_sprite_x(uint32_t position)
+{
+    const uint16_t x = (uint16_t)(position >> 17);
+    return x ? x : 1;
+}
 XtrProjectileMove xtr_move_straight_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],
                                              uint16_t speed);
 XtrProjectileMove xtr_tick_homing_projectile(XtrEffectMemory memory, uint8_t slot[XTR_PROJECTILE_BYTES],

@@ -129,7 +129,7 @@ bool xtr_launch_projectile_sprite(XtrEffectMemory memory, uint32_t car, bool for
     set_long(span(memory, LAUNCH_Z, 4), launch->z);
 
     uint8_t *sprite = span(memory, launch->sprite, XTR_EFFECT_OBJECT_BYTES);
-    set_word(sprite + SPRITE_X, (uint16_t)(launch->x >> 17));
+    set_word(sprite + SPRITE_X, xtr_projectile_sprite_x(launch->x));
     set_word(sprite + SPRITE_HEIGHT, 0);
     set_word(sprite + SPRITE_Z, (uint16_t)(launch->z >> 17));
     return true;

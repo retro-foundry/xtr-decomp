@@ -122,6 +122,15 @@ static bool check_projectiles(void)
     if (xtr_move_straight_projectile(memory_map, a, 122).on_course ||
         longword(a + 16) != moved.x || longword(a + 20) != 1 || word(object + 4) != moved.z >> 17)
         return false;
+
+    /* A volley still owns its sprite as it approaches the left map boundary. */
+    set_word(ram + VECTORS + 2, 0x8000);
+    set_word(ram + VECTORS + 2 + 0x168, 0);
+    set_long(a + 16, 32768u * 125u + 0x1c89bu);
+    const XtrProjectileMove edge = xtr_move_straight_projectile(memory_map, a, 125);
+    if (!edge.on_course || edge.x != 0x1c89bu || longword(a + 16) != edge.x ||
+        word(object + 2) != 1 || xtr_move_straight_projectile(memory_map, a, 125).on_course)
+        return false;
     uint8_t active_last[2] = {0, 1};
     if (xtr_retire_projectile(a, active_last) != FIRST || word(a) || longword(a + 2) != FIRST || word(active_last))
         return false;

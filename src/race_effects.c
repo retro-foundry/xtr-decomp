@@ -465,7 +465,7 @@ static XtrProjectileMove move_projectile(XtrEffectMemory memory, uint8_t *slot, 
         uint8_t *object = memory.memory(memory.context, longword(slot + SHOT_OBJECT), XTR_EFFECT_OBJECT_BYTES);
         set_long(slot + SHOT_X, x);
         set_long(slot + SHOT_Z, z);
-        set_word(object + OBJECT_X, (uint16_t)(x >> 17));
+        set_word(object + OBJECT_X, xtr_projectile_sprite_x(x));
         set_word(object + OBJECT_Z, (uint16_t)(z >> 17));
     }
     return (XtrProjectileMove){x, z, heading, on_course};
