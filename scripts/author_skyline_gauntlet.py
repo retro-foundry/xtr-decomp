@@ -8,9 +8,13 @@ from math import atan2, degrees, hypot
 from pathlib import Path
 from struct import pack, unpack_from
 
+from prepare_recomp import hunks
+
 ROOT = Path(__file__).resolve().parents[1]
 STEM = "Floating_City_4"
 TILE = 64
+# Surface IDs in the race program's material table at $901bf8.
+BOOST, VOID, PICKUP, DECK, BRIDGE = 12, 19, 20, 21, 27
 START = (18, 58)
 # The west launch deck leads north into the switchbacks. The outer east
 # straight leads into the southern hairpins and a narrow final climb.
@@ -124,8 +128,7 @@ def terrain(path):
     # between decks instead of covering the gaps with a solid texture.
     tiles = bytearray([44] * (128 * 96))
     # Surface coordinates are four times finer than the texture grid.
-    # Material 18 sends a car into the existing hazard recovery path.
-    surface = bytearray([18] * (512 * 256))
+    surface = bytearray([VOID] * (512 * 256))
     road = set()
     pads = {}
 
@@ -144,7 +147,7 @@ def terrain(path):
             road.add((x, z))
             bridge = any(hypot(x + .5 - bx, z + .5 - bz) < radius for bx, bz, radius in BRIDGES)
             tile = 30 if bridge else 60 + ((x * 13 + z * 7) % 4)
-            place(x, z, tile, 27 if bridge else 20)
+            place(x, z, tile, BRIDGE if bridge else DECK)
 
     # The edge stencil is independent of driving direction. A side lamp
     # turns each deck edge into a continuous, readable ribbon at speed.
@@ -153,7 +156,7 @@ def terrain(path):
         mask = sum(1 << i for i, (dx, dz) in enumerate(directions)
                    if (x + dx, z + dz) not in road)
         if mask:
-            place(x, z, 64 + mask - 1, 20)
+            place(x, z, 64 + mask - 1, DECK)
 
     # The faster lines alternate side by section. Their run-offs are long
     # enough to brake before the turn, and the narrow final climb has none.
@@ -166,7 +169,7 @@ def terrain(path):
     ]
     for x, z, tile in boosts:
         assert (x, z) in road
-        place(x, z, tile, 11)
+        place(x, z, tile, BOOST)
         pads[x, z] = "boost"
     for n, (x, z, vx, vz) in enumerate(samples(path, 5.6)):
         if n < 2:
@@ -174,11 +177,11 @@ def terrain(path):
         for side in ((-1, 1) if n % 4 == 2 else ((n % 2) * 2 - 1,)):
             spot = int(x + vz * side * 1.12), int(z - vx * side * 1.12)
             if spot in road and spot not in pads:
-                place(*spot, 40, 19)
+                place(*spot, 40, PICKUP)
                 pads[spot] = "pickup"
     for x in range(15, 21):
         if (x, 58) in road:
-            place(x, 58, 42 + x % 2, 20)
+            place(x, 58, 42 + x % 2, DECK)
     return tiles, surface, road, pads
 
 
@@ -239,6 +242,13 @@ def layout(road, pads):
 
 
 def build(data):
+    table_address = 0x901bf8
+    base, program = next((base, content) for base, content in hunks(data / "Race.xtrp")
+                         if base <= table_address < base + len(content))
+    for material, effect in [(BOOST, 1), (VOID, 9), (PICKUP, 3), (DECK, 6), (BRIDGE, 0)]:
+        actual, = unpack_from(">H", program, table_address - base + material * 8 + 4)
+        if actual != effect:
+            raise ValueError(f"Surface material {material} has effect {actual}, expected {effect}")
     path = course_path()
     tiles, surface, road, pads = terrain(path)
     mission = list(chunks((data / "assets/Tracks/Floating_City_3.Trk").read_bytes()))

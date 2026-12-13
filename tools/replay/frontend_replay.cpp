@@ -13,6 +13,7 @@
 #include "race_effects.h"
 #include "race_hud.h"
 #include "race_sfx.h"
+#include "race_surface.h"
 #include "course_service.h"
 #include "season_flow.h"
 #include "race_view.hpp"
@@ -91,6 +92,7 @@ public:
         if (std::getenv("XTR_TEST_STANDINGS_TRACE")) trace |= XTR_GAME_TRACE_STANDINGS;
         trace_items_ = std::getenv("XTR_TEST_ITEMS") != nullptr;
         trace_season_ = std::getenv("XTR_TEST_SEASON_TRACE") != nullptr;
+        trace_course_ = std::getenv("XTR_TEST_COURSE_TRACE") != nullptr;
         XtrGameError error{};
         game_.reset(xtr_game_open(&paths, 0x585452u, trace, &error));
         if (!game_) {
@@ -284,6 +286,24 @@ public:
                         unsigned(peek16(XTR_SEASON_ROUND)), unsigned(peek8(XTR_SEASON_FINAL_STANDINGS) != 0),
                         unsigned(game_->front.panels.result_page), unsigned(peek16(XTR_SEASON_ROSTER + 6)),
                         peek32(XTR_SEASON_ROSTER + 8), race_word(player + 0xae), race_word(player + 0x64));
+        }
+        if (trace_course_ && game_->racing) {
+            const unsigned drivers = peek16(0x8e1422);
+            const u32 surfaces = peek32(0x8e1fae);
+            std::printf(",\"cars\":[");
+            for (unsigned i = 0; i < drivers && i < 8; ++i) {
+                const u32 car = player + i * 0xe2;
+                const u32 x = peek32(car + 0x6c), z = peek32(car + 0x70);
+                const unsigned material = peek8(surfaces + xtr_surface_tile_offset(x, z));
+                std::printf("%s{\"x\":%d,\"z\":%d,\"heading\":%d,\"speed\":%d,\"mode\":%d,"
+                            "\"ground\":%d,\"material\":%u,\"lap\":%d,\"checkpoint\":%d,\"finished\":%d,"
+                            "\"node\":%d,\"target_x\":%d,\"target_z\":%d,\"confidence\":%d}",
+                            i ? "," : "", position(car + 0x6c), position(car + 0x70),
+                            race_word(car + 0x8a), race_word(car + 0x64), race_word(car + 4),
+                            race_word(car + 0x34), material, race_word(car + 0xa2), race_word(car + 0xae), race_word(car + 0xb2),
+                            race_word(car + 0xbe), race_word(car + 0xc0), race_word(car + 0xc2), race_word(car + 0xc8));
+            }
+            std::printf("]");
         }
         if (game_->frame.pc == 0x87156e) {
             const auto driver = peek32(XTR_GARAGE_DRIVER);
@@ -628,6 +648,7 @@ private:
     std::unique_ptr<XtrGame, decltype(&xtr_game_close)> game_{nullptr, xtr_game_close};
     bool trace_items_ = false;
     bool trace_season_ = false;
+    bool trace_course_ = false;
 };
 
 std::array<char, 3> screen_rgb(u32 colour) {
