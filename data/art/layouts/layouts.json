@@ -186,6 +186,11 @@
       "source_bytes": 25600,
       "source_sha256": "b9aa58c7323cfe56dbf86aee16e473e32ae2adc5f7a7a7e4ae5d609019a9e8bb"
     },
+    "Floating_City_4.raw.idx": {
+      "sha256": "f5126bfd7076e782a0ee35e17119d403372f5f6d30cd306e6e832f478f828041",
+      "source_bytes": 25600,
+      "source_sha256": "05ad32dec04eaab689c6c44a6dab5e5cc031eb9fd9f204bacc7fae24407e4a35"
+    },
     "Forbidden_Castle_1.raw.idx": {
       "sha256": "4003158f84c913ced7970d8a0d96112184ac49b56b00ff28ca98a0f3526b5b2c",
       "source_bytes": 25600,

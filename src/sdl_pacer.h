@@ -14,7 +14,8 @@ typedef struct {
 
 static inline void xtr_present_clock_reset(XtrPresentClock *clock, uint64_t now, XtrDisplayRate rate)
 {
-    *clock = (XtrPresentClock){.next = now, .rate = rate.numerator};
+    const XtrPresentClock initial = {.next = now, .rate = rate.numerator};
+    *clock = initial;
     if (clock->rate) {
         const uint64_t period = (uint64_t)XTR_NS_PER_SECOND * rate.denominator;
         clock->whole = period / clock->rate;
