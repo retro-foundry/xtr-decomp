@@ -1,4 +1,4 @@
-"""Build the original Skyline Gauntlet course and its in-game layout."""
+"""Build the original Skyline 1 course and its in-game layout."""
 
 from argparse import ArgumentParser
 from bisect import bisect_right
@@ -10,12 +10,12 @@ from pathlib import Path
 from struct import pack, unpack_from
 
 from prepare_recomp import hunks
-from skyline_art import (BRACED_GRATE, DIRECTIONS, EAST_GRID, EDGE_BANKS, GRATE, JUMP_DECK,
-                         JUMP_ENTRY, JUMP_LANDING, JUMP_LIP, PALETTE, PICKUP_TILE,
-                         ROLLER_TILE, TILE, VOID_TILE, backdrop, banks, ramp, scenery)
+from skyline_art import (BRACED_GRATE, COURSE_TITLE, DIRECTIONS, EAST_GRID, EDGE_BANKS,
+                         GRATE, JUMP_DECK, JUMP_ENTRY, JUMP_LANDING, JUMP_LIP, PALETTE,
+                         PICKUP_TILE, ROLLER_TILE, TILE, VOID_TILE, backdrop, banks, ramp, scenery)
 
 ROOT = Path(__file__).resolve().parents[1]
-STEM = "Floating_City_4"
+STEM = COURSE_TITLE.replace(" ", "_")
 START = (41.5, 23.5)
 START_YAW = 180
 # Surface IDs and their behaviour in the race program's material table.
@@ -539,7 +539,7 @@ def build(data):
     header = bytearray(template[b"XHDR"])
     header[0x14:0x1e] = start
     header[0x1e:0x22] = pack(">HH", 0, VOID_TILE)
-    header[0x22:0x4a] = b"SKYLINE GAUNTLET".ljust(40, b"\0")
+    header[0x22:0x4a] = COURSE_TITLE.upper().encode("ascii").ljust(40, b"\0")
     palette = bytearray(template[b"CMAP"])
     for i, rgb in enumerate(PALETTE, 128):
         palette[i*4:i*4+4] = pack(">I", rgb)
@@ -579,7 +579,7 @@ def build(data):
         body.extend(payload)
     art["assets/Tracks/" + STEM + ".Trk"] = b"FORM" + pack(">I", len(body)) + body
     counts = Counter(pads.values())
-    print(f"Skyline Gauntlet: {round(course.length*TILE):,} units, {len(SECTORS)} sectors, "
+    print(f"{COURSE_TITLE}: {round(course.length*TILE):,} units, {len(SECTORS)} sectors, "
           f"{counts['boost']} boost tiles, {counts['pickup']} pickup tiles, "
           f"{(len(objects)-2)//16} props, {(len(check)-2)//16} checkpoints.")
     return art

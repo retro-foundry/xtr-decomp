@@ -1,8 +1,9 @@
-"""Original indexed road artwork and scenery for Skyline Gauntlet."""
+"""Original indexed road artwork and scenery for Skyline 1."""
 
 from math import cos, pi, sin
 from struct import pack
 
+COURSE_TITLE = "Skyline 1"
 TILE = 64
 VOID_TILE = 40
 PICKUP_TILE = 41
@@ -463,7 +464,7 @@ def sprite(*frames, delay=0):
 
 def scenery():
     return {
-        "Skyline_Start.obj": sprite(sign("SKYLINE", LIGHT)),
+        "Skyline_Start.obj": sprite(sign(COURSE_TITLE.upper(), LIGHT)),
         "Skyline_Beacon.obj": sprite(beacon(True), beacon(False), delay=9),
         "Skyline_Relay.obj": sprite(*(relay(frame) for frame in range(3)), delay=5),
         "Skyline_Freight.obj": sprite(freight()),

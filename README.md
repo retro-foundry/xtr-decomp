@@ -208,11 +208,11 @@ python scripts/verify_web.py build/web/site
 Single Race has 139 courses, including custom and bonus tracks such as
 Step On. Death Match arenas remain in the Death Match picker.
 
-**Skyline Gauntlet** appears as **Floating City 4** in Single Race.
+**Skyline 1** appears in Single Race.
 The lap leads from Departure Deck across the exposed Crosswind Bridge,
 through the Switchyard hairpin and out onto Freight Run. Its jump rejoins
 the main line before Beacon Return. Help or Insert shows the full route.
-Run `python scripts/author_skyline_gauntlet.py --check` to verify the
+Run `python scripts/author_skyline_1.py --check` to verify the
 course, scenery, textures, and layout against the authored source.
 
 The 22 from the supplemental collection include

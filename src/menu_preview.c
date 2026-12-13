@@ -1,14 +1,18 @@
 #include "menu_preview.h"
 
+#include <string.h>
+
 enum {
     SETTINGS = 0x8785f2, DEATHMATCH = 4, DISPLAY = 0x876418,
     MENU_STATE = 0x876894, TRANSITION_REQUEST = 0x8768c7, PREVIEW_ACTIVE = 0x87645a,
     INPUT_COOLDOWN = 0x878b30, PRIMARY = 0x878b32, SECONDARY = 0x878b36,
     FIRE = 1 << 4, HELP = 1 << 5, CANCEL = 1 << 10,
-    COURSE_RECORDS = 0x878b3c, RECORD_BYTES = 0x26, RECORD_TIME = 0x24,
+    COURSE_RECORDS = 0x878b3c, RECORD_COUNT = 256, RECORD_BYTES = 0x26, RECORD_TIME = 0x24,
     RECORD_OWNER = 0x20, CURRENT_RECORD = 0x878560, HUNDREDTHS_PER_SECOND = 100, SECONDS_PER_MINUTE = 60,
     COURSE_NAME_BYTES = 32,
 };
+
+static const char skyline_name[] = "Skyline_1";
 
 static uint8_t *at(XtrMenuMemory m, uint32_t addr, uint32_t bytes)
 {
@@ -62,9 +66,15 @@ void xtr_preview_course_title(XtrMenuMemory m)
 void xtr_preview_world_name(XtrMenuMemory m)
 {
     const uint32_t stem = XTR_PREVIEW_WORLD_NAME + 7; // After the authored "Worlds/" prefix.
-    uint32_t end = copy_name(m, stem, longword(m, XTR_PREVIEW_COURSE), COURSE_NAME_BYTES);
+    const uint32_t course = longword(m, XTR_PREVIEW_COURSE);
+    uint32_t end = copy_name(m, stem, course, COURSE_NAME_BYTES);
     if (word(m, SETTINGS) == DEATHMATCH) {
         copy_name(m, stem, 0x877c1e, COURSE_NAME_BYTES);
+        return;
+    }
+    if (!memcmp(at(m, course, sizeof skyline_name), skyline_name, sizeof skyline_name)) {
+        static const char world[] = "Floating_City.raw";
+        memcpy(at(m, stem, sizeof world), world, sizeof world);
         return;
     }
     // Search backward at most four bytes, including the terminator. If no
@@ -172,21 +182,31 @@ static bool course_match(XtrMenuMemory m, uint32_t name, uint32_t record)
 
 static uint32_t find_lap_record(XtrMenuMemory m)
 {
+    static const char old_skyline[] = "Floating_City_4";
     const uint32_t name = longword(m, XTR_PREVIEW_COURSE);
-    uint32_t record = COURSE_RECORDS;
-    for (unsigned i = 0; i < 256; ++i, record += RECORD_BYTES) {
-        if (!*at(m, record, 1)) {
+    const bool is_skyline = !memcmp(at(m, name, sizeof skyline_name), skyline_name, sizeof skyline_name);
+    uint32_t record = COURSE_RECORDS, previous = 0;
+    unsigned i = 0;
+    for (; i < RECORD_COUNT; ++i, record += RECORD_BYTES) {
+        if (!*at(m, record, 1) || course_match(m, name, record)) break;
+        if (is_skyline && !memcmp(at(m, record, sizeof old_skyline), old_skyline, sizeof old_skyline))
+            previous = record;
+    }
+    if (i == RECORD_COUNT || !*at(m, record, 1)) {
+        if (previous) {
+            // Carry the saved time and initials over from the course's former name.
+            record = previous;
+            memset(at(m, record, sizeof old_skyline), 0, sizeof old_skyline);
+        } else {
+            if (i == RECORD_COUNT) return name;
             set_word(m, record + RECORD_TIME, 12000);
             set_long(m, record + RECORD_OWNER, 0x58545200); // "XTR"
-            copy_name(m, record, name, COURSE_NAME_BYTES);
-        } else if (!course_match(m, name, record)) {
-            continue;
         }
-        set_word(m, SETTINGS + 0x3c, word(m, record + RECORD_TIME));
-        set_long(m, CURRENT_RECORD, record);
-        return record;
+        copy_name(m, record, name, COURSE_NAME_BYTES);
     }
-    return name;
+    set_word(m, SETTINGS + 0x3c, word(m, record + RECORD_TIME));
+    set_long(m, CURRENT_RECORD, record);
+    return record;
 }
 
 static void lap_digits(XtrMenuMemory m, uint16_t value)

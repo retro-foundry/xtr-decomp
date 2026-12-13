@@ -186,11 +186,6 @@
       "source_bytes": 25600,
       "source_sha256": "b9aa58c7323cfe56dbf86aee16e473e32ae2adc5f7a7a7e4ae5d609019a9e8bb"
     },
-    "Floating_City_4.raw.idx": {
-      "sha256": "d13c2c1809af154f392fe649cb2cde75bc179f10af7f4a621c96c7bca6c0e5a0",
-      "source_bytes": 25600,
-      "source_sha256": "3b912f01303af9b240055655190861af56b2a8065df021c58084fe41d2f1f258"
-    },
     "Forbidden_Castle_1.raw.idx": {
       "sha256": "4003158f84c913ced7970d8a0d96112184ac49b56b00ff28ca98a0f3526b5b2c",
       "source_bytes": 25600,
@@ -575,6 +570,11 @@
       "sha256": "f6501a8a1a1620648679c054deb43385dfa7b417054d68bc526602b304c06c76",
       "source_bytes": 25600,
       "source_sha256": "531db12ace9e12346601ff3cab66e3bc33719a43b739add7ab412dd9d2a4331f"
+    },
+    "Skyline_1.raw.idx": {
+      "sha256": "d13c2c1809af154f392fe649cb2cde75bc179f10af7f4a621c96c7bca6c0e5a0",
+      "source_bytes": 25600,
+      "source_sha256": "3b912f01303af9b240055655190861af56b2a8065df021c58084fe41d2f1f258"
     },
     "Snow_City_1.raw.idx": {
       "sha256": "5d81bd5708bf8862ab1ac84bc173260a99705847a211e166b31b31484153c742",
