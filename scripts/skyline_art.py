@@ -6,6 +6,8 @@ from struct import pack
 TILE = 64
 VOID_TILE = 40
 PICKUP_TILE = 41
+JUMP_ENTRY = 75
+JUMP_DECK, JUMP_LIP, JUMP_LANDING, ROLLER_TILE = 97, 98, 99, 163
 DIRECTIONS = ((0, -1), (1, 0), (0, 1), (-1, 0))
 EDGE_BANKS = (60, 80, 80, 128, 148)
 
@@ -15,19 +17,23 @@ NAVY, SHADE, STEEL, SEAM, SILVER = range(128, 133)
 TURQUOISE, LIGHT, IVORY, AMBER, ORANGE, COPPER = range(133, 139)
 VIOLET, LILAC, PLUM, BLUE, GLASS, WINDOW = range(139, 145)
 MIDNIGHT, DISTANT, ROOF, SLATE, CHARCOAL, SAND = range(145, 151)
+RUNWAY, SWITCHYARD, CAUSEWAY, FREIGHT, RETURN, RAIL_RED, RAIL_DARK, RAIL_LIGHT, BOLT = range(151, 160)
 PALETTE = [
     0x35445C, 0x3D4D63, 0x4C5B6C, 0x637D91, 0x9CB4C0,
     0x22B8C5, 0x94F9E9, 0xF6F7E9, 0xFFD48C, 0xFF9A50, 0x985A3A,
     0x5F4F6C, 0xD991C2, 0x463649, 0x346071, 0x477689, 0x8CBBC6,
     0x22273E, 0x594B67, 0x8B7186, 0x3F5366, 0x35404A, 0xDBB78F,
+    0x3C4879, 0x266976, 0x343E83, 0x645349, 0x61416C,
+    0xEC654F, 0x303B54, 0xB5C9DD, 0xE9AD70,
 ]
 
 # The sign alphabet is drawn for the small roadside displays.
 GLYPHS = {
     "0": "75557", "1": "26227", "2": "71747", "5": "74717",
-    "A": "25755", "E": "74647", "G": "74557", "I": "72227",
+    "A": "25755", "E": "74647", "G": "74557", "I": "72227", "J": "11157",
     "K": "55655", "L": "44447", "N": "57775", "O": "75557",
-    "P": "75644", "S": "74717", "T": "72222", "W": "55577", "Y": "55222",
+    "M": "57755", "P": "75644", "S": "74717", "T": "72222", "U": "55557",
+    "W": "55577", "Y": "55222",
 }
 
 
@@ -82,15 +88,17 @@ def panel(ink, darker, highlights, detail=0):
 
 
 def texture(tile):
-    bases = (NAVY, BLUE, BLUE, STEEL, VIOLET)
+    bases = (RUNWAY, SWITCHYARD, CAUSEWAY, FREIGHT, RETURN)
     if tile < len(bases):
         return pavement(bases[tile])
-    for bank, base, stripe in ((60, NAVY, IVORY), (80, BLUE, LIGHT),
-                               (128, STEEL, AMBER), (148, VIOLET, LILAC)):
+    for bank, base, stripe in ((60, RUNWAY, IVORY), (80, SWITCHYARD, LIGHT),
+                               (128, FREIGHT, AMBER), (148, RETURN, LILAC)):
         if bank <= tile < bank + 15:
             return edge_line(base, stripe, tile - bank + 1)
     if tile == 95 or tile == 96:
-        return bridge_panel(tile == 96)
+        return rotate(bridge_panel(tile == 96), 1)
+    if tile in (JUMP_ENTRY, JUMP_DECK, JUMP_LIP, JUMP_LANDING, ROLLER_TILE):
+        return launch_panel(tile)
     pic = pavement(NAVY)
     if tile in (5, 6, 7, 8):
         # Broken guide line at the fastest approaches. Directions rotate it
@@ -112,13 +120,14 @@ def texture(tile):
         pic.rect(55, 13, 57, 31, SILVER)
         pic.label(str(tile - 9), 27, 34, IVORY, 3)
     elif 12 <= tile < 16:
-        pic.rect(9, 6, 55, 58, CHARCOAL)
-        pic.rect(11, 8, 53, 56, COPPER)
-        pic.rect(14, 11, 50, 53, NAVY)
+        pic.rect(6, 4, 58, 60, MIDNIGHT)
+        pic.rect(8, 6, 56, 58, ORANGE)
+        pic.rect(10, 8, 54, 56, COPPER)
+        pic.rect(13, 9, 51, 55, RAIL_DARK)
         for z0 in (26, 44):
-            for n, colour in enumerate((ORANGE, AMBER, IVORY, AMBER)):
-                pic.line(16, z0+n, 32, z0+n-13, colour)
-                pic.line(32, z0+n-13, 48, z0+n, colour)
+            for n, colour in enumerate((BOLT, ORANGE, AMBER, IVORY, AMBER, ORANGE, COPPER)):
+                pic.line(15, z0+n, 32, z0+n-14, colour)
+                pic.line(32, z0+n-14, 49, z0+n, colour)
         return rotate(pic, tile - 12)
     elif 16 <= tile < 20:
         for row in (14, 26, 42):
@@ -161,10 +170,11 @@ def rotate(pic, quarters):
 
 
 def pavement(base):
-    fine = {NAVY: SHADE, BLUE: GLASS, STEEL: SEAM, VIOLET: SLATE}
-    pic = panel(base, SLATE if base != NAVY else SHADE, fine[base])
-    pic.rect(0, 0, 64, 1, SLATE)
-    pic.rect(0, 0, 1, 64, SLATE)
+    fine = {NAVY: SHADE, RUNWAY: SHADE, SWITCHYARD: GLASS,
+            CAUSEWAY: SEAM, FREIGHT: COPPER, RETURN: PLUM}
+    pic = panel(base, RAIL_DARK, fine[base])
+    pic.rect(0, 0, 64, 1, RAIL_DARK)
+    pic.rect(0, 0, 1, 64, RAIL_DARK)
     return pic
 
 
@@ -188,7 +198,7 @@ def edge_line(base, stripe, mask):
 
 
 def bridge_panel(marked):
-    pic = panel(BLUE, NAVY, GLASS)
+    pic = panel(CAUSEWAY, NAVY, GLASS)
     for z in (0, 32):
         pic.rect(0, z, 64, z+3, NAVY)
         pic.rect(0, z+3, 64, z+4, GLASS)
@@ -201,21 +211,52 @@ def bridge_panel(marked):
     return pic
 
 
+def launch_panel(tile):
+    pic = panel(CHARCOAL if tile == ROLLER_TILE else PLUM, MIDNIGHT, SEAM)
+    if tile == JUMP_ENTRY:
+        pic.rect(4, 6, 60, 58, MIDNIGHT)
+        pic.label("JUMP", 9, 32, IVORY, 3)
+        for z in range(3):
+            pic.line(23, 23+z, 32, 14+z, LILAC)
+            pic.line(32, 14+z, 41, 23+z, LILAC)
+    elif tile == JUMP_DECK:
+        for x in (4, 57):
+            pic.rect(x, 5, x+3, 59, LILAC)
+    elif tile == JUMP_LANDING:
+        for z in (6, 16, 26):
+            pic.rect(0, z, 64, z+4, LIGHT)
+    elif tile == JUMP_LIP:
+        pic.rect(4, 6, 60, 58, MIDNIGHT)
+        for x in range(4, 56, 8):
+            pic.line(x, 8, x+6, 17, AMBER)
+        pic.label("JUMP", 9, 27, IVORY, 3)
+        pic.rect(0, 1, 64, 5, ORANGE)
+    else:
+        for z in range(10, 60, 10):
+            pic.rect(2, z, 62, z+5, SEAM)
+            pic.rect(8, z+1, 56, z+2, AMBER)
+    return rotate(pic, 3 if tile == ROLLER_TILE else 1)
+
+
 def shoulder(mask):
-    pic = panel(STEEL, NAVY, SEAM, 1)
+    pic = panel(RAIL_DARK, NAVY, SEAM, 1)
     for z in range(TILE):
         for x in range(TILE):
             for bit, edge, along in ((1, z, x), (2, 63-x, z), (4, 63-z, x), (8, x, z)):
-                if not mask & bit or edge >= 16:
+                if not mask & bit or edge >= 21:
                     continue
-                if edge < 3:
+                if edge < 2:
+                    ink = IVORY if along % 16 in (6, 7, 8, 9) else TURQUOISE
+                elif edge < 5:
                     ink = MIDNIGHT
-                elif edge < 6:
-                    ink = TURQUOISE
-                elif edge < 9:
-                    ink = LIGHT if 4 < along % 24 < 17 else BLUE
-                elif edge < 13:
-                    ink = MIDNIGHT
+                elif edge < 8:
+                    ink = RAIL_LIGHT
+                elif edge < 12:
+                    ink = SEAM
+                elif edge < 15:
+                    ink = SHADE
+                elif edge < 19:
+                    ink = RAIL_RED if (along // 8) % 2 else MIDNIGHT
                 else:
                     ink = SEAM
                 pic.data[z * TILE + x] = ink
