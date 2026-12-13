@@ -209,11 +209,11 @@ Single Race has 139 courses, including custom and bonus tracks such as
 Step On. Death Match arenas remain in the Death Match picker.
 
 **Skyline Gauntlet** appears as **Floating City 4** in Single Race.
-Its route alternates long boost straights, open lattice bridges and a
-narrow final switchback section. The 20-bend lap has 18 boost pads and
-67 item tiles. Help or Insert shows the track map.
-`python scripts/author_skyline_gauntlet.py --check` verifies the course,
-the deck textures, and the layouts against the authored source.
+Five sectors take you from the Launch Terminal through the Switchyard
+and Azure Causeway to the Freight Loop and Beacon Return. The route
+has 21 boost tiles and 47 pickup tiles. Help or Insert shows the route map.
+Run `python scripts/author_skyline_gauntlet.py --check` to verify the
+course, scenery, textures, and layout against the authored source.
 
 The 22 from the supplemental collection include
 Christmas Demo 2, Hell Below 3, Mega Finish, Road Circuit S, three Pauwal/Pawall

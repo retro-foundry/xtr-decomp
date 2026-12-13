@@ -1,6 +1,7 @@
 """Build the original Skyline Gauntlet course and its in-game layout."""
 
 from argparse import ArgumentParser
+from bisect import bisect_right
 from collections import Counter
 from hashlib import sha256
 import json
@@ -9,65 +10,99 @@ from pathlib import Path
 from struct import pack, unpack_from
 
 from prepare_recomp import hunks
+from skyline_art import (DIRECTIONS, EDGE_BANKS, PALETTE, PICKUP_TILE, TILE,
+                         VOID_TILE, backdrop, banks, ramp, scenery)
 
 ROOT = Path(__file__).resolve().parents[1]
 STEM = "Floating_City_4"
-TILE = 64
-# Surface IDs in the race program's material table at $901bf8.
-BOOST, VOID, PICKUP, DECK, BRIDGE = 12, 19, 20, 21, 27
-START = (18, 58)
-# The west launch deck leads north into the switchbacks. The outer east
-# straight leads into the southern hairpins and a narrow final climb.
-TURNS = [
-    (18, 30), (34, 30), (34, 43), (47, 43), (47, 24), (76, 24),
-    (76, 39), (65, 39), (65, 52), (87, 52), (87, 70), (59, 70),
-    (59, 58), (47, 58), (47, 69), (34, 69), (34, 59), (27, 59),
-    (27, 73), (18, 73),
-]
-BRIDGES = [(71, 24, 4), (87, 62, 4), (69, 70, 5), (34, 64, 2)]
+START = (12.5, 56.5)
+# Surface IDs and their behaviour in the race program's material table.
+SHOULDER, BOOST, VOID, PICKUP, DECK = 2, 12, 19, 20, 21
+ROAD_HALF_WIDTH = 3.8
+PLATFORM_HALF_WIDTH = 5.35
+
+# The controls and end of each cubic are in tile units. A single point
+# continues the preceding tangent with a straight. Each sector starts
+# where the previous one ends, with matching approach and exit tangents.
+SECTORS = (
+    ("Launch Terminal", (
+        ((12.5, 37.5),),
+        ((12.5, 29.768), (18.768, 23.5), (26.5, 23.5)),
+        ((43.5, 23.5),),
+    )),
+    ("Switchyard", (
+        ((53.5, 23.5), (54.5, 34.5), (65.5, 34.5)),
+        ((76.5, 34.5), (79.5, 23.5), (90.5, 23.5)),
+    )),
+    ("Azure Causeway", (
+        ((103.5, 23.5),),
+        ((111.232, 23.5), (117.5, 29.768), (117.5, 37.5)),
+        ((117.5, 60.5),),
+        ((117.5, 67.68), (111.68, 73.5), (104.5, 73.5)),
+        ((87.5, 73.5),),
+    )),
+    ("Freight Loop", (
+        ((77.8, 73.5), (73.2, 68.2), (72.5, 60.5)),
+        ((72, 55), (66, 47.7), (59.5, 47.7)),
+        ((52, 47.7), (46.5, 53), (46.5, 60.5)),
+        ((46.5, 68.232), (40.232, 74.5), (32.5, 74.5)),
+    )),
+    ("Beacon Return", (
+        ((24.5, 74.5), (12.5, 73.5), (12.5, 63.5)),
+        (START,),
+    )),
+)
 
 
 def unit(x, z):
-    size = hypot(x, z)
-    return x / size, z / size
+    length = hypot(x, z)
+    return x / length, z / length
 
 
-def course_path():
-    points = [START]
-    for i, (x, z) in enumerate(TURNS):
-        before, after = TURNS[i - 1], TURNS[(i + 1) % len(TURNS)]
-        a = unit(before[0] - x, before[1] - z)
-        b = unit(after[0] - x, after[1] - z)
-        cut = 3.5 if i < 15 else 2.7
-        p = x + a[0] * cut, z + a[1] * cut
-        q = x + b[0] * cut, z + b[1] * cut
-        for step in range(13):
-            t = step / 12
-            s = 1 - t
-            points.append((s * s * p[0] + 2 * s * t * x + t * t * q[0],
-                           s * s * p[1] + 2 * s * t * z + t * t * q[1]))
-    points.append(START)
-    return points
+def interpolate(a, b, t):
+    return a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t
 
 
-def distance_to(point, a, b):
-    x, z = point
-    dx, dz = b[0] - a[0], b[1] - a[1]
-    t = min(1, max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz)))
-    return hypot(x - a[0] - dx * t, z - a[1] - dz * t)
+def curve(start, controls):
+    if len(controls) == 1:
+        yield controls[0]
+        return
+    a, b, end = controls
+    steps = 32
+    for step in range(1, steps + 1):
+        t = step / steps
+        ab = interpolate(interpolate(start, a, t), interpolate(a, b, t), t)
+        bc = interpolate(interpolate(a, b, t), interpolate(b, end, t), t)
+        yield interpolate(ab, bc, t)
 
 
-def samples(path, spacing):
-    distance = 0
-    next_sample = 0
-    for a, b in zip(path, path[1:]):
-        dx, dz = b[0] - a[0], b[1] - a[1]
-        length = hypot(dx, dz)
-        while next_sample < distance + length:
-            t = (next_sample - distance) / length
-            yield a[0] + dx * t, a[1] + dz * t, dx / length, dz / length
-            next_sample += spacing
-        distance += length
+class Course:
+    def __init__(self):
+        self.path = [START]
+        self.distances = [0.0]
+        self.sector_starts = [0.0]
+        for _, segments in SECTORS:
+            for controls in segments:
+                for point in curve(self.path[-1], controls):
+                    x, z = self.path[-1]
+                    self.distances.append(self.distances[-1] + hypot(point[0]-x, point[1]-z))
+                    self.path.append(point)
+            self.sector_starts.append(self.distances[-1])
+        self.length = self.distances[-1]
+
+    def at(self, distance):
+        distance %= self.length
+        i = bisect_right(self.distances, distance) - 1
+        a, b = self.path[i:i+2]
+        t = (distance - self.distances[i]) / (self.distances[i+1] - self.distances[i])
+        return *interpolate(a, b, t), *unit(b[0]-a[0], b[1]-a[1])
+
+    def sector(self, distance):
+        return bisect_right(self.sector_starts, distance) - 1
+
+    def sector_distance(self, sector, fraction):
+        a, b = self.sector_starts[sector:sector+2]
+        return a + (b-a)*fraction
 
 
 def chunks(blob):
@@ -87,215 +122,374 @@ def counted(records):
 
 
 def world(x, z):
-    return round(TILE * x), round(TILE * z)
+    return round(TILE*x), round(TILE*z)
 
 
-def route_records(path):
-    result = []
-    for x, z, vx, vz in samples(path, 2.45):
-        left = world(x - vz * .58, z + vx * .58)
-        right = world(x + vz * .58, z - vx * .58)
-        zw, xw = right[0] - left[0], right[1] - left[1]
-        # A negative expression is the passed side of this oriented gate.
-        assert xw * vx - zw * vz < 0
-        result.append(pack(">6hi", *left, *right, zw, xw, left[1] * zw - left[0] * xw))
-    return counted(result)
+def yaw(vx, vz):
+    return round(degrees(atan2(vx, -vz))*2) % 720
 
 
-def checkpoints(path):
-    gates, respawns, weapon_targets = [], [], []
-    points = list(samples(path, 3.4))
-    for x, z, vx, vz in points[1:] + points[:1]:
+def section_point(course, distance, lateral=0):
+    x, z, vx, vz = course.at(distance)
+    return x - vz*lateral, z + vx*lateral
+
+
+def route_records(course):
+    targets = []
+    count = round(course.length / 2.7)
+    for index in range(count):
+        distance = index * course.length / count
+        x, z, vx, vz = course.at(distance)
+        # Move the steering target down-course of the gate. Drivers start
+        # steering for the next corner while still approaching this gate.
+        first = world(*section_point(course, distance + 1.25, 0.85))
+        second = world(*section_point(course, distance + 1.25, -0.85))
+        z_weight = round(vz * 256) or 1
+        x_weight = round(-vx * 256)
+        ax, az = world(x, z)
+        assert x_weight*vx - z_weight*vz < 0
+        intercept = az*z_weight - ax*x_weight
+        targets.append(pack(">6hi", *first, *second, z_weight, x_weight, intercept))
+    return counted(targets)
+
+
+def checkpoints(course, tiles, surface):
+    gates, respawns, weapons = [], [], []
+    count = round(course.length / 4.5)
+    # The line at the grid is the last gate. The other gates follow at
+    # even intervals and span the entire drivable platform.
+    for index in range(1, count+1):
+        distance = index * course.length / count
+        x, z, vx, vz = course.at(distance)
         a, b = world(x, z)
-        yaw = round(degrees(atan2(vx, -vz)) * 2) % 720
-        reach = 142
+        span = round(TILE * (PLATFORM_HALF_WIDTH + 0.65) / max(abs(vx), abs(vz)))
         if abs(vx) > abs(vz):
-            high = vx > 0
-            endpoints = (a, b + reach, a, b - reach) if high else (a, b - reach, a, b + reach)
-            facing = -1 if high else 0
+            direction = 1 if vx > 0 else -1
+            ends = (a, b+direction*span, a, b-direction*span)
+            facing = -1 if vx > 0 else 0
         else:
-            high = vz > 0
-            endpoints = (a - reach, b, a + reach, b) if high else (a + reach, b, a - reach, b)
-            facing = 1 if high else 2
-        gates.append(pack(">8h", a, b, yaw, *endpoints, facing))
-        respawns.append(pack(">hh", *world(x - vx, z - vz)))
-        weapon_targets.append(pack(">hh", a, b))
-    return counted(gates), counted(respawns), counted(weapon_targets)
+            direction = 1 if vz > 0 else -1
+            ends = (a-direction*span, b, a+direction*span, b)
+            facing = 1 if vz > 0 else 2
+        sx, sz, svx, svz = course.at(distance - 1.35)
+        jx, jz = world(sx, sz)
+        tile = tiles[(jz // TILE)*128 + jx // TILE]
+        material = material_at(surface, jx, jz)
+        assert tile != VOID_TILE and material != VOID, (jx, jz)
+        gates.append(pack(">8h", a, b, yaw(svx, svz), *ends, facing))
+        respawns.append(pack(">hh", jx, jz))
+        weapons.append(pack(">hh", a, b))
+    return counted(gates), counted(respawns), counted(weapons)
 
 
-def terrain(path):
-    # Tile 44 carries the Floating City gradient index. Leave open sky
-    # between decks instead of covering the gaps with a solid texture.
-    tiles = bytearray([44] * (128 * 96))
-    # Surface coordinates are four times finer than the texture grid.
+def track_cells(course):
+    # Find the nearest point of the racing line to each tile centre. The
+    # local search covers the track platform and keeps remote bays distinct.
+    nearest = {}
+    count = round(course.length * 5)
+    for index in range(count):
+        distance = index * course.length / count
+        x, z, vx, vz = course.at(distance)
+        for row in range(int(z)-6, int(z)+7):
+            for col in range(int(x)-6, int(x)+7):
+                dx, dz = col+.5-x, row+.5-z
+                gap_sq = dx*dx + dz*dz
+                cell = col, row
+                if gap_sq > PLATFORM_HALF_WIDTH**2 or (cell in nearest and nearest[cell][0] <= gap_sq):
+                    continue
+                nearest[cell] = gap_sq, distance, vx, vz
+    return nearest
+
+
+# Aprons are clustered at landmarks. The edges of the race deck remain
+# lit through these areas, with a distinct texture on the service side.
+APRONS = [
+    (18, 44, 24, 58, 0),
+    (52, 36, 60, 42, 1),
+    (91, 28, 101, 33, 1),
+    (105, 49, 113, 57, 2),
+    (92, 64, 108, 69, 2),
+    (51, 53, 58, 64, 2),
+    (22, 64, 32, 70, 3),
+]
+
+# Parallel rows allow an inside or outside pass. The final boost in
+# each group leaves a clear braking approach to the following bend.
+BOOST_ROWS = (
+    (11, 47, 0, ((0, 0), (2, 0), (-1, 3), (1, 3))),
+    (33, 23, 1, ((0, -1), (0, 1), (3, -2), (3, 0))),
+    (94, 23, 1, ((0, -2), (0, 0), (0, 2))),
+    (117, 45, 2, ((-2, 0), (0, 0), (2, 0), (-1, 4), (1, 4))),
+    (100, 73, 3, ((0, -2), (0, 0), (0, 2), (-3, -1), (-3, 1))),
+)
+
+# Each set leaves at least one normal lane open for a clean racing line.
+PICKUP_ROWS = {
+    0: (.23, .51, .80, .96),
+    1: (.22, .55, .72, .96),
+    2: (.19, .39, .68, .83),
+    3: (.09, .31, .52, .73, .96),
+    4: (.26, .70),
+}
+
+
+def terrain(course):
+    tiles = bytearray([VOID_TILE] * (128 * 96))
     surface = bytearray([VOID] * (512 * 256))
-    road = set()
+    track = track_cells(course)
+    carriageway = {cell for cell, sample in track.items() if sample[0] < ROAD_HALF_WIDTH**2}
     pads = {}
 
     def place(x, z, tile, material):
-        assert 0 <= x < 128 and 16 <= z < 80
-        tiles[z * 128 + x] = tile
-        i = (z - 16) * 4 * 512 + x * 4
+        assert 0 <= x < 128 and 16 <= z < 80, (x, z)
+        tiles[z*128 + x] = tile
+        i = (z-16)*4*512 + x*4
         for row in range(4):
-            surface[i + row * 512:i + row * 512 + 4] = bytes([material]) * 4
+            surface[i+row*512:i+row*512+4] = bytes([material]) * 4
 
-    for z in range(20, 77):
-        for x in range(13, 93):
-            gap = min(distance_to((x + .5, z + .5), a, b) for a, b in zip(path, path[1:]))
-            if gap > (2.38 if z >= 57 and 22 < x < 39 else 3.12):
-                continue
-            road.add((x, z))
-            bridge = any(hypot(x + .5 - bx, z + .5 - bz) < radius for bx, bz, radius in BRIDGES)
-            tile = 30 if bridge else 60 + ((x * 13 + z * 7) % 4)
-            place(x, z, tile, BRIDGE if bridge else DECK)
-
-    # The edge stencil is independent of driving direction. A side lamp
-    # turns each deck edge into a continuous, readable ribbon at speed.
-    directions = ((0, -1), (1, 0), (0, 1), (-1, 0))
-    for x, z in road:
-        mask = sum(1 << i for i, (dx, dz) in enumerate(directions)
-                   if (x + dx, z + dz) not in road)
-        if mask:
-            place(x, z, 64 + mask - 1, DECK)
-
-    # The faster lines alternate side by section. Their run-offs are long
-    # enough to brake before the turn, and the narrow final climb has none.
-    boosts = [
-        (17, 46, 58), (18, 43, 58), (19, 40, 58), (18, 37, 58),
-        (52, 23, 20), (55, 24, 20), (60, 23, 20), (64, 24, 20),
-        (76, 31, 59), (75, 33, 59), (86, 58, 59), (87, 61, 59),
-        (86, 64, 59), (79, 69, 21), (75, 70, 21), (71, 69, 21),
-        (67, 70, 21), (18, 65, 58),
-    ]
-    for x, z, tile in boosts:
-        assert (x, z) in road
-        place(x, z, tile, BOOST)
-        pads[x, z] = "boost"
-    for n, (x, z, vx, vz) in enumerate(samples(path, 5.6)):
-        if n < 2:
+    for x, z in track:
+        gap_sq, distance, vx, vz = track[x, z]
+        sector = course.sector(distance)
+        if (x, z) not in carriageway:
+            mask = sum(1 << i for i, (dx, dz) in enumerate(DIRECTIONS)
+                       if (x+dx, z+dz) not in track)
+            place(x, z, 20 + mask, SHOULDER)
             continue
-        for side in ((-1, 1) if n % 4 == 2 else ((n % 2) * 2 - 1,)):
-            spot = int(x + vz * side * 1.12), int(z - vx * side * 1.12)
-            if spot in road and spot not in pads:
-                place(*spot, 40, PICKUP)
-                pads[spot] = "pickup"
-    for x in range(15, 21):
-        if (x, 58) in road:
-            place(x, 58, 42 + x % 2, DECK)
-    return tiles, surface, road, pads
+        edges = sum(1 << i for i, (dx, dz) in enumerate(DIRECTIONS)
+                    if (x+dx, z+dz) not in carriageway)
+        if edges:
+            place(x, z, EDGE_BANKS[sector] + edges - 1, DECK)
+        elif sector == 2 and 39 <= z <= 57:
+            place(x, z, 96 if gap_sq < .27 else 95, DECK)
+        elif gap_sq < .27 and max(abs(vx), abs(vz)) > .995 and (x+z) % 2 == 0:
+            guide = 5 + (abs(vx) > abs(vz))
+            place(x, z, guide, DECK)
+        else:
+            place(x, z, sector, DECK)
+
+    for x0, z0, x1, z1, style in APRONS:
+        for z in range(z0, z1):
+            for x in range(x0, x1):
+                if (x, z) not in track:
+                    place(x, z, 36+style, SHOULDER)
+
+    for x, z, direction, offsets in BOOST_ROWS:
+        for dx, dz in offsets:
+            cell = x+dx, z+dz
+            assert track[cell][0] < ROAD_HALF_WIDTH**2, cell
+            place(*cell, 12 + direction, BOOST)
+            pads[cell] = "boost"
+
+    for sector, rows in PICKUP_ROWS.items():
+        for index, fraction in enumerate(rows):
+            distance = course.sector_distance(sector, fraction)
+            offsets = (-2.3, 0.2, 2.35) if index % 2 else (-1.3, 1.35)
+            for lateral in offsets:
+                x, z = section_point(course, distance, lateral)
+                cell = int(x), int(z)
+                if cell not in pads:
+                    assert track[cell][0] < ROAD_HALF_WIDTH**2, cell
+                    place(*cell, PICKUP_TILE, PICKUP)
+                    pads[cell] = "pickup"
+
+    grid_x, grid_z = map(int, START)
+    for offset in range(-4, 5):
+        place(grid_x + offset, grid_z, 9, DECK)
+    for i, z in enumerate(range(grid_z+2, grid_z+10)):
+        place(grid_x - i%2, z, 10 + i%2, DECK)
+    # Board pairs and bar markings give a braking reference before the
+    # westbound turn into the freight loop and the southbound causeway turn.
+    for base_x, base_z, direction in ((117, 55, 2), (92, 73, 3), (12, 41, 0)):
+        vx, vz = DIRECTIONS[direction]
+        for step in range(3):
+            for side in (-1, 1):
+                cell = base_x + vx*step*2 - vz*side*3, base_z + vz*step*2 + vx*side*3
+                if cell in track and cell not in pads:
+                    place(*cell, 42 + 4*step + direction, DECK)
+            cell = base_x + vx*step*2, base_z + vz*step*2
+            if cell in track and cell not in pads:
+                place(*cell, 16 + direction, DECK)
+    return tiles, surface, track, pads
 
 
-def deck_bank():
-    """Original magenta composite panels and illuminated white edge lamps."""
-    bank = bytearray(0x14000)
-    for tile in range(20):
-        edges = 0 if tile < 4 or tile == 19 else tile - 3
-        for z in range(64):
-            for x in range(64):
-                grain = (x * 29 ^ z * 43 ^ tile * 11 ^ (x * z)) & 31
-                ink = 138 + (grain > 18) + (grain > 28)
-                if x in (0, 63) or z in (0, 63):
-                    ink = 135
-                elif min(x, z, 63-x, 63-z) == 1:
-                    ink = 141
-                if x in (4, 59) and z in (4, 59):
-                    ink = 148
-                for bit, distance, along in ((1,z,x),(2,63-x,z),(4,63-z,x),(8,x,z)):
-                    if not edges & bit or distance >= 10:
-                        continue
-                    if distance < 2:
-                        ink = 132
-                    elif distance < 5:
-                        ink = 146
-                    elif along % 16 in (6, 7, 8, 9) and distance < 8:
-                        ink = 157
-                    elif distance < 8:
-                        ink = 134
-                    else:
-                        ink = 145
-                offset = (tile // 4) * 0x4000 + tile % 4 + z * 256 + x * 4
-                bank[offset] = ink
-    return bytes(bank)
+def barriers(course):
+    records = []
+    # Catch missed braking on the outside of the fastest bends. The
+    # bridge itself keeps its open sides and its illuminated drop edge.
+    for sector, start, end, side in (
+        (0, .27, .76, -1),
+        (2, .14, .37, -1),
+        (2, .63, .86, -1),
+        (3, .04, .26, -1),
+        (4, .12, .61, -1),
+    ):
+        first = course.sector_distance(sector, start)
+        last = course.sector_distance(sector, end)
+        steps = round((last-first)/1.65)
+        points = [world(*section_point(course, first + (last-first)*i/steps, side*4.62))
+                  for i in range(steps+1)]
+        for (ax, az), (bx, bz) in zip(points, points[1:]):
+            dx, dz = unit(bx-ax, bz-az)
+            records.append(pack(">8h", ax, az, bx, bz, yaw(dz*side, -dx*side),
+                                max(ax,bx), max(az,bz), 0))
+    assert len(records) < 255
+    return pack(">3H", len(records), 0, 0) + b"".join(records)
 
 
-def layout(road, pads):
-    # 160 x 160, plane-major per row. The menu's layout palette is shared.
+def landmarks(course, tiles):
+    # Keep large props in service areas and smaller beacons on the
+    # shoulders. The decoration prototypes are scenery-only.
+    placements = [
+        (1, 16.5, 55.7), (1, 8.5, 55.7),
+        (6, 21, 50), (6, 22.5, 55), (6, 21, 45),
+        (3, 56, 39.75), (3, 59, 39.4),
+        (6, 94, 30.5), (6, 99, 30.5),
+        (3, 107.5, 50.5), (4, 110, 54.5),
+        (4, 98, 66.5), (4, 102, 66.5), (4, 105.75, 66.5),
+        (4, 52.5, 56.25), (4, 54.5, 61),
+        (3, 29.5, 67.25), (4, 24, 67.5),
+    ]
+    for sector, fractions in (
+        (0, (.06, .20, .36, .62, .86, .97)),
+        (1, (.18, .35, .51, .67, .86)),
+        (2, (.08, .2, .32, .43, .5, .56, .65, .75, .86, .96)),
+        (3, (.14, .26, .43, .6, .83, .93)),
+        (4, (.12, .31, .56, .85)),
+    ):
+        for i, fraction in enumerate(fractions):
+            distance = course.sector_distance(sector, fraction)
+            side = -1 if i % 2 else 1
+            placements.append((2, *section_point(course, distance, side*4.85)))
+    for x, z in ((121, 54), (113, 54), (92, 77), (88, 69), (8, 41), (17, 39)):
+        placements.append((5, x+.5, z+.5))
+    records = []
+    for kind, x, z in placements:
+        assert tiles[int(z)*128+int(x)] != VOID_TILE, (kind, x, z)
+        records.append(pack(">8h", 0, *world(x, z), 0, 0, kind, 0, 0))
+    return counted(records)
+
+
+def layout(tiles, surface, track, pads):
+    # The picker uses 160 x 160 indices, stored as planes within each row.
     flat = bytearray([74] * (160 * 160))
-    def mark(x, z, colour):
-        x, z = 2*x - 23, 2*z - 15
-        assert 0 <= x < 159 and 0 <= z < 159
-        i = z * 160 + x
-        flat[i:i+2] = flat[i+160:i+162] = bytes([colour]) * 2
-    for (x, z) in road:
-        mark(x, z, 81)
-    for (x, z), kind in pads.items():
-        mark(x, z, 246 if kind == "boost" else 79)
-    for x in range(15, 21):
-        mark(x, 58, 76)
+    scale = 1.28
+    for y in range(160):
+        for x in range(160):
+            u, v = int(x / scale + 1), int((y-40) / scale + 16)
+            if not (0 <= u < 128 and 16 <= v < 80):
+                continue
+            cell = u, v
+            tile = tiles[v*128 + u]
+            if cell in pads:
+                colour = 246 if pads[cell] == "boost" else 79
+            elif tile == 9:
+                colour = 76
+            elif cell in track:
+                colour = 81 if material_at(surface, u*TILE, v*TILE) == DECK else 80
+            elif tile != VOID_TILE:
+                colour = 75
+            else:
+                continue
+            flat[y*160 + x] = colour
     raw = bytearray()
     for row in range(160):
         for bit in range(8):
             for col in range(0, 160, 8):
                 i = row * 160 + col
-                raw.append(sum(((flat[i + n] >> bit) & 1) << (7 - n) for n in range(8)))
+                raw.append(sum(((flat[i+n] >> bit) & 1) << (7-n) for n in range(8)))
     return bytes(raw), bytes(flat)
 
 
-def build(data):
-    table_address = 0x901bf8
+def material_at(surface, x, z):
+    return surface[(z // 16 - 64)*512 + x // 16]
+
+
+def check_surfaces(tiles, surface, pads):
+    pad_materials = {"boost": BOOST, "pickup": PICKUP}
+    for z in range(16, 80):
+        for x in range(128):
+            tile = tiles[z*128+x]
+            pad = pads.get((x, z))
+            expected = VOID if tile == VOID_TILE else pad_materials.get(pad)
+            allowed = (DECK, SHOULDER) if expected is None else (expected,)
+            for dz in range(0, TILE, 16):
+                for dx in range(0, TILE, 16):
+                    if material_at(surface, x*TILE+dx, z*TILE+dz) not in allowed:
+                        raise ValueError(f"Tile and surface disagree at {x}, {z}")
+
+
+def check_materials(data):
+    address = 0x901bf8
     base, program = next((base, content) for base, content in hunks(data / "Race.xtrp")
-                         if base <= table_address < base + len(content))
-    for material, effect in [(BOOST, 1), (VOID, 9), (PICKUP, 3), (DECK, 6), (BRIDGE, 0)]:
-        actual, = unpack_from(">H", program, table_address - base + material * 8 + 4)
+                         if base <= address < base + len(content))
+    for material, effect in [(SHOULDER, 0), (BOOST, 1), (VOID, 9), (PICKUP, 3), (DECK, 6)]:
+        actual, = unpack_from(">H", program, address - base + material * 8 + 4)
         if actual != effect:
             raise ValueError(f"Surface material {material} has effect {actual}, expected {effect}")
-    path = course_path()
-    tiles, surface, road, pads = terrain(path)
+
+
+def build(data):
+    check_materials(data)
+    course = Course()
+    tiles, surface, track, pads = terrain(course)
+    check_surfaces(tiles, surface, pads)
+    check, jump, weapons = checkpoints(course, tiles, surface)
+    objects = landmarks(course, tiles)
+    starting_x, starting_z = world(START[0], START[1]+2)
+    start = pack(">IIH", starting_x << 17, starting_z << 17, 0)
+    cameras = counted([pack(">hh", *world(*section_point(course, n, 4.5)))
+                       for n in range(12, int(course.length), 16)])
+    raw, flat = layout(tiles, surface, track, pads)
+
     mission = list(chunks((data / "assets/Tracks/Floating_City_3.Trk").read_bytes()))
-    banks = bytearray(next(payload for tag, _, payload in mission if tag == b"TILE"))
-    banks[3*32:4*32] = b"Skyline_Deck.Chk".ljust(32, b"\0")
-    header = bytearray(mission[0][2])
-    title = b"SKYLINE GAUNTLET"
-    header[0x22:0x4a] = title.ljust(40, b"\0")
-    header[0x20:0x22] = pack(">H", 44)
-    start_x, start_z = world(18.5, 60)
-    start = pack(">IIH", start_x << 17, start_z << 17, 0)
+    template = {tag: payload for tag, _, payload in mission}
+    header = bytearray(template[b"XHDR"])
     header[0x14:0x1e] = start
-    check, jump, weapon = checkpoints(path)
-    # Sightline cameras sit on outlying platforms or in the median.
-    cams = counted([pack(">hh", *world(x, z)) for x, z in
-                    [(12,58), (25,43), (40,27), (58,29), (81,30), (71,46),
-                     (90,57), (79,67), (62,63), (51,74), (40,62), (23,70)]])
-    # Props stand on outside deck tiles and leave the racing line clear.
-    objects = []
-    edges = {cell for cell in road - pads.keys() if any(
-        (cell[0]+dx, cell[1]+dz) not in road for dx,dz in ((1,0),(-1,0),(0,1),(0,-1))
-    )}
-    for x, z in [(15,58), (21,58), (15,36), (21,36), (45,40), (49,39),
-                 (69,21), (69,27), (73,34), (79,34), (84,57), (90,57),
-                 (83,68), (83,73), (58,66), (62,66), (29,64), (24,68)]:
-        edge = min(edges, key=lambda cell: ((cell[0]-x)**2+(cell[1]-z)**2, cell))
-        edges.remove(edge)
-        objects.append(pack(">8h", 0, *world(edge[0]+.5, edge[1]+.5), 0, 0, 3, 0, 0))
+    header[0x1e:0x22] = pack(">HH", 0, VOID_TILE)
+    header[0x22:0x4a] = b"SKYLINE GAUNTLET".ljust(40, b"\0")
+    palette = bytearray(template[b"CMAP"])
+    for i, rgb in enumerate(PALETTE, 128):
+        palette[i*4:i*4+4] = pack(">I", rgb)
+
+    art = {
+        "assets/Layouts/" + STEM + ".raw": raw,
+        "art/layouts/" + STEM + ".raw.idx": flat,
+        "assets/Backgrounds/Skyline_City.bck": backdrop(),
+    }
+    tile_files = ("Skyline_Deck.Chk", "Skyline_Edges.Chk", "Skyline_Signs.Chk",
+                  "Skyline_Runway.Chk", "Skyline_Bridge.Chk", "Skyline_Cargo.Chk",
+                  "Skyline_Return.Chk")
+    for filename, contents in zip(tile_files, banks()):
+        art["assets/Tiles/" + filename] = contents
+    models = scenery()
+    for filename, contents in models.items():
+        art["assets/Objects/" + filename] = contents
+    prototypes = bytearray(6 * 36)
+    for index in range(len(models)):
+        offset = index*36
+        prototypes[offset+0x18:offset+0x22] = pack(">HII", 3, index+1, 0)
     replacements = {
         b"XHDR": header, b"TRAK": tiles, b"SURF": surface, b"PATH": check,
-        b"JUMP": jump, b"WEPN": weapon, b"ROUT": route_records(path),
-        b"BNDS": bytes(6), b"OBJS": counted(objects), b"CAMS": cams, b"KART": start * 8,
-        b"TILE": banks,
+        b"JUMP": jump, b"WEPN": weapons, b"ROUT": route_records(course),
+        b"BNDS": barriers(course), b"OBJS": objects, b"CAMS": cameras, b"KART": start * 8,
+        b"TILE": b"".join(name.encode().ljust(32, b"\0") for name in tile_files).ljust(224, b"\0"),
+        b"OBJN": b"".join(name.encode().ljust(32, b"\0") for name in models),
+        b"OBJX": bytes(192), b"PROT": prototypes,
+        b"BNAM": b"Skyline_City.bck".ljust(32, b"\0"),
+        b"CMAP": palette, b"HORZ": ramp(0xE1A9AD, 0x527397, 62),
+        b"GRND": ramp(0x213B59, 0x236881, 178),
     }
-    body = b"XTRK"
+    body = bytearray(b"XTRK")
     for tag, size, original in mission:
-        current = replacements.get(tag, original)
-        body += pack(">4sI", tag, len(current) if tag in replacements and tag != b"TILE" else size) + current
-    track = b"FORM" + pack(">I", len(body)) + body
-    raw, flat = layout(road, pads)
-    length = round(sum(hypot(b[0]-a[0], b[1]-a[1]) for a,b in zip(path,path[1:])) * TILE)
+        payload = replacements.get(tag, original)
+        body.extend(pack(">4sI", tag, size if tag == b"TILE" else len(payload)))
+        body.extend(payload)
+    art["assets/Tracks/" + STEM + ".Trk"] = b"FORM" + pack(">I", len(body)) + body
     counts = Counter(pads.values())
-    print(f"Skyline Gauntlet: {length:,} course units, {len(TURNS)} bends, "
-          f"{counts['boost']} boost pads, {counts['pickup']} pickup tiles, {len(check[2:])//16} checkpoints.")
-    return {f"assets/Tracks/{STEM}.Trk": track, "assets/Tiles/Skyline_Deck.Chk": deck_bank(),
-            f"assets/Layouts/{STEM}.raw": raw,
-            f"art/layouts/{STEM}.raw.idx": flat}
+    print(f"Skyline Gauntlet: {round(course.length*TILE):,} units, {len(SECTORS)} sectors, "
+          f"{counts['boost']} boost tiles, {counts['pickup']} pickup tiles, "
+          f"{(len(objects)-2)//16} props, {(len(check)-2)//16} checkpoints.")
+    return art
 
 
 def main():
@@ -303,22 +497,17 @@ def main():
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     authored = build(ROOT / "data")
-    for member, content in authored.items():
-        path = ROOT / "data" / member
-        if args.check:
-            if path.read_bytes() != content:
-                raise ValueError(f"Authored track differs from {member}")
-        else:
-            path.write_bytes(content)
     receipt = ROOT / "recomp/assets.json"
     bundle = json.loads(receipt.read_bytes())
     for member, content in authored.items():
         name = "data/" + member
+        path = ROOT / name
         digest = sha256(content).hexdigest()
         if args.check:
-            if bundle["files"].get(name) != digest:
-                raise ValueError(f"Bundle receipt differs from {name}")
+            if path.read_bytes() != content or bundle["files"].get(name) != digest:
+                raise ValueError(f"Authored track data differs from {member}")
         else:
+            path.write_bytes(content)
             bundle["files"][name] = digest
     if not args.check:
         receipt.write_bytes((json.dumps(bundle, indent=2, sort_keys=True) + "\n").encode())
