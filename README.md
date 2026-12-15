@@ -68,6 +68,9 @@ or localhost and can fail on networks that require a TURN relay.
 
 ## Desktop build
 
+For classic AmigaOS, see [the Amiga RTG build](README-AMIGA.md) for native
+high-resolution races, setup and cross-build instructions.
+
 Use Python 3.11 or newer, CMake 3.20 or newer, Ninja, a C11 compiler,
 and an installed SDL3 development package (3.2 or newer) for the build script.
 On Windows, the script can use MinGW with the matching SDL3 SDK. For example:

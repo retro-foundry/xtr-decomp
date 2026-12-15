@@ -1,0 +1,43 @@
+name: Amiga RTG
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  amiga-rtg:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        cpu: ["68020", "68060"]
+    env:
+      XTR_AMIGA_CPU: ${{ matrix.cpu }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the Amiga compiler
+        run: |
+          version=16.2-rc28
+          archive="m68k-amigaos-gcc-${version}-x86_64-linux.tar.xz"
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 \
+            "https://github.com/AmigaPorts/m68k-amigaos-gcc/releases/download/v${version}/${archive}" -o "$archive"
+          echo "2aebb27d4f31ce25b6cbbc2dd82a1184b69898cfa18ea1bce807bd7e352003ea  $archive" | sha256sum -c -
+          tar xf "$archive"
+          echo "$RUNNER_TEMP/m68k-amigaos-gcc-16.2/bin" >> "$GITHUB_PATH"
+      - name: Build and package XTR
+        run: |
+          cmake -S . -B build/amiga -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/amiga-m68k.cmake -DXTR_AMIGA_CPU="$XTR_AMIGA_CPU"
+          cmake --build build/amiga --target xtr_amiga_package
+          cd build/amiga/package
+          test "$(od -An -tx1 -N4 XTR-RTG/XTR-RTG | tr -d '[:space:]')" = 000003f3
+          cmake -E tar cf "XTR-RTG-${XTR_AMIGA_CPU}.zip" --format=zip -- XTR-RTG
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XTR-RTG-${{ matrix.cpu }}
+          path: build/amiga/package/XTR-RTG-${{ matrix.cpu }}.zip
+          if-no-files-found: error

@@ -1,6 +1,8 @@
 #ifndef XTR_TRACKER_H
 #define XTR_TRACKER_H
 
+#include "pcm_rate.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -9,7 +11,7 @@
 extern "C" {
 #endif
 
-enum { XTR_MUSIC_RATE = 48000, XTR_MUSIC_VOICES = 4 };
+enum { XTR_MUSIC_RATE = XTR_PCM_RATE, XTR_MUSIC_VOICES = 4 };
 
 typedef struct {
     size_t offset;

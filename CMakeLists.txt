@@ -13,6 +13,7 @@ else()
   set(XTR_SDL_DEFAULT ON)
 endif()
 option(XTR_WITH_SDL "Build the standalone SDL windows" ${XTR_SDL_DEFAULT})
+option(XTR_WITH_AMIGA_RTG "Build a classic AmigaOS executable for Picasso96" OFF)
 option(XTR_BUILD_TESTS "Build unit tests for the lifted XTR C code" OFF)
 option(XTR_WITH_REPLAY "Include the C++ replay and controller diagnostics in xtr_frontend" ${XTR_BUILD_TESTS})
 set(XTR_TOOL_SUPPORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/support")
@@ -59,6 +60,27 @@ add_library(xtr_menu_rules STATIC src/track_picker.c src/cup_grid.c src/cup_flow
 target_compile_features(xtr_menu_rules PUBLIC c_std_11)
 target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(xtr_menu_rules PRIVATE xtr_storage)
+
+if(XTR_WITH_AMIGA_RTG)
+  add_executable(xtr_amiga src/amiga_main.c src/amiga_audio.c src/game_runtime.c
+      src/game_report.c src/frontend_live.c src/race_live.c)
+  target_link_libraries(xtr_amiga PRIVATE xtr_menu_rules xtr_race_rules xtr_storage)
+  set_target_properties(xtr_amiga PROPERTIES OUTPUT_NAME "XTR-RTG" SUFFIX "")
+  add_custom_target(xtr_amiga_package
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/package/XTR-RTG"
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:xtr_amiga>" "${CMAKE_BINARY_DIR}/package/XTR-RTG/"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/README-AMIGA.md" "${CMAKE_BINARY_DIR}/package/XTR-RTG/"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/package/XTR-RTG/data"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/data/FrontEnd.xtrp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/Race.xtrp" "${CMAKE_BINARY_DIR}/package/XTR-RTG/data/"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/art" "${CMAKE_BINARY_DIR}/package/XTR-RTG/data/art"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/assets" "${CMAKE_BINARY_DIR}/package/XTR-RTG/data/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/packed" "${CMAKE_BINARY_DIR}/package/XTR-RTG/data/packed"
+    DEPENDS xtr_amiga VERBATIM)
+endif()
 
 if(EMSCRIPTEN)
   add_executable(xtr_web_game src/web_game.c src/game_runtime.c src/game_report.c

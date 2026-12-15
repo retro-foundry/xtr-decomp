@@ -22,6 +22,7 @@ static _Noreturn void fail(XtrGame *g, XtrGameErrorKind kind, const char *reason
                     f->pc, g->last_entry, xtr_storage_peek32(&g->storage, f->a[7]), f->a[0], f->d[0]);
     }
     longjmp(g->unwind, 1);
+    abort();  /* clib2's declaration does not annotate longjmp as noreturn. */
 }
 
 static void fatal(void *ctx, const char *reason, uint32_t address)
@@ -433,15 +434,20 @@ bool xtr_game_compose_frame(XtrGame *g, uint32_t *screen, size_t capacity)
 
 bool xtr_game_compose_pitched(XtrGame *g, uint32_t *screen, unsigned pitch, size_t capacity)
 {
+    return xtr_game_compose_format(g, screen, pitch, capacity, XTR_PIXEL_ARGB);
+}
+
+bool xtr_game_compose_format(XtrGame *g, uint32_t *screen, unsigned pitch, size_t capacity, XtrPixelFormat format)
+{
     const unsigned width = xtr_game_frame_width(g);
     if (g->error.kind || pitch < width || pitch > XTR_RACE_MAX_COLUMNS ||
         capacity < (size_t)pitch * xtr_game_frame_height(g) ||
-        (pitch != width && (!g->racing || !g->renderer.canvas.pixels))) return false;
+        ((pitch != width || format != XTR_PIXEL_ARGB) && (!g->racing || !g->renderer.canvas.pixels))) return false;
     if (setjmp(g->unwind)) return false;
     if (!g->racing) xtr_frontend_live_compose(&g->front, screen);
     else {
         const XtrRacePresentResult result = g->renderer.canvas.pixels ?
-            xtr_race_present_draw_pitched(&g->storage, &g->race_art, g->renderer.canvas, g->palette, screen, pitch) :
+            xtr_race_present_draw_format(&g->storage, &g->race_art, g->renderer.canvas, g->palette, screen, pitch, format) :
             xtr_race_present_draw(&g->storage, &g->race_art, g->indices, g->indexed_bytes, g->palette, screen);
         require_present(g, result);
     }

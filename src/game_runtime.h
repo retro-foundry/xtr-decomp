@@ -76,6 +76,7 @@ unsigned xtr_game_frame_width(const XtrGame *);
 unsigned xtr_game_frame_height(const XtrGame *);
 bool xtr_game_compose_frame(XtrGame *, uint32_t *screen, size_t capacity);
 bool xtr_game_compose_pitched(XtrGame *, uint32_t *screen, unsigned pitch, size_t capacity);
+bool xtr_game_compose_format(XtrGame *, uint32_t *screen, unsigned pitch, size_t capacity, XtrPixelFormat);
 bool xtr_game_prepare_motion(XtrGame *, unsigned fraction);
 bool xtr_game_shutdown(XtrGame *);
 bool xtr_game_paused(const XtrGame *);

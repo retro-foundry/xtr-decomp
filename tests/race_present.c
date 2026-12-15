@@ -214,6 +214,21 @@ static void high_resolution_ui(XtrNativeStorage *s)
         CHECK(!memcmp(rgb + y * rgb_pitch, frame + y * pitch, pitch * sizeof *rgb));
         CHECK(rgb[y * rgb_pitch + pitch] == 0xa5a5a5a5u);
     }
+    const XtrPixelFormat formats[] = {XTR_PIXEL_RGBA, XTR_PIXEL_BGRA};
+    for (unsigned i = 0; i < sizeof formats / sizeof formats[0]; ++i) {
+        CHECK(!xtr_race_present_draw_format(s, &art, padded, palette, rgb, rgb_pitch, formats[i]).error);
+        for (unsigned y = 0; y < rows; ++y) {
+            for (unsigned x = 0; x < pitch; ++x) {
+                const uint32_t argb = frame[y * pitch + x];
+                const unsigned r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
+                const unsigned a = argb >> 24;
+                const uint32_t converted = ((formats[i] == XTR_PIXEL_RGBA ? r : b) << 24) |
+                    (g << 16) | ((formats[i] == XTR_PIXEL_RGBA ? b : r) << 8) | a;
+                CHECK(rgb[y * rgb_pitch + x] == converted);
+            }
+            CHECK(rgb[y * rgb_pitch + pitch] == 0xa5a5a5a5u);
+        }
+    }
     xtr_frame_free(rgb);
     xtr_frame_free(indexed);
 }

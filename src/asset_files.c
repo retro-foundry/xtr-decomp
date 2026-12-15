@@ -191,7 +191,38 @@ static XtrFileStatus visit_directory(const char *path, Visit visit, void *contex
 
 static FILE *open_file(const char *path, bool write) { return fopen(path, write ? "wb" : "rb"); }
 static bool make_directory(const char *path) { return mkdir(path, 0777) == 0; }
+#ifdef __amigaos__
+static bool replace_file(const char *from, const char *to)
+{
+    /* AmigaDOS Rename cannot replace an existing name. Preserve the last
+       complete file across both renames, including a reset between them. */
+    char *backup = combine(to, "", ".bak", 4);
+    if (!backup) return false;
+    FileInfo info;
+    const XtrFileStatus target = path_info(to, &info);
+    if (target == XTR_FILE_OK && info.kind == FILE_REGULAR) {
+        const XtrFileStatus previous = path_info(backup, &info);
+        if ((previous == XTR_FILE_OK && (info.kind != FILE_REGULAR || remove(backup) != 0)) ||
+            (previous != XTR_FILE_OK && previous != XTR_FILE_ABSENT) || rename(to, backup) != 0) {
+            free(backup);
+            return false;
+        }
+    } else if (target != XTR_FILE_ABSENT) {
+        free(backup);
+        return false;
+    }
+    const bool saved = rename(from, to) == 0;
+    if (saved) {
+        if (path_info(backup, &info) == XTR_FILE_OK && info.kind == FILE_REGULAR) remove(backup);
+    } else if (target == XTR_FILE_OK) {
+        rename(backup, to);
+    }
+    free(backup);
+    return saved;
+}
+#else
 static bool replace_file(const char *from, const char *to) { return rename(from, to) == 0; }
+#endif
 #endif
 
 static bool valid_relative(const char *name)
@@ -304,6 +335,13 @@ static char *exact_save(const XtrAssetRoots *roots, const char *name, size_t siz
     char *path = join(roots->save, name, strlen(name));
     if (!path) { *status = XTR_FILE_NO_MEMORY; return NULL; }
     if (path_info(path, info) == XTR_FILE_OK && info->kind == FILE_REGULAR && info->size == size) return path;
+#ifdef __amigaos__
+    char *backup = combine(path, "", ".bak", 4);
+    free(path);
+    path = backup;
+    if (!path) { *status = XTR_FILE_NO_MEMORY; return NULL; }
+    if (path_info(path, info) == XTR_FILE_OK && info->kind == FILE_REGULAR && info->size == size) return path;
+#endif
     free(path);
     return NULL;
 }

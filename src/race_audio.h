@@ -2,13 +2,14 @@
 #define XTR_RACE_AUDIO_H
 
 #include "native_storage.h"
+#include "pcm_rate.h"
 #include "race_sfx.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-enum { XTR_RACE_PCM_RATE = 48000, XTR_RACE_PCM_SAMPLES = (XTR_RACE_PCM_RATE / 50) * 2 };
+enum { XTR_RACE_PCM_RATE = XTR_PCM_RATE, XTR_RACE_PCM_SAMPLES = (XTR_RACE_PCM_RATE / 50) * 2 };
 
 typedef struct {
     uint8_t *sample;
