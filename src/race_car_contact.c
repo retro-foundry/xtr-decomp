@@ -13,11 +13,10 @@ static int32_t compare_word(uint16_t a, uint16_t b)
     return (int32_t)(a ^ 0x8000u) - (int32_t)(b ^ 0x8000u);
 }
 
-static uint16_t half_grid_delta(uint32_t a, uint32_t b)
+static uint32_t position_gap(uint32_t a, uint32_t b)
 {
     const uint32_t delta = a - b;
-    const uint32_t magnitude = delta & UINT32_C(0x80000000) ? 0u - delta : delta;
-    return (uint16_t)(magnitude >> 17);
+    return delta & UINT32_C(0x80000000) ? 0u - delta : delta;
 }
 
 /* Original vehicle footprint test at $913cf6. The bounding box and
@@ -26,12 +25,18 @@ XtrCarContact xtr_car_contact(XtrRacePosition proposed, XtrRacePosition other,
                               uint16_t half_width, uint16_t other_width)
 {
     const uint16_t combined = (uint16_t)(half_width + (other_width >> 1));
-    const uint16_t x = half_grid_delta(other.x, proposed.x);
-    if (compare_word(x, combined) >= 0)
+    if (combined & 0x8000u)
         return (XtrCarContact){0};
-    const uint16_t z = half_grid_delta(other.z, proposed.z);
-    if (compare_word(z, combined) >= 0)
+    /* Shift the bound instead of each gap so rejected peers do not
+       need to convert their coordinates to the half grid. */
+    const uint32_t bound = (uint32_t)combined << 17;
+    const uint32_t dx = position_gap(other.x, proposed.x);
+    if (dx >= bound)
         return (XtrCarContact){0};
+    const uint32_t dz = position_gap(other.z, proposed.z);
+    if (dz >= bound)
+        return (XtrCarContact){0};
+    const uint16_t x = (uint16_t)(dx >> 17), z = (uint16_t)(dz >> 17);
     const uint32_t x_squared = (uint32_t)x * x;
     const uint32_t z_squared = (uint32_t)z * z;
     const uint32_t distance = x_squared + z_squared;

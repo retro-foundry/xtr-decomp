@@ -249,8 +249,10 @@ static void test_peer(XtrEffectMemory m, XtrCallbackState *f, XtrVehicleContactS
     const uint32_t car = f->a[4], peer = f->a[1];
     f->pc = XTR_PEER_NEXT;
     if (car == peer) return;
-    const XtrCarContact hit = xtr_car_contact((XtrRacePosition){f->d[0], f->d[1]}, position(m, peer),
-                                             (uint16_t)f->d[4], xtr_ram_read16(m, peer + 0x7c));
+    const uint8_t *record = xtr_ram_span(m, peer + 0x6c, 0x12);
+    const XtrRacePosition peer_position = {xtr_read_be32(record), xtr_read_be32(record + 4)};
+    const XtrCarContact hit = xtr_car_contact((XtrRacePosition){f->d[0], f->d[1]}, peer_position,
+                                             (uint16_t)f->d[4], xtr_read_be16(record + 0x10));
     if (!hit.overlap) return;
     f->d[5] = hit.distance_squared;
     f->d[2] = hit.z_squared;
@@ -269,6 +271,33 @@ static void test_peer(XtrEffectMemory m, XtrCallbackState *f, XtrVehicleContactS
     case XTR_CARS_OTHER_DESCENDING: f->pc = XTR_PEER_FALLING; break;
     case XTR_CARS_OTHER_RISING: f->pc = XTR_PEER_RISING; break;
     }
+}
+
+static void next_peer(XtrCallbackState *f)
+{
+    const XtrCarPeer next = xtr_next_car_peer(f->a[1], (uint16_t)f->d[7]);
+    f->a[1] = next.car;
+    low_word(&f->d[7], next.counter);
+    f->pc = next.has_peer ? XTR_PEER_TEST : PEER_LIST_COMPLETE;
+}
+
+void xtr_vehicle_scan_peers(const XtrVehicleContact *v)
+{
+    XtrCallbackState *const f = v->frame;
+    do {
+        test_peer(v->memory, f, v->trace);
+        if (f->pc != XTR_PEER_NEXT) return;
+        next_peer(f);
+    } while (f->pc == XTR_PEER_TEST);
+}
+
+void xtr_vehicle_scan_walls(const XtrVehicleContact *v)
+{
+    XtrCallbackState *const f = v->frame;
+    do {
+        next_wall(v->memory, f);
+        if (f->pc == XTR_WALL_TEST) test_wall(v->memory, f, v->trace);
+    } while (f->pc == XTR_WALL_NEXT);
 }
 
 static void airborne_hit(XtrEffectMemory m, XtrCallbackState *f, XtrVehicleContactStats *trace,
@@ -403,13 +432,7 @@ void xtr_vehicle_contact_step(const XtrVehicleContact *v)
     case XTR_WALL_HIT: respond_to_wall(v); break;
     case XTR_WALL_END: finish_sweep(m, f); break;
     case XTR_PEER_TEST: test_peer(m, f, v->trace); break;
-    case XTR_PEER_NEXT: {
-        const XtrCarPeer next = xtr_next_car_peer(f->a[1], (uint16_t)f->d[7]);
-        f->a[1] = next.car;
-        low_word(&f->d[7], next.counter);
-        f->pc = next.has_peer ? XTR_PEER_TEST : PEER_LIST_COMPLETE;
-        break;
-    }
+    case XTR_PEER_NEXT: next_peer(f); break;
     case XTR_PEER_RISING: airborne_hit(m, f, v->trace, false, false); break;
     case XTR_PEER_FALLING: airborne_hit(m, f, v->trace, false, true); break;
     case XTR_PEER_HIGHER: test_higher_peer(m, f, v->trace); break;

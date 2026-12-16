@@ -212,7 +212,9 @@ XtrRaceDispatchResult xtr_race_dispatch(const XtrRaceDispatch *r)
     case XTR_PEER_RISING: case XTR_PEER_FALLING: case XTR_PEER_HIGHER:
     case XTR_PEER_LEVEL: case XTR_PEER_IMPULSE: case XTR_VEHICLE_QUIET: case XTR_VEHICLE_RESTORE: {
         const XtrVehicleContact v = {r->effects(ctx), f, r->call, r->contacts ? &r->contacts->vehicle : 0};
-        xtr_vehicle_contact_step(&v);
+        if (entry == XTR_PEER_TEST) xtr_vehicle_scan_peers(&v);
+        else if (entry == XTR_WALL_NEXT) xtr_vehicle_scan_walls(&v);
+        else xtr_vehicle_contact_step(&v);
         return resume(XTR_RACE_CONTINUE);
     }
     case 0x91cd50:

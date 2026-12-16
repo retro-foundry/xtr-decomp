@@ -22,6 +22,11 @@ int main(void)
     CHECK(xtr_car_contact(origin, POS(0, 0), 0, 2).overlap);
     CHECK(!xtr_car_contact(origin, POS(0, 0), 0, 1).overlap); /* Width is halved before addition. */
     CHECK(xtr_car_contact((XtrRacePosition){100, 1}, (XtrRacePosition){UINT32_MAX, 1}, 1, 2).overlap);
+    CHECK(xtr_car_contact(origin, (XtrRacePosition){(10u << 17) - 1, 0}, 5, 10).overlap);
+    CHECK(!xtr_car_contact(origin, (XtrRacePosition){0u - (10u << 17), 0}, 5, 10).overlap);
+    CHECK(!xtr_car_contact(origin, POS(16384, 0), 16384, 0).overlap);
+    CHECK(xtr_car_contact(origin, POS(16384, 0), 16385, 0).overlap);
+    CHECK(!xtr_car_contact(origin, origin, 0x8000u, 0).overlap);
     CHECK(xtr_car_height_contact(20, 15, 20, 18, 0, false).action == XTR_CARS_SAME_LEVEL);
     CHECK(xtr_car_height_contact(20, 15, 19, 18, 0, false).action == XTR_CARS_HOLD_POSITION);
     CHECK(xtr_car_height_contact(20, 15, 19, 0, 0, false).action == XTR_CARS_SELF_HIGHER);

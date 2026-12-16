@@ -30,6 +30,9 @@ enum {
 };
 
 void xtr_vehicle_contact_step(const XtrVehicleContact *vehicle);
+/* Advance through rejected candidates up to the next response or list end. */
+void xtr_vehicle_scan_peers(const XtrVehicleContact *vehicle);
+void xtr_vehicle_scan_walls(const XtrVehicleContact *vehicle);
 
 #ifdef __cplusplus
 }

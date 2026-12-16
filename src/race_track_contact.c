@@ -1,5 +1,6 @@
 #include "race_track_contact.h"
 #include "race_motion.h"
+#include "race_ram.h"
 #include "race_random.h"
 
 enum {
@@ -18,29 +19,27 @@ enum {
 
 static uint16_t word(const uint8_t *p)
 {
-    return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+    return xtr_read_be16(p);
 }
 
 static uint32_t longword(const uint8_t *p)
 {
-    return (uint32_t)word(p) << 16 | word(p + 2);
+    return xtr_read_be32(p);
 }
 
 static void set_word(uint8_t *p, uint16_t value)
 {
-    p[0] = (uint8_t)(value >> 8);
-    p[1] = (uint8_t)value;
+    xtr_write_be16(p, value);
 }
 
 static void set_long(uint8_t *p, uint32_t value)
 {
-    set_word(p, (uint16_t)(value >> 16));
-    set_word(p + 2, (uint16_t)value);
+    xtr_write_be32(p, value);
 }
 
 static uint8_t *span(XtrEffectMemory memory, uint32_t address, uint32_t bytes)
 {
-    return memory.memory(memory.context, address, bytes);
+    return xtr_ram_span(memory, address, bytes);
 }
 
 static int32_t signed_word(uint16_t v)
@@ -85,10 +84,18 @@ static uint16_t subtract_word(XtrTrackContact *scan, uint16_t a, uint16_t b, boo
     return v;
 }
 
-static uint16_t axis_distance(XtrTrackContact *scan, uint16_t pos, uint16_t offset, uint16_t probe)
+static uint16_t absolute_gap(uint16_t gap)
 {
-    uint16_t gap = subtract_word(scan, (uint16_t)(pos + shift_signed_word(offset, 7)), probe, false);
-    if (gap & 0x8000u) gap = subtract_word(scan, 0, gap, false);
+    return gap & 0x8000u ? (uint16_t)(0u - gap) : gap;
+}
+
+static uint16_t axis_distance(XtrTrackContact *scan, uint16_t origin, uint16_t probe)
+{
+    const uint16_t delta = (uint16_t)(origin - probe);
+    const uint16_t gap = absolute_gap(delta);
+    /* The final compare overwrites the subtraction flags except X.
+       Negating a negative word always sets X, including -32768. */
+    scan->condition = (delta & 0x8000u) || origin < probe ? EXTEND : 0;
     set_low(&scan->distance, gap);
     subtract_word(scan, gap, (uint16_t)scan->axis_limit, true);
     return gap;
@@ -200,18 +207,15 @@ static XtrTrackContactResult check_prop_height(XtrEffectMemory memory, uint8_t *
 }
 
 static XtrTrackContactResult check_prop(XtrEffectMemory memory, uint8_t *car, XtrTrackContact *scan,
-                                      const uint8_t *object, uint16_t object_x, uint32_t x)
+                                      const uint8_t *object, const uint8_t *def, uint16_t dx, uint32_t x)
 {
-    scan->definition = longword(object + COURSE_SPRITE);
-    const uint8_t *def = span(memory, scan->definition, OBJECT_ART + 4);
-    set_low(&scan->radius_squared, shift_signed_word(word(def + OBJECT_X), 7));
-    const uint16_t dx = axis_distance(scan, object_x, word(def + OBJECT_X), (uint16_t)scan->probe_x);
-    if (signed_word(dx) > signed_word((uint16_t)scan->axis_limit)) return XTR_TRACK_NO_CONTACT;
     scan->distance = (uint32_t)dx * dx;
     scan->x_squared = (uint32_t)signed_word((uint16_t)scan->distance);
 
-    set_low(&scan->radius_squared, shift_signed_word(word(def + OBJECT_Z), 7));
-    const uint16_t dz = axis_distance(scan, word(object + COURSE_Z), word(def + OBJECT_Z), (uint16_t)scan->probe_z);
+    const uint16_t offset_z = shift_signed_word(word(def + OBJECT_Z), 7);
+    set_low(&scan->radius_squared, offset_z);
+    const uint16_t origin_z = (uint16_t)(word(object + COURSE_Z) + offset_z);
+    const uint16_t dz = axis_distance(scan, origin_z, (uint16_t)scan->probe_z);
     if (signed_word(dz) > signed_word((uint16_t)scan->axis_limit)) return XTR_TRACK_NO_CONTACT;
 
     scan->art = longword(def + OBJECT_ART);
@@ -250,16 +254,29 @@ XtrTrackContactResult xtr_scan_track_contact(XtrEffectMemory memory, uint32_t dr
     for (;;) {
         const uint8_t *object = span(memory, scan->object, XTR_EFFECT_OBJECT_BYTES);
         const uint16_t object_x = word(object + COURSE_X);
-        set_low(&scan->distance, object_x);
-        test_value(scan, object_x, 0x8000);
         if (!object_x) {
             /* Removed objects create holes without consuming the active count. */
             scan->object += XTR_EFFECT_OBJECT_BYTES;
             continue;
         }
 
-        const XtrTrackContactResult result = check_prop(memory, car, scan, object, object_x, x);
-        if (result != XTR_TRACK_NO_CONTACT) return result;
+        const uint32_t definition = longword(object + COURSE_SPRITE);
+        const uint8_t *def = span(memory, definition, OBJECT_ART + 4);
+        const uint16_t offset_x = shift_signed_word(word(def + OBJECT_X), 7);
+        const uint16_t origin_x = (uint16_t)(object_x + offset_x);
+        const uint16_t probe_x = (uint16_t)scan->probe_x;
+        const uint16_t dx = absolute_gap((uint16_t)(origin_x - probe_x));
+        if (signed_word(dx) <= signed_word((uint16_t)scan->axis_limit)) {
+            scan->definition = definition;
+            const XtrTrackContactResult result = check_prop(memory, car, scan, object, def, dx, x);
+            if (result != XTR_TRACK_NO_CONTACT) return result;
+        } else if (!scan->remaining) {
+            /* Following active props overwrite these scratch words and
+               flags. Publish a horizontal rejection only at list end. */
+            scan->definition = definition;
+            set_low(&scan->radius_squared, offset_x);
+            axis_distance(scan, origin_x, probe_x);
+        }
         scan->object += XTR_EFFECT_OBJECT_BYTES;
         if (--scan->remaining == UINT16_MAX) return XTR_TRACK_NO_CONTACT;
     }
