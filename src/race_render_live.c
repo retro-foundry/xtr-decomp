@@ -45,6 +45,7 @@ typedef struct {
     /* An interpolated draw targets host pixels and never edits game memory. */
     const XtrRaceMotion *motion;
     uint16_t pitch;
+    uint16_t *clear_sky_rows;
 } Target;
 
 static const XtrRaceMotionPose *motion_pose(const XtrRaceMotion *motion, uint32_t car)
@@ -178,10 +179,9 @@ static const char *draw_backdrop(XtrEffectMemory m, XtrRenderStats *stats, Targe
     if (panorama && !dest.motion) xtr_ram_write16(m, DIRTY_BOTTOM, band.bottom);
     if (!dest.pixels) return NULL;
     if (dest.linear && dest.output_height) {
-        /* Ground overwrites the bottom rows. The panorama fills the part
-           of the sky it uses and clears the rest in its own pass. */
-        if (!panorama) memset(dest.pixels, XTR_SKY_INDEX, (size_t)dest.pitch * (dest.height - dest.road_rows));
-        if (stats) ++stats->clears;
+        /* Ground and panorama cover their own rows. Sprites initialize only
+           the sky rows they can touch. */
+        if (!panorama) *dest.clear_sky_rows = dest.height - dest.road_rows;
     } else if (dest.linear || band.clear_bytes) {
         memset(dest.pixels + (dest.linear ? 0 : band.clear_offset), XTR_SKY_INDEX,
                dest.linear ? (size_t)dest.pitch * dest.height : band.clear_bytes);
@@ -195,7 +195,8 @@ static const char *draw_backdrop(XtrEffectMemory m, XtrRenderStats *stats, Targe
         bool drawn;
         if (dest.output_height) {
             drawn = xtr_panorama_draw_sampled(plot, dest.width, dest.pitch, dest.height, height, dest.road_rows,
-                                              dest.output_height * dest.samples, dest.pixels, span(m, address, 360u * 30));
+                                              dest.output_height * dest.samples, dest.pixels, span(m, address, 360u * 30),
+                                              dest.clear_sky_rows);
         } else if (dest.linear) {
             drawn = xtr_panorama_draw_linear(plot, dest.width, dest.pitch, dest.height, dest.pixels, span(m, address, 360u * 30));
         } else {
@@ -547,6 +548,14 @@ static const char *draw_scene(const Scene *s, XtrRenderStats *stats, Target dest
         const uint32_t target_size = (uint32_t)dest.pitch * view.height;
         const uint8_t *texture = span(m, sprite.pixels, (uint32_t)draw.source_width * draw.source_height);
         const uint8_t *columns = dest.linear ? NULL : span(m, table + (uint32_t)x * 4u, draw.columns * 4u);
+        if (dest.output_height) {
+            const int top = view.height - position.y - draw.rows;
+            if (top >= 0 && top < *dest.clear_sky_rows) {
+                memset(dest.pixels + (size_t)top * dest.pitch, XTR_SKY_INDEX,
+                       (size_t)(*dest.clear_sky_rows - top) * dest.pitch);
+                *dest.clear_sky_rows = (uint16_t)top;
+            }
+        }
         const XtrSpriteResult result = xtr_draw_sprite(draw, dest.pixels, target_size, texture, columns);
         if (result != XTR_SPRITE_OK) {
             if (stats) {
@@ -694,6 +703,8 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
         previous_canvas.pixels && previous_canvas.columns == columns && previous_canvas.rows == rows &&
         previous_canvas.count == count && previous_canvas.output_height == output_height &&
         r->current.profile == r->canvas_profile && xtr_ram_read16(m, PAUSE_STATE) != 1;
+    if (metadata_only)
+        memcpy(r->canvas.clear_sky_rows, previous_canvas.clear_sky_rows, sizeof r->canvas.clear_sky_rows);
     unsigned index = 0;
     const uint16_t first = xtr_ram_read16(m, LINK_ORDER) ? xtr_ram_read16(m, LINK_FIRST_COUNT) : 0;
     XtrViewportCursor views = xtr_first_viewport(xtr_ram_read16(m, LOCAL_VIEWS), first,
@@ -710,7 +721,8 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
         xtr_ram_write16(m, DIRTY_BOTTOM, (uint16_t)(xtr_ram_read16(m, ROAD_ROWS) - 1u));
         uint8_t *pixels = metadata_only ? NULL : wide ? r->wide_pixels + index * view_bytes : span(m, dst, view_bytes);
         const Target surface = {pixels,
-                                columns, rows, wide, output_height, road_rows, samples, distance, NULL, pitch};
+                                columns, rows, wide, output_height, road_rows, samples, distance, NULL, pitch,
+                                output_height ? &r->canvas.clear_sky_rows[index] : NULL};
         const char *error = draw_view(r, m, stats, surface, dst, camera, previous);
         if (error) return error;
         const uint16_t bottom = xtr_ram_read16(m, DIRTY_BOTTOM);
@@ -836,7 +848,7 @@ const char *xtr_render_present(XtrRaceRenderer *r, XtrEffectMemory m, unsigned f
     const size_t bytes = (size_t)pitch * canvas.rows;
     for (unsigned i = 0; i < canvas.count; ++i) {
         const Target dest = {r->wide_pixels + i * bytes, canvas.columns, canvas.rows, true, canvas.output_height,
-                             canvas.road_rows, samples, r->distance, &at, pitch};
+                             canvas.road_rows, samples, r->distance, &at, pitch, &r->canvas.clear_sky_rows[i]};
         const char *error = draw_view(r, m, NULL, dest, 0, ROSTER + views.camera_offset, 0);
         if (error) return error;
         if (!xtr_next_viewport(&views)) break;

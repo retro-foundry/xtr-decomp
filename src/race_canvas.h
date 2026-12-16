@@ -14,6 +14,7 @@ typedef struct {
     uint16_t columns, rows, count, output_width;
     uint16_t output_height, road_rows, base_road_rows;
     uint16_t pitch; /* Indexed bytes per row. Zero denotes a packed canvas. */
+    uint16_t clear_sky_rows[4]; /* Implicit sky rows at the top of each camera. */
 } XtrRaceCanvas;
 
 static inline unsigned xtr_race_canvas_pitch(const XtrRaceCanvas *canvas)

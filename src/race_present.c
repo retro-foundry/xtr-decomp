@@ -259,6 +259,27 @@ static void draw_options(XtrUiCanvas out, const XtrNativeStorage *state)
 
 static void fill(uint32_t *dest, size_t count, uint32_t colour)
 {
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+    size_t groups = count >> 3;
+    if (groups) {
+        __asm__ volatile (
+            "1:\n\t"
+            "move.l %[colour],(%[dest])+\n\t"
+            "move.l %[colour],(%[dest])+\n\t"
+            "move.l %[colour],(%[dest])+\n\t"
+            "move.l %[colour],(%[dest])+\n\t"
+            "move.l %[colour],(%[dest])+\n\t"
+            "move.l %[colour],(%[dest])+\n\t"
+            "move.l %[colour],(%[dest])+\n\t"
+            "move.l %[colour],(%[dest])+\n\t"
+            "subq.l #1,%[groups]\n\t"
+            "bne.s 1b"
+            : [dest] "+&a" (dest), [groups] "+&d" (groups)
+            : [colour] "d" (colour)
+            : "cc", "memory");
+    }
+    count &= 7u;
+#endif
     for (size_t x = 0; x < count; ++x) dest[x] = colour;
 }
 
@@ -383,6 +404,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
                 const unsigned row = sampled ? y : y * view.rows / view.panel_height;
                 const uint8_t *src = canvas ? canvas->pixels + (i * canvas->rows + row) * source_pitch :
                                              pixels + (top + y) * WIDTH + (unsigned)box.left;
+                if (canvas && y < canvas->clear_sky_rows[i]) src = NULL;
                 const int distance = (int)y - y_horizon;
                 const int gradient = sampled ? sampled_gradient((int)y, y_horizon, base_horizon, output_height) : distance;
                 raster_row(frame + start, box.width, src, double_x, colours, palette[PALETTE_SKY], state,
@@ -405,10 +427,11 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
             return (XtrRacePresentResult){"invalid XTR wide single-screen canvas", PUBLISHED_FIELD};
         const int top = output_height - (canvas ? canvas->rows : (int)(bytes / WIDTH));
         const XtrChunkyBox box = {0, 0, width, output_height};
+        const int clear = top + (canvas ? canvas->clear_sky_rows[0] : 0);
         for (int y = 0; y < output_height; ++y) {
             const int distance = y - sky_rows;
             const int gradient = sampled ? sampled_gradient(y, sky_rows, base_horizon, output_height) : distance;
-            raster_row(frame + y * pitch, width, y < top ? NULL : pixels + (y - top) * source_pitch,
+            raster_row(frame + y * pitch, width, y < clear ? NULL : pixels + (y - top) * source_pitch,
                        false, colours, palette[PALETTE_SKY], state, sky, ground, gradient, format);
         }
         if (show_light)

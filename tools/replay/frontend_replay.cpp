@@ -4,6 +4,7 @@
 #include "lap_record.h"
 #include "race_pause.h"
 #include "race_ai.h"
+#include "race_backdrop.h"
 #include "race_projection.h"
 #include "race_setup.h"
 #include "race_heap.h"
@@ -324,10 +325,17 @@ public:
         if (canvas.pixels) {
             const auto rows = static_cast<size_t>(canvas.rows) * canvas.count;
             const auto pitch = xtr_race_canvas_pitch(&canvas);
-            if (pitch == canvas.columns) return {canvas.pixels, rows * canvas.columns};
+            const auto implicit = canvas.clear_sky_rows;
+            if (pitch == canvas.columns && std::none_of(implicit, implicit + canvas.count, [](auto n) { return n != 0; }))
+                return {canvas.pixels, rows * canvas.columns};
             packed_race_.resize(rows * canvas.columns);
-            for (size_t y = 0; y < rows; ++y)
-                std::copy_n(canvas.pixels + y * pitch, canvas.columns, packed_race_.data() + y * canvas.columns);
+            for (size_t view = 0; view < canvas.count; ++view) {
+                const auto offset = view * canvas.rows;
+                auto* dest = packed_race_.data() + offset * canvas.columns;
+                std::fill_n(dest, static_cast<size_t>(implicit[view]) * canvas.columns, XTR_SKY_INDEX);
+                for (size_t y = implicit[view]; y < canvas.rows; ++y)
+                    std::copy_n(canvas.pixels + (offset + y) * pitch, canvas.columns, dest + y * canvas.columns);
+            }
             return packed_race_;
         }
         return {game_->indices, game_->indexed_bytes};

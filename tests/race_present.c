@@ -214,9 +214,21 @@ static void high_resolution_ui(XtrNativeStorage *s)
         CHECK(!memcmp(rgb + y * rgb_pitch, frame + y * pitch, pitch * sizeof *rgb));
         CHECK(rgb[y * rgb_pitch + pitch] == 0xa5a5a5a5u);
     }
+    /* The prefix represents sky even when its backing bytes contain old pixels. */
+    XtrRaceCanvas sparse = padded;
+    sparse.clear_sky_rows[0] = 24;
+    for (unsigned y = 0; y < sparse.clear_sky_rows[0]; ++y) {
+        memset(pixels + y * pitch, 32, pitch);
+        memset(indexed + y * indexed_pitch, 0xee, indexed_pitch);
+    }
+    CHECK(!xtr_race_present_draw_canvas(s, &art, canvas, palette, frame).error);
+    CHECK(!xtr_race_present_draw_pitched(s, &art, sparse, palette, rgb, rgb_pitch).error);
+    for (unsigned y = 0; y < rows; ++y)
+        CHECK(!memcmp(rgb + y * rgb_pitch, frame + y * pitch, pitch * sizeof *rgb));
+
     const XtrPixelFormat formats[] = {XTR_PIXEL_RGBA, XTR_PIXEL_BGRA};
     for (unsigned i = 0; i < sizeof formats / sizeof formats[0]; ++i) {
-        CHECK(!xtr_race_present_draw_format(s, &art, padded, palette, rgb, rgb_pitch, formats[i]).error);
+        CHECK(!xtr_race_present_draw_format(s, &art, sparse, palette, rgb, rgb_pitch, formats[i]).error);
         for (unsigned y = 0; y < rows; ++y) {
             for (unsigned x = 0; x < pitch; ++x) {
                 const uint32_t argb = frame[y * pitch + x];

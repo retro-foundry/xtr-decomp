@@ -30,7 +30,8 @@ uint64_t xtr_panorama_source_size(XtrPanorama plot);
 bool xtr_panorama_draw_linear(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height,
                               uint8_t *destination, const uint8_t *source);
 bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height, uint16_t source_rows,
-                               uint16_t road_rows, unsigned x_scale, uint8_t *destination, const uint8_t *source);
+                               uint16_t road_rows, unsigned x_scale, uint8_t *destination, const uint8_t *source,
+                               uint16_t *clear_rows);
 
 /* Blit the column-major panorama into the race's byte-lane indexed buffer.
  * Column steps are signed big-endian longwords in the original layout table. */

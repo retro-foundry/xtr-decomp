@@ -83,7 +83,8 @@ bool xtr_panorama_draw_linear(XtrPanorama plot, uint16_t width, uint16_t pitch, 
 }
 
 bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height, uint16_t source_rows,
-                               uint16_t road_rows, unsigned x_scale, uint8_t *destination, const uint8_t *source)
+                               uint16_t road_rows, unsigned x_scale, uint8_t *destination, const uint8_t *source,
+                               uint16_t *clear_rows)
 {
     if (!source_rows || !x_scale || width > XTR_RACE_MAX_COLUMNS || pitch < width || road_rows >= height) return false;
     uint16_t offsets[XTR_RACE_MAX_COLUMNS];
@@ -112,7 +113,7 @@ bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch,
             previous = texel;
         }
     }
-    memset(destination, XTR_SKY_INDEX, (size_t)(sky_rows + 1u - y) * pitch);
+    *clear_rows = (uint16_t)(sky_rows + 1u - y);
     return true;
 }
 

@@ -63,40 +63,59 @@ static inline void draw_carry_span(uint8_t *output, const uint8_t *texels, unsig
     const int z_stride = dz < 0 ? -256 : 256;
     unsigned column = x >> 16;
     const uint8_t *row = texels + (z >> 16) * 256;
-#define DRAW_CARRY_PIXEL(COLUMN_OP) \
+#define DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
         "move.b (%[row],%[column].w*4),(%[output])+\n\t" \
         "add.w %[x_step],%[x_phase]\n\t" \
         COLUMN_OP ".w %[x_advance],%[column]\n\t" \
+        ROW_STEP
+
+#define DRAW_CARRY_ROW_STEP \
         "add.w %[z_step],%[z_phase]\n\t" \
         "bcc.s 2f\n\t" \
         "adda.l %[z_stride],%[row]\n" \
         "2:\n\t"
     /* Peel the one- and two-pixel tails before the four-pixel loop. */
-#define DRAW_CARRY(COLUMN_OP) \
+#define DRAW_CARRY_LOOP(COLUMN_OP, ROW_STEP) \
     __asm__ volatile ( \
         "lsr.l #1,%[count]\n\t" \
         "bcc.s 1f\n\t" \
-        DRAW_CARRY_PIXEL(COLUMN_OP) \
+        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
         "1:\n\t" \
         "lsr.l #1,%[count]\n\t" \
         "bcc.s 3f\n\t" \
-        DRAW_CARRY_PIXEL(COLUMN_OP) \
-        DRAW_CARRY_PIXEL(COLUMN_OP) \
+        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
         "3:\n\t" \
-        DRAW_CARRY_PIXEL(COLUMN_OP) \
-        DRAW_CARRY_PIXEL(COLUMN_OP) \
-        DRAW_CARRY_PIXEL(COLUMN_OP) \
-        DRAW_CARRY_PIXEL(COLUMN_OP) \
+        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
         "subq.l #1,%[count]\n\t" \
-        "bne.s 3b" \
+        "bne.s 3b"
+
+#define DRAW_CARRY(COLUMN_OP) \
+    DRAW_CARRY_LOOP(COLUMN_OP, DRAW_CARRY_ROW_STEP) \
         : [column] "+&d" (column), [row] "+&a" (row), [output] "+&a" (output), \
           [count] "+&d" (count), [x_phase] "+&d" (x_phase), [z_phase] "+&d" (z_phase) \
         : [x_step] "d" (x_step), [z_step] "d" (z_step), \
           [x_advance] "d" (x_advance), [z_stride] "a" (z_stride) \
         : "cc", "memory")
-    if (dx < 0) DRAW_CARRY("subx");
+#define DRAW_CARRY_FIXED(COLUMN_OP) \
+    DRAW_CARRY_LOOP(COLUMN_OP, "") \
+        : [column] "+&d" (column), [output] "+&a" (output), [count] "+&d" (count), \
+          [x_phase] "+&d" (x_phase) \
+        : [x_step] "d" (x_step), [x_advance] "d" (x_advance), [row] "a" (row) \
+        : "cc", "memory")
+    /* The whole span may fit before the next row boundary. */
+    if (z_phase + (count - 1u) * z_step < 65536u) {
+        if (dx < 0) DRAW_CARRY_FIXED("subx");
+        else DRAW_CARRY_FIXED("addx");
+    } else if (dx < 0) DRAW_CARRY("subx");
     else DRAW_CARRY("addx");
+#undef DRAW_CARRY_FIXED
 #undef DRAW_CARRY
+#undef DRAW_CARRY_LOOP
+#undef DRAW_CARRY_ROW_STEP
 #undef DRAW_CARRY_PIXEL
 }
 
