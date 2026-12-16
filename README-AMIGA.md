@@ -18,21 +18,23 @@ uses the original draw distance.
 Use AmigaOS 3.0+, Fast RAM and a Picasso96 or CyberGraphX driver that provides
 the requested mode in 15-bit colour or higher. High-resolution play is
 intended for a modern accelerator or accelerated emulation. A WinUAE
-68060 profile set to 50 MHz drew a 640x480 Road Circuit 1 frame in 322 ms
-on average, down from 476 ms with the C road sampling and palette loops.
+68060 profile set to 50 MHz drew a 640x480 Road Circuit 1 frame in 238 ms
+on average. The original Amiga game displayed 12.5 frames per second on
+that profile. The high-resolution port still runs below that cadence.
 Use the compatible 68020 build on accelerators that expose a different CPU
 model.
 
 The resolution can be set up to 1920x1200, subject to the modes and performance
 of your RTG setup. Use `FPS` to cap how often the CPU draws a frame.
-`STATS` prints the draw and upload times, missed game ticks and AHI queue
-counters when you quit.
+`STATS` prints the draw and upload times, missed game ticks and audio
+backend counters when you quit.
 
 Arrow keys navigate and drive, Space or Return confirms, Escape pauses, Help
 shows the course layout, and Ctrl+Q saves and quits. Amiga joystick and CD32
-pad input use `lowlevel.library` when available. Sound uses 32 kHz stereo
-through AHI unit 0. Pass `NOSOUND` to launch with sound disabled. Settings
-and lap times go in `save` beside the executable.
+pad input use `lowlevel.library` when available. Sound uses the four Paula
+channels through AmigaOS `audio.device`. If the channels are unavailable,
+XTR tries 32 kHz stereo through AHI unit 0. Pass `NOSOUND` to launch with
+sound disabled. Settings and lap times go in `save` beside the executable.
 
 ## Build
 

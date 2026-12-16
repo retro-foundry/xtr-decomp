@@ -415,7 +415,7 @@ int main(void)
     game->renderer.smooth = true;
     if (sound) {
         audio = xtr_amiga_audio_open();
-        if (!audio) fputs("AHI unit 0 unavailable. XTR will play silently.\n", stderr);
+        if (!audio) fputs("Audio unavailable. XTR will play silently.\n", stderr);
     }
     stats = (PlaybackStats){0};
     problem = play(game, &display, &clock, audio, fps, limit, measure);
@@ -425,9 +425,9 @@ int main(void)
                width, height, stats.elapsed_ms, stats.fields, stats.race_fields, stats.race_frames);
         printf("Missed fields %u, skipped presents %u. Peak tick %lu us, draw %lu us, upload %lu us\n",
                stats.late_fields, stats.skipped_frames, stats.tick_max_us, stats.render_max_us, stats.upload_max_us);
-        printf("AHI packets %u, underruns %u, dropped %u, errors %u\n",
-               sound_stats.submitted, sound_stats.underruns, sound_stats.dropped, sound_stats.errors);
-        printf("After the first race frame: AHI underruns %u, dropped %u\n",
+        printf("%s writes %u, underruns %u, dropped %u, errors %u\n",
+               xtr_amiga_audio_name(audio), sound_stats.submitted, sound_stats.underruns, sound_stats.dropped, sound_stats.errors);
+        printf("After the first race frame: audio underruns %u, dropped %u\n",
                stats.race_underruns, stats.race_audio_dropped);
     }
     if (game->error.kind) problem = game->error.detail;

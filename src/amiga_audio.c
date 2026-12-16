@@ -1,4 +1,5 @@
 #include "amiga_audio.h"
+#include "amiga_paula.h"
 
 #include <exec/types.h>
 #include <devices/ahi.h>
@@ -9,6 +10,7 @@
 enum { PACKET_FIELDS = 3, PACKET_SAMPLES = PACKET_FIELDS * XTR_RACE_PCM_SAMPLES, AUDIO_QUEUE = 4 };
 
 struct XtrAmigaAudio {
+    XtrAmigaPaula *paula;
     struct MsgPort *port;
     struct AHIRequest *request[2];
     int16_t buffers[AUDIO_QUEUE + 2][PACKET_SAMPLES], music[XTR_RACE_PCM_SAMPLES];
@@ -21,6 +23,7 @@ struct XtrAmigaAudio {
 void xtr_amiga_audio_close(XtrAmigaAudio *audio)
 {
     if (!audio) return;
+    if (audio->paula) xtr_amiga_paula_close(audio->paula);
     for (unsigned n = 0; n < 2; ++n) {
         const unsigned i = audio->next ^ 1u ^ n;
         struct IORequest *io = (struct IORequest *)audio->request[i];
@@ -39,6 +42,8 @@ XtrAmigaAudio *xtr_amiga_audio_open(void)
 {
     XtrAmigaAudio *audio = calloc(1, sizeof *audio);
     if (!audio) return NULL;
+    audio->paula = xtr_amiga_paula_open();
+    if (audio->paula) return audio;
     for (unsigned i = 0; i < 2; ++i) audio->packet[i] = audio->buffers[i];
     for (unsigned i = 0; i < AUDIO_QUEUE; ++i) audio->queue[i] = audio->buffers[2 + i];
     audio->port = CreateMsgPort();
@@ -138,6 +143,10 @@ static void add_music(int16_t *field, const int16_t *music)
 
 void xtr_amiga_audio_field(XtrAmigaAudio *audio, XtrGame *game)
 {
+    if (audio->paula) {
+        xtr_amiga_paula_field(audio->paula, game);
+        return;
+    }
     /* AHI accepts the playing request and its linked successor. Keep any
        additional packets on our side until a device request completes. */
     send_ready(audio);
@@ -169,5 +178,11 @@ void xtr_amiga_audio_field(XtrAmigaAudio *audio, XtrGame *game)
 
 XtrAmigaAudioStats xtr_amiga_audio_stats(const XtrAmigaAudio *audio)
 {
+    if (audio && audio->paula) return xtr_amiga_paula_stats(audio->paula);
     return audio ? audio->stats : (XtrAmigaAudioStats){0};
+}
+
+const char *xtr_amiga_audio_name(const XtrAmigaAudio *audio)
+{
+    return audio ? (audio->paula ? "Paula" : "AHI") : "Audio disabled";
 }

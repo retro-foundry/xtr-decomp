@@ -74,23 +74,31 @@ static void catalogue(const char *assets)
         CHECK(count >= 0 && (size_t)count < sizeof(path));
         size_t size;
         uint8_t *data = load(path, &size);
-        XtrMusic a, b;
+        XtrMusic a, b, hardware;
         CHECK(!xtr_music_start(&a, data, 1083, 0, 0));
         CHECK(!xtr_music_start(&a, data, size - 1, 0, 0));
         CHECK(!xtr_music_start(&a, data, size, 128, 0));
         unsigned muted = i == 0 ? 0 : 12;
         CHECK(xtr_music_start(&a, data, size, modules[i].order, muted));
-        b = a;
+        b = hardware = a;
         unsigned audible = 0;
         for (unsigned f = 0; f < 500; ++f) {
             int16_t pcm[1920], split[1920];
             xtr_music_mix(&a, pcm, 960);
             xtr_music_mix(&b, split, 177);
             xtr_music_mix(&b, split + 354, 783);
+            xtr_music_advance_field(&hardware);
             CHECK(memcmp(pcm, split, sizeof(pcm)) == 0);
             for (unsigned j = 0; j < 1920; ++j) audible += pcm[j] != 0;
             CHECK(a.playing && a.order < a.orders && a.row < 64);
             CHECK(a.order == b.order && a.row == b.row && a.tick == b.tick);
+            CHECK(a.order == hardware.order && a.row == hardware.row && a.tick == hardware.tick &&
+                  a.tick_clock == hardware.tick_clock);
+            for (unsigned voice = 0; voice < XTR_MUSIC_VOICES; ++voice) {
+                CHECK(a.voice[voice].generation == hardware.voice[voice].generation);
+                CHECK(a.voice[voice].output_period == hardware.voice[voice].output_period);
+                CHECK(a.voice[voice].volume == hardware.voice[voice].volume);
+            }
         }
         CHECK(audible > 100000);
         if (i == 0) {

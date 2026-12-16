@@ -204,6 +204,7 @@ XtrRaceAudioResult xtr_race_audio_commit(XtrRaceAudio *audio, XtrNativeStorage *
         voice->size = size;
         voice->gain = gain < 64 ? gain : 64;
         voice->phase = 0;
+        ++voice->generation;
         /* Retiring engines and one-shots use a one-word silence loop. */
         write16(&data, slot(i) + 4, once ? 1 : words);
         write16(&data, slot(i) + 6, period);
@@ -214,6 +215,12 @@ XtrRaceAudioResult xtr_race_audio_commit(XtrRaceAudio *audio, XtrNativeStorage *
     return data.status;
 }
 
+XtrPcmControl xtr_race_audio_control(const XtrNativeStorage *storage, unsigned voice)
+{
+    const uint8_t *control = xtr_storage_read_span(storage, slot(voice) + 4, 4);
+    return control ? (XtrPcmControl){word(control + 2), word(control) > 1} : (XtrPcmControl){0};
+}
+
 void xtr_race_audio_mix(XtrRaceAudio *audio, const XtrNativeStorage *storage, bool playing,
                         int16_t output[XTR_RACE_PCM_SAMPLES])
 {
@@ -222,12 +229,9 @@ void xtr_race_audio_mix(XtrRaceAudio *audio, const XtrNativeStorage *storage, bo
     for (unsigned i = 0; i < XTR_SFX_CHANNELS; ++i) {
         XtrPcmVoice *voice = &audio->voice[i];
         if (!voice->size) continue;
-        const uint8_t *control = xtr_storage_read_span(storage, slot(i) + 4, 4);
-        if (!control) continue;
-        const uint16_t period = word(control + 2);
-        if (!period) continue;
-        const uint64_t step = ((UINT64_C(3546895) << 32) / XTR_RACE_PCM_RATE) / period;
-        const bool loop = word(control) > 1;
+        const XtrPcmControl control = xtr_race_audio_control(storage, i);
+        if (!control.period) continue;
+        const uint64_t step = ((UINT64_C(3546895) << 32) / XTR_RACE_PCM_RATE) / control.period;
         const uint32_t size = voice->size;
         const uint8_t *samples = voice->sample;
         const int gain = (int)voice->gain * 2;
@@ -239,7 +243,7 @@ void xtr_race_audio_mix(XtrRaceAudio *audio, const XtrNativeStorage *storage, bo
                                       frames - frame, gain, step, &phase);
             uint32_t sample = (uint32_t)(phase >> 32);
             if (sample >= size) {
-                if (!loop) {
+                if (!control.loop) {
                     voice->size = 0;
                     break;
                 }

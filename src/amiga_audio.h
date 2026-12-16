@@ -11,6 +11,7 @@ typedef struct {
 XtrAmigaAudio *xtr_amiga_audio_open(void);
 void xtr_amiga_audio_field(XtrAmigaAudio *, XtrGame *);
 XtrAmigaAudioStats xtr_amiga_audio_stats(const XtrAmigaAudio *);
+const char *xtr_amiga_audio_name(const XtrAmigaAudio *);
 void xtr_amiga_audio_close(XtrAmigaAudio *);
 
 #endif

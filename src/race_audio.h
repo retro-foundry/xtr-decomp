@@ -16,7 +16,10 @@ typedef struct {
     uint32_t size, capacity;
     uint64_t phase;
     unsigned gain;
+    uint32_t generation;
 } XtrPcmVoice;
+
+typedef struct { uint16_t period; bool loop; } XtrPcmControl;
 
 typedef struct { XtrPcmVoice voice[XTR_SFX_CHANNELS]; } XtrRaceAudio;
 typedef struct { const char *error; uint32_t address; } XtrRaceAudioResult;
@@ -28,6 +31,7 @@ void xtr_race_audio_reset(XtrRaceAudio *audio);
 void xtr_race_audio_relinquish(XtrRaceAudio *audio, unsigned physical_voices);
 XtrRaceAudioResult xtr_race_audio_schedule(XtrRaceAudio *audio, XtrNativeStorage *storage);
 XtrRaceAudioResult xtr_race_audio_commit(XtrRaceAudio *audio, XtrNativeStorage *storage);
+XtrPcmControl xtr_race_audio_control(const XtrNativeStorage *storage, unsigned voice);
 void xtr_race_audio_mix(XtrRaceAudio *audio, const XtrNativeStorage *storage, bool playing,
                         int16_t output[XTR_RACE_PCM_SAMPLES]);
 

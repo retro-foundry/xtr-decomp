@@ -24,6 +24,7 @@ typedef struct {
     unsigned command, parameter, note, loop_row, loop_count;
     unsigned vibrato, vibrato_phase;
     unsigned playing_start, playing_length, reload_start, reload_length;
+    uint32_t generation;
     uint64_t phase, step;
 } XtrMusicVoice;
 
@@ -42,6 +43,7 @@ bool xtr_music_start(XtrMusic *, const uint8_t *, size_t, unsigned order, unsign
 void xtr_music_stop(XtrMusic *);
 bool xtr_music_seek(XtrMusic *, unsigned order);
 void xtr_music_tick(XtrMusic *);
+void xtr_music_advance_field(XtrMusic *);
 void xtr_music_mix(XtrMusic *, int16_t *interleaved, size_t frames);
 
 typedef struct {

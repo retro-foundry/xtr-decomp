@@ -164,6 +164,7 @@ static void trigger(XtrMusicVoice *voice)
     voice->playing_start = voice->sample_start;
     voice->playing_length = voice->sample_length;
     voice->phase = 0;
+    ++voice->generation;
     voice->vibrato_phase = 0;
     set_period(voice, voice->period);
 }
@@ -318,6 +319,17 @@ void xtr_music_tick(XtrMusic *music)
     } else {
         for (unsigned i = 0; i < XTR_MUSIC_VOICES; ++i)
             if (!(music->muted & (1u << i))) continuation(music, &music->voice[i]);
+    }
+}
+
+void xtr_music_advance_field(XtrMusic *music)
+{
+    if (!music->playing) return;
+    music->tick_clock -= (int64_t)(XTR_MUSIC_RATE / 50) * PAL_TIMER_RATE;
+    while (music->playing && music->tick_clock <= -PAL_TIMER_RATE) {
+        xtr_music_tick(music);
+        if (music->playing)
+            music->tick_clock += (int64_t)(TIMER_NUMERATOR / music->tempo) * XTR_MUSIC_RATE;
     }
 }
 
