@@ -150,8 +150,13 @@ int main(void)
                 const unsigned row = (unsigned)((int32_t)line.local_z + (int32_t)i * increments[z]) >> 16;
                 expected[i] = origin[row * 256 + column * 4];
             }
-            expect(xtr_road_draw_linear(line, count, span, single_tile, origin) &&
-                   !memcmp(span, expected, count), "sampled scanline in every direction");
+            for (unsigned tail = 0; tail < 4; ++tail) {
+                const unsigned width = count - tail;
+                memset(span, 0x96, sizeof span);
+                expect(xtr_road_draw_linear(line, width, span, single_tile, origin) &&
+                       !memcmp(span, expected, width) && (width == sizeof span || span[width] == 0x96),
+                       "sampled scanline in every direction and remainder");
+            }
         }
     }
     return EXIT_SUCCESS;

@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #ifdef _WIN32
 #include <malloc.h>
+#elif defined(__amigaos__)
+#include <exec/memory.h>
+#include <proto/exec.h>
 #endif
 
 enum { XTR_CACHE_LINE = 64 };
@@ -22,9 +25,9 @@ static inline void *xtr_frame_alloc(size_t bytes)
 #ifdef _WIN32
     return _aligned_malloc(bytes, XTR_CACHE_LINE);
 #elif defined(__amigaos__)
-    /* clib2 has malloc but no C11 aligned_alloc. Keep the original pointer. */
+    /* Keep the CPU's raster buffers out of the shared chipset bus. */
     if (bytes > SIZE_MAX - (XTR_CACHE_LINE - 1u) - sizeof(void *)) return NULL;
-    void *base = malloc(bytes + XTR_CACHE_LINE - 1u + sizeof(void *));
+    void *base = AllocVec(bytes + XTR_CACHE_LINE - 1u + sizeof(void *), MEMF_FAST | MEMF_PUBLIC);
     if (!base) return NULL;
     const uintptr_t address = (uintptr_t)base + sizeof base;
     void **aligned = (void **)((address + XTR_CACHE_LINE - 1u) & ~(uintptr_t)(XTR_CACHE_LINE - 1u));
@@ -40,7 +43,7 @@ static inline void xtr_frame_free(void *buffer)
 #ifdef _WIN32
     _aligned_free(buffer);
 #elif defined(__amigaos__)
-    if (buffer) free(((void **)buffer)[-1]);
+    if (buffer) FreeVec(((void **)buffer)[-1]);
 #else
     free(buffer);
 #endif

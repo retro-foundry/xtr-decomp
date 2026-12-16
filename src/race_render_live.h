@@ -5,6 +5,7 @@
 #include "chunky_frame.h"
 #include "race_canvas.h"
 #include "race_effects.h"
+#include "race_projection.h"
 #include "race_scene.h"
 
 #ifdef __cplusplus
@@ -32,6 +33,18 @@ typedef struct {
     bool extra;
 } XtrRaceMotion;
 
+typedef struct {
+    XtrProjectionRow *depths;
+    XtrRoadLine *lines;
+    unsigned capacity;
+    uint16_t camera_height, horizon, source_rows, target_rows, road_rows, base_road_rows;
+    XtrDrawDistance distance;
+    bool tall;
+    uint32_t direction_x, direction_z;
+    uint16_t width, output_height, samples;
+    bool half_step, have_lines;
+} XtrSampledRoad;
+
 /* Zero-initialize once. Scratch buffers are reserved on load/resize and
    shared by every view and all interpolated draws. */
 typedef struct {
@@ -40,6 +53,7 @@ typedef struct {
     uint16_t ground_columns[3 * XTR_CHUNKY_WIDTH];
     uint8_t *wide_pixels;
     size_t wide_capacity;
+    XtrSampledRoad road;
     uint16_t output_width, output_height;
     XtrDrawDistance distance;
     bool smooth;

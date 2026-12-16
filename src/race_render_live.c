@@ -78,6 +78,7 @@ void xtr_race_renderer_release(XtrRaceRenderer *r)
 {
     xtr_frame_free(r->scene);
     xtr_frame_free(r->wide_pixels);
+    xtr_frame_free(r->road.depths);
     *r = (XtrRaceRenderer){0};
 }
 
@@ -88,6 +89,14 @@ bool xtr_race_configure_canvas(XtrRaceRenderer *r, unsigned columns, unsigned ro
     size_t bytes = 0;
     if (rows) bytes = xtr_cache_pitch(columns) * rows;
     else if (columns > XTR_CHUNKY_WIDTH) bytes = xtr_cache_pitch(columns) * XTR_CHUNKY_HEIGHT * 4u;
+    if (rows > r->road.capacity) {
+        const size_t row_bytes = sizeof(XtrProjectionRow) + sizeof(XtrRoadLine);
+        if (rows > SIZE_MAX / row_bytes) return false;
+        XtrProjectionRow *depths = xtr_frame_alloc((size_t)rows * row_bytes);
+        if (!depths) return false;
+        xtr_frame_free(r->road.depths);
+        r->road = (XtrSampledRoad){.depths = depths, .lines = (void *)(depths + rows), .capacity = rows};
+    }
     if (bytes > r->wide_capacity) {
         uint8_t *next = xtr_frame_alloc(bytes);
         if (!next) return false;
@@ -242,6 +251,58 @@ static uint32_t yaw_index(XtrEffectMemory m, uint16_t yaw)
     return m.vectors + 2u * xtr_ram_word_index((uint16_t)(720u - yaw));
 }
 
+static bool sampled_road(XtrSampledRoad *road, XtrEffectMemory m, uint16_t source_rows, uint16_t target_rows,
+                          XtrDrawDistance distance)
+{
+    if (!target_rows || target_rows > road->capacity) return false;
+    const uint16_t camera_height = xtr_ram_read16(m, VIEW_GROUND_HEIGHT);
+    const uint16_t horizon = xtr_ram_read16(m, VIEW_ORIGIN);
+    const bool tall = xtr_ram_read16(m, VIEW_TALL) != 0;
+    if (road->camera_height == camera_height && road->horizon == horizon && road->tall == tall &&
+        road->source_rows == source_rows && road->target_rows == target_rows && road->distance == distance) return true;
+
+    road->camera_height = camera_height;
+    road->horizon = horizon;
+    road->tall = tall;
+    road->source_rows = source_rows;
+    road->target_rows = target_rows;
+    road->distance = distance;
+    road->have_lines = false;
+    road->road_rows = (uint16_t)xtr_road_sampled_rows(camera_height, horizon, tall, source_rows, target_rows,
+                                                    distance, false);
+    road->base_road_rows = distance == XTR_DRAW_ORIGINAL ? road->road_rows :
+        (uint16_t)xtr_road_sampled_rows(camera_height, horizon, tall, source_rows, target_rows, distance, true);
+    /* The depth and reciprocal depend on display geometry, not the camera's
+       position or yaw. Reuse them for every viewport with this geometry. */
+    for (unsigned i = 0; i < road->road_rows; ++i)
+        road->depths[i] = xtr_road_sample_depth_range(camera_height, horizon, tall, i, source_rows,
+                                                      target_rows, distance);
+    return true;
+}
+
+static bool sampled_road_lines(XtrSampledRoad *road, XtrRoadView pose, Target dest, bool half_step)
+{
+    if (road->have_lines && road->direction_x == pose.direction_x && road->direction_z == pose.direction_z &&
+        road->width == dest.width && road->output_height == dest.output_height && road->samples == dest.samples &&
+        road->half_step == half_step) return true;
+
+    road->have_lines = false;
+    /* A turn changes the scan directions. Moving without turning just
+       translates each line's start in the tile grid. */
+    const XtrRoadView origin = {.direction_x = pose.direction_x, .direction_z = pose.direction_z};
+    for (unsigned i = 0; i < road->road_rows; ++i)
+        if (!xtr_road_project_sampled_line(origin, road->depths[i], dest.width, half_step, dest.samples,
+                                           dest.output_height, &road->lines[i])) return false;
+    road->direction_x = pose.direction_x;
+    road->direction_z = pose.direction_z;
+    road->width = dest.width;
+    road->output_height = dest.output_height;
+    road->samples = (uint16_t)dest.samples;
+    road->half_step = half_step;
+    road->have_lines = true;
+    return true;
+}
+
 static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats, Target dest,
                                uint32_t dst, uint32_t camera)
 {
@@ -282,19 +343,24 @@ static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderS
     if (!dest.linear && width > XTR_CHUNKY_WIDTH) return "XTR classic ground is wider than the original raster";
     bool ready[3] = {false, false, false};
     unsigned row = dest.height;
-    const uint16_t camera_height = xtr_ram_read16(m, VIEW_GROUND_HEIGHT);
-    const uint16_t horizon = xtr_ram_read16(m, VIEW_ORIGIN);
-    const uint16_t native_height = xtr_ram_read16(m, VIEW_HEIGHT);
-    const bool tall = xtr_ram_read16(m, VIEW_TALL) != 0;
+    if (dest.output_height && (!sampled_road(&r->road, m, xtr_ram_read16(m, VIEW_HEIGHT), dest.height, dest.distance) ||
+                               dest.road_rows > r->road.road_rows || !sampled_road_lines(&r->road, pose, dest, half_step)))
+        return "XTR ground perspective divisor is zero";
+    const uint32_t origin_x = (uint32_t)pose.center_x << 10, origin_z = (uint32_t)pose.center_z << 8;
     for (unsigned sample = 0;; ++sample) {
         XtrRoadLine line;
         bool projected;
         if (dest.output_height) {
             if (sample == dest.road_rows) break;
-            const XtrProjectionRow depth = xtr_road_sample_depth_range(camera_height, horizon, tall, sample,
-                                                                       native_height, dest.height, dest.distance);
-            projected = xtr_road_project_sampled_line(pose, depth, dest.width, half_step, dest.samples,
-                                                     dest.output_height, &line);
+            line = r->road.lines[sample];
+            /* A tile occupies 64 texels. X's coordinate includes the
+               four-byte texture stride, unlike Z's 16.16 texel coordinate. */
+            const uint32_t x = line.local_x + origin_x, z = line.local_z + origin_z;
+            line.local_x = x & 0xffffffu;
+            line.local_z = z & 0x3fffffu;
+            line.tile_x += pose.tile_x + (int32_t)(x >> 24);
+            line.tile_z += pose.tile_z + (int32_t)(z >> 22);
+            projected = true;
         } else {
             const uint32_t depth = ROW_DEPTHS + 8u * sample;
             const uint32_t distance = xtr_ram_read32(m, depth);
@@ -609,11 +675,9 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
             const bool tall = xtr_ram_read16(m, VIEW_TALL) != 0;
             const unsigned reference_rows = count == 1 ? height : xtr_race_panel_rows(height, count, tall);
             rows = (uint16_t)(reference_rows * output_height / XTR_CHUNKY_HEIGHT);
-            const uint16_t horizon = xtr_ram_read16(m, VIEW_ORIGIN);
-            const uint16_t camera_height = xtr_ram_read16(m, VIEW_GROUND_HEIGHT);
-            road_rows = (uint16_t)xtr_road_sampled_rows(camera_height, horizon, tall, height, rows, distance, false);
-            base_road_rows = distance == XTR_DRAW_ORIGINAL ? road_rows :
-                (uint16_t)xtr_road_sampled_rows(camera_height, horizon, tall, height, rows, distance, true);
+            if (!sampled_road(&r->road, m, height, rows, distance)) return "XTR road projection exceeds its reservation";
+            road_rows = r->road.road_rows;
+            base_road_rows = r->road.base_road_rows;
         }
         const uint16_t pitch = (uint16_t)xtr_cache_pitch(columns);
         const size_t bytes = (size_t)pitch * rows * count;

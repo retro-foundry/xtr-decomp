@@ -3,12 +3,35 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __amigaos__
+#include <exec/memory.h>
+#include <proto/exec.h>
+#endif
+
+static uint8_t *storage_alloc(size_t bytes)
+{
+#ifdef __amigaos__
+    return AllocVec(bytes, MEMF_FAST | MEMF_PUBLIC | MEMF_CLEAR);
+#else
+    return calloc(bytes, 1);
+#endif
+}
+
+static void storage_free(void *memory)
+{
+#ifdef __amigaos__
+    if (memory) FreeVec(memory);
+#else
+    free(memory);
+#endif
+}
+
 bool xtr_storage_create(XtrNativeStorage *storage)
 {
     *storage = (XtrNativeStorage) {
-        calloc(XTR_LOW_END, 1),
-        calloc(XTR_RACE_END - XTR_LOW_END, 1),
-        calloc(XTR_STORAGE_END - XTR_SOUND_MAILBOX, 1),
+        storage_alloc(XTR_LOW_END),
+        storage_alloc(XTR_RACE_END - XTR_LOW_END),
+        storage_alloc(XTR_STORAGE_END - XTR_SOUND_MAILBOX),
     };
     if (storage->front && storage->race && storage->sound)
         return true;
@@ -18,9 +41,9 @@ bool xtr_storage_create(XtrNativeStorage *storage)
 
 void xtr_storage_destroy(XtrNativeStorage *storage)
 {
-    free(storage->front);
-    free(storage->race);
-    free(storage->sound);
+    storage_free(storage->front);
+    storage_free(storage->race);
+    storage_free(storage->sound);
     *storage = (XtrNativeStorage){0};
 }
 

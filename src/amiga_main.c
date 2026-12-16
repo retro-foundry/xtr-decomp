@@ -101,7 +101,7 @@ static const char *open_display(RtgDisplay *display, unsigned width, unsigned he
     if (display->pointer) SetPointer(display->window, display->pointer, 1, 16, 0, 0);
     display->pixels = xtr_frame_alloc((size_t)width * height * sizeof *display->pixels);
     display->menu = xtr_frame_alloc(XTR_CHUNKY_PIXELS * sizeof *display->menu);
-    if (!display->pixels || !display->menu) return "Unable to allocate RTG framebuffers";
+    if (!display->pixels || !display->menu) return "Unable to allocate RTG framebuffers in Fast RAM";
     display->width = width;
     display->height = height;
     struct BitMap *bitmap = display->screen->RastPort.BitMap;
@@ -408,7 +408,7 @@ int main(void)
         goto done;
     }
     if (!xtr_race_configure_canvas(&game->renderer, width, height)) {
-        problem = "Unable to allocate the high-resolution race canvas";
+        problem = "Unable to allocate the high-resolution race canvas in Fast RAM";
         goto done;
     }
     game->renderer.distance = XTR_DRAW_ORIGINAL;
@@ -420,6 +420,8 @@ int main(void)
     stats = (PlaybackStats){0};
     problem = play(game, &display, &clock, audio, fps, limit, measure);
     if (measure) {
+        printf("Fast RAM flags for staging $%lx, indexed canvas $%lx, race storage $%lx\n",
+               TypeOfMem(display.pixels), TypeOfMem(game->renderer.wide_pixels), TypeOfMem(game->storage.race));
         const XtrAmigaAudioStats sound_stats = xtr_amiga_audio_stats(audio);
         printf("XTR %ldx%ld, %lu ms, %u game fields, %u race fields, %u race frames\n",
                width, height, stats.elapsed_ms, stats.fields, stats.race_fields, stats.race_frames);
