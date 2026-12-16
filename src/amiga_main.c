@@ -160,7 +160,7 @@ static bool present(RtgDisplay *display, XtrGame *game, FieldClock *clock, Playb
 {
     const unsigned width = xtr_game_frame_width(game), height = xtr_game_frame_height(game);
     const uint64_t started = stats ? clock_us(clock) : 0;
-    if (width == display->width && height == display->height) {
+    if (game->racing && game->renderer.canvas.pixels && width == display->width && height == display->height) {
         if (!xtr_game_prepare_motion(game, XTR_RACE_BLEND_ONE)) return false;
         display->scaled = false;
         if (display->linear_32) {
@@ -185,10 +185,11 @@ static bool present(RtgDisplay *display, XtrGame *game, FieldClock *clock, Playb
         }
         if (!xtr_game_compose_frame(game, display->pixels, (size_t)width * height)) return false;
     } else {
+        const bool scale = width != display->width || height != display->height;
         if (width != XTR_CHUNKY_WIDTH || height != XTR_CHUNKY_HEIGHT ||
-            !xtr_game_compose(game, display->menu)) return false;
-        scale_menu(display);
-        display->scaled = true;
+            !xtr_game_compose(game, scale ? display->menu : display->pixels)) return false;
+        if (scale) scale_menu(display);
+        display->scaled = scale;
     }
     const uint64_t upload = stats ? clock_us(clock) : 0;
     const ULONG written = WritePixelArray(display->pixels, 0, 0, display->width * sizeof *display->pixels,
@@ -302,6 +303,8 @@ static const char *play(XtrGame *game, RtgDisplay *display, FieldClock *clock, X
     unsigned fields = 0, pace = FIELDS_PER_SECOND - fps;
     const uint64_t start = clock_us(clock);
     uint64_t deadline = start;
+    const unsigned present_interval = 1000000u / fps;
+    uint64_t next_present = start;
     while (!xtr_game_exited(game) && (!limit || fields < limit)) {
         const uint64_t now = clock_us(clock);
         if (now < deadline) {
@@ -341,12 +344,17 @@ static const char *play(XtrGame *game, RtgDisplay *display, FieldClock *clock, X
         } while (deadline <= now && !xtr_game_exited(game) && (!limit || fields < limit));
         if (xtr_game_exited(game)) break;
         if (draw) {
-            if (clock_us(clock) >= deadline) {
+            const uint64_t draw_start = clock_us(clock);
+            /* Give the next game field priority while the previous picture
+               is still recent. A persistent backlog must still make progress
+               on the display. Coalesce it into one present. */
+            if (draw_start >= deadline && draw_start < next_present) {
                 if (stats) ++stats->skipped_frames;
                 continue;
             }
             if (!present(display, game, clock, stats && game->racing ? stats : NULL))
                 return "Unable to present the RTG frame";
+            next_present = draw_start + present_interval;
             if (game->racing) race_displayed = true;
             if (stats && game->racing) ++stats->race_frames;
         }

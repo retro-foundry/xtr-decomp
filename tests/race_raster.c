@@ -43,6 +43,11 @@ static const uint8_t *reverse_grid(void *context, int32_t x, int32_t z)
     return NULL;
 }
 
+static const uint8_t *single_tile(void *context, int32_t x, int32_t z)
+{
+    return !x && !z ? context : NULL;
+}
+
 static void expect(bool passed, const char *label)
 {
     if (!passed) {
@@ -129,5 +134,25 @@ int main(void)
     expect(xtr_road_draw_linear(jump, 2, output, jump_grid, &visit) &&
            output[0] == 19 && output[1] == 27 && visit.reads == 2,
            "far scanline skips multiple tiles and preserves signed grid coordinates");
+
+    uint8_t span[64], expected[64];
+    for (unsigned z = 0; z < 64; ++z)
+        for (unsigned x = 0; x < 64; ++x)
+            origin[z * 256 + x * 4] = (uint8_t)(x * 11 + z * 3);
+    static const int32_t increments[] = {-65537, -16383, -317, 0, 317, 16383, 65537};
+    for (unsigned x = 0; x < sizeof increments / sizeof *increments; ++x) {
+        for (unsigned z = 0; z < sizeof increments / sizeof *increments; ++z) {
+            const XtrRoadLine line = {.step_x = (uint32_t)-increments[z], .step_z = (uint32_t)increments[x],
+                .local_x = (32u * 65536u + 127) * 4, .local_z = 32u * 65536u + 65530, .extra_fraction = 8};
+            const unsigned count = abs(increments[x]) > 65535 || abs(increments[z]) > 65535 ? 16 : sizeof span;
+            for (unsigned i = 0; i < count; ++i) {
+                const unsigned column = (unsigned)((int32_t)line.local_x + (int32_t)i * increments[x] * 4) >> 18;
+                const unsigned row = (unsigned)((int32_t)line.local_z + (int32_t)i * increments[z]) >> 16;
+                expected[i] = origin[row * 256 + column * 4];
+            }
+            expect(xtr_road_draw_linear(line, count, span, single_tile, origin) &&
+                   !memcmp(span, expected, count), "sampled scanline in every direction");
+        }
+    }
     return EXIT_SUCCESS;
 }

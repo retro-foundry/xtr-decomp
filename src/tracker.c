@@ -323,30 +323,47 @@ void xtr_music_tick(XtrMusic *music)
 void xtr_music_mix(XtrMusic *music, int16_t *pcm, size_t frames)
 {
     memset(pcm, 0, frames * 2 * sizeof(*pcm));
-    for (size_t frame = 0; frame < frames && music->playing; ++frame) {
+    for (size_t frame = 0; frame < frames && music->playing;) {
         if (music->tick_clock <= 0) {
             xtr_music_tick(music);
             if (!music->playing) break;
             music->tick_clock += (int64_t)(TIMER_NUMERATOR / music->tempo) * XTR_MUSIC_RATE;
         }
-        music->tick_clock -= PAL_TIMER_RATE;
-        int stereo[2] = {0};
+        /* A tracker tick is the only point at which another voice can
+           change a channel's settings. Mix each channel up to that tick. */
+        const uint64_t until_tick = music->tick_clock > 0 ?
+            1 + (uint64_t)(music->tick_clock - 1) / PAL_TIMER_RATE : 1;
+        const size_t span = until_tick < frames - frame ? (size_t)until_tick : frames - frame;
+        const size_t limit = frame + span;
+        music->tick_clock -= (int64_t)span * PAL_TIMER_RATE;
         for (unsigned i = 0; i < XTR_MUSIC_VOICES; ++i) {
             XtrMusicVoice *v = &music->voice[i];
             if (!v->playing_length || !v->step || (music->muted & (1u << i))) continue;
-            const unsigned b = music->module[v->playing_start + (size_t)(v->phase >> 32)];
-            const int sample = b < 128 ? (int)b : (int)b - 256;
-            stereo[i == 1 || i == 2] += sample * (int)v->volume;
-            v->phase += v->step;
-            const uint64_t end = (uint64_t)v->playing_length << 32;
-            if (v->phase >= end) {
-                v->playing_start = v->reload_start;
-                v->playing_length = v->reload_length;
-                v->phase = v->playing_length ? (v->phase - end) % ((uint64_t)v->playing_length << 32) : 0;
+            unsigned length = v->playing_length;
+            const uint8_t *sample = music->module + v->playing_start;
+            const unsigned side = i == 1 || i == 2;
+            const int gain = (int)v->volume * 2;
+            uint64_t phase = v->phase;
+            for (size_t t = frame; t < limit; ++t) {
+                const int byte = (int8_t)sample[(uint32_t)(phase >> 32)];
+                pcm[2 * t + side] = (int16_t)(pcm[2 * t + side] + byte * gain);
+                phase += v->step;
+                uint32_t index = (uint32_t)(phase >> 32);
+                if (index >= length) {
+                    index -= length;
+                    v->playing_start = v->reload_start;
+                    v->playing_length = length = v->reload_length;
+                    if (!length) {
+                        phase = 0;
+                        break;
+                    }
+                    sample = music->module + v->playing_start;
+                    if (index >= length) index %= length;
+                    phase = (uint64_t)index << 32 | (uint32_t)phase;
+                }
             }
+            v->phase = phase;
         }
-        // Each side can hold two full-scale signed eight-bit samples.
-        pcm[2 * frame] = (int16_t)(stereo[0] * 2);
-        pcm[2 * frame + 1] = (int16_t)(stereo[1] * 2);
+        frame = limit;
     }
 }

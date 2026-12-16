@@ -50,11 +50,53 @@ static uint32_t in_tile(int32_t fraction, int32_t step, int32_t last)
 }
 
 #if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+/* The word adds accumulate the fractional steps. Apply the X carry with
+   the whole-texel step and move the row address only when Z rolls over. */
+static inline void draw_carry_span(uint8_t *output, const uint8_t *texels, unsigned count,
+                                   uint32_t x, uint32_t z, int32_t dx, int32_t dz)
+{
+    uint16_t x_phase = dx < 0 ? (uint16_t)~x : (uint16_t)x;
+    uint16_t z_phase = dz < 0 ? (uint16_t)~z : (uint16_t)z;
+    const unsigned x_step = dx < 0 ? (unsigned)-dx : (unsigned)dx;
+    const unsigned z_step = dz < 0 ? (unsigned)-dz : (unsigned)dz;
+    const unsigned x_advance = x_step >> 16;
+    const int z_stride = dz < 0 ? -256 : 256;
+    unsigned column = x >> 16;
+    const uint8_t *row = texels + (z >> 16) * 256;
+#define DRAW_CARRY(COLUMN_OP) \
+    __asm__ volatile ( \
+        "1:\n\t" \
+        "move.b (%[row],%[column].w*4),(%[output])+\n\t" \
+        "add.w %[x_step],%[x_phase]\n\t" \
+        COLUMN_OP ".w %[x_advance],%[column]\n\t" \
+        "add.w %[z_step],%[z_phase]\n\t" \
+        "bcc.s 2f\n\t" \
+        "adda.l %[z_stride],%[row]\n" \
+        "2:\n\t" \
+        "subq.l #1,%[count]\n\t" \
+        "bne.s 1b" \
+        : [column] "+&d" (column), [row] "+&a" (row), [output] "+&a" (output), \
+          [count] "+&d" (count), [x_phase] "+&d" (x_phase), [z_phase] "+&d" (z_phase) \
+        : [x_step] "d" (x_step), [z_step] "d" (z_step), \
+          [x_advance] "d" (x_advance), [z_stride] "a" (z_stride) \
+        : "cc", "memory")
+    if (dx < 0) DRAW_CARRY("subx");
+    else DRAW_CARRY("addx");
+#undef DRAW_CARRY
+}
+
 /* Sample within one tile with eight extra fraction bits. Shift Z once per
    span so that the texture row and column can share one index word. */
 static inline void draw_sampled_span(uint8_t *output, const uint8_t *texels, unsigned count,
                                      int32_t *x, int32_t *z, int32_t dx, int32_t dz)
 {
+    const int32_t dx_texel = dx / 4;
+    if (dz > -65536 && dz < 65536 && count >= 8) {
+        draw_carry_span(output, texels, count, (uint32_t)*x >> 2, (uint32_t)*z, dx_texel, dz);
+        *x += (int32_t)count * dx;
+        *z += (int32_t)count * dz;
+        return;
+    }
     uint32_t column = (uint32_t)*x, row = (uint32_t)*z << 8;
     uint32_t xbits, index;
     const uint32_t row_step = (uint32_t)dz << 8;
@@ -78,6 +120,7 @@ static inline void draw_sampled_span(uint8_t *output, const uint8_t *texels, uns
     *x = (int32_t)column;
     *z = (int32_t)row >> 8;
 }
+
 #endif
 
 static bool draw_grid_jumps(XtrRoadLine line, uint16_t width, uint8_t *output,

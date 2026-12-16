@@ -218,31 +218,34 @@ void xtr_race_audio_mix(XtrRaceAudio *audio, const XtrNativeStorage *storage, bo
 {
     memset(output, 0, XTR_RACE_PCM_SAMPLES * sizeof(*output));
     if (!playing) return;
-    uint64_t step[XTR_SFX_CHANNELS] = {0};
-    bool loop[XTR_SFX_CHANNELS] = {false};
     for (unsigned i = 0; i < XTR_SFX_CHANNELS; ++i) {
-        if (!audio->voice[i].size) continue;
+        XtrPcmVoice *voice = &audio->voice[i];
+        if (!voice->size) continue;
         const uint8_t *control = xtr_storage_read_span(storage, slot(i) + 4, 4);
         if (!control) continue;
         const uint16_t period = word(control + 2);
-        if (period) step[i] = (UINT64_C(3546895) << 32) / ((uint64_t)XTR_RACE_PCM_RATE * period);
-        loop[i] = word(control) > 1;
-    }
-    for (unsigned frame = 0; frame < XTR_RACE_PCM_SAMPLES; frame += 2) {
-        int stereo[2] = {0};
-        for (unsigned i = 0; i < XTR_SFX_CHANNELS; ++i) {
-            XtrPcmVoice *voice = &audio->voice[i];
-            if (!voice->size || !step[i]) continue;
-            const int byte = voice->sample[voice->phase >> 32];
-            stereo[i == 1 || i == 2] += (byte < 128 ? byte : byte - 256) * (int)voice->gain;
-            voice->phase += step[i];
-            const uint64_t end = (uint64_t)voice->size << 32;
-            if (voice->phase >= end) {
-                if (loop[i]) voice->phase %= end;
-                else voice->size = 0;
+        if (!period) continue;
+        const uint64_t step = ((UINT64_C(3546895) << 32) / XTR_RACE_PCM_RATE) / period;
+        const bool loop = word(control) > 1;
+        const uint32_t size = voice->size;
+        const uint8_t *samples = voice->sample;
+        const int gain = (int)voice->gain * 2;
+        uint64_t phase = voice->phase;
+        for (unsigned frame = i == 1 || i == 2; frame < XTR_RACE_PCM_SAMPLES; frame += 2) {
+            const int byte = (int8_t)samples[(uint32_t)(phase >> 32)];
+            output[frame] = (int16_t)(output[frame] + byte * gain);
+            phase += step;
+            uint32_t sample = (uint32_t)(phase >> 32);
+            if (sample >= size) {
+                if (!loop) {
+                    voice->size = 0;
+                    break;
+                }
+                sample -= size;
+                if (sample >= size) sample %= size;
+                phase = (uint64_t)sample << 32 | (uint32_t)phase;
             }
         }
-        output[frame] = (int16_t)(stereo[0] * 2);
-        output[frame + 1] = (int16_t)(stereo[1] * 2);
+        voice->phase = phase;
     }
 }

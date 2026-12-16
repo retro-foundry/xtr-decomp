@@ -46,6 +46,8 @@ XtrProjectionRow xtr_road_sample_depth(uint16_t camera_height, uint16_t horizon,
                                        unsigned row, unsigned source_rows, unsigned target_rows);
 XtrProjectionRow xtr_road_sample_depth_range(uint16_t camera_height, uint16_t horizon, bool tall,
                                              unsigned row, unsigned source_rows, unsigned target_rows, XtrDrawDistance);
+unsigned xtr_road_sampled_rows(uint16_t camera_height, uint16_t horizon, bool tall, unsigned source_rows,
+                               unsigned target_rows, XtrDrawDistance, bool original_cutoff);
 bool xtr_road_project_sampled_line(XtrRoadView, XtrProjectionRow, unsigned width, bool half_step,
                                    unsigned samples, unsigned output_height, XtrRoadLine *);
 

@@ -611,12 +611,9 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
             rows = (uint16_t)(reference_rows * output_height / XTR_CHUNKY_HEIGHT);
             const uint16_t horizon = xtr_ram_read16(m, VIEW_ORIGIN);
             const uint16_t camera_height = xtr_ram_read16(m, VIEW_GROUND_HEIGHT);
-            for (; road_rows < rows; ++road_rows) {
-                const XtrProjectionRow row = xtr_road_sample_depth_range(camera_height, horizon, tall,
-                    road_rows, height, rows, distance);
-                if (!row.distance) break;
-                if (xtr_road_has_line(row.distance)) ++base_road_rows;
-            }
+            road_rows = (uint16_t)xtr_road_sampled_rows(camera_height, horizon, tall, height, rows, distance, false);
+            base_road_rows = distance == XTR_DRAW_ORIGINAL ? road_rows :
+                (uint16_t)xtr_road_sampled_rows(camera_height, horizon, tall, height, rows, distance, true);
         }
         const uint16_t pitch = (uint16_t)xtr_cache_pitch(columns);
         const size_t bytes = (size_t)pitch * rows * count;

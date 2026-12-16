@@ -87,5 +87,22 @@ int main(void)
         fprintf(stderr, "full course view cannot sample past the map diagonal safely\n");
         return EXIT_FAILURE;
     }
+    const unsigned heights[] = {0, 1, 20, 90, UINT16_MAX};
+    for (unsigned i = 0; i < sizeof heights / sizeof *heights; ++i) {
+        for (XtrDrawDistance range = XTR_DRAW_ORIGINAL; range <= XTR_DRAW_FULL; ++range) {
+            unsigned road = 0, classic = 0;
+            for (; road < 1080; ++road) {
+                const XtrProjectionRow row = xtr_road_sample_depth_range(heights[i], 192, true,
+                    road, 256, 1080, range);
+                if (!row.distance) break;
+                if (xtr_road_has_line(row.distance)) ++classic;
+            }
+            if (road != xtr_road_sampled_rows(heights[i], 192, true, 256, 1080, range, false) ||
+                classic != xtr_road_sampled_rows(heights[i], 192, true, 256, 1080, range, true)) {
+                fprintf(stderr, "sampled road cutoff differs at height %u, range %d\n", heights[i], range);
+                return EXIT_FAILURE;
+            }
+        }
+    }
     return EXIT_SUCCESS;
 }

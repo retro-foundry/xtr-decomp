@@ -27,8 +27,15 @@ static uint16_t asr_word(uint16_t value, unsigned bits)
 static uint32_t perspective_step(uint32_t direction, int64_t scale, bool half_step)
 {
     const uint32_t numerator = direction << 14;
-    const int64_t quotient = signed_long(numerator) / scale;
-    const uint32_t step = quotient > INT32_MAX || quotient < INT32_MIN ? numerator : (uint32_t)quotient;
+    const int32_t signed_numerator = (int32_t)signed_long(numerator);
+    uint32_t step;
+    if (scale > INT32_MAX) {
+        step = scale == INT64_C(0x80000000) && signed_numerator == INT32_MIN ? UINT32_MAX : 0;
+    } else if (signed_numerator == INT32_MIN && scale == -1) {
+        step = numerator;
+    } else {
+        step = (uint32_t)(signed_numerator / (int32_t)scale);
+    }
     return half_step ? asr_long(step, 1) : step;
 }
 
@@ -110,7 +117,10 @@ XtrProjectionRow xtr_road_sample_depth_range(uint16_t camera_height, uint16_t ho
     if (y >= (horizon - (range != XTR_DRAW_FULL)) * target_rows) return (XtrProjectionRow){0};
     /* Same perspective as $918ba0, now at fractional original scanlines. */
     const uint64_t height = (uint64_t)camera_height << (tall ? 15 : 14);
-    const uint64_t distance = height * target_rows / (horizon * target_rows - y) + 0x200u;
+    const uint64_t numerator = height * target_rows;
+    const unsigned denominator = horizon * target_rows - y;
+    const uint64_t quotient = numerator <= UINT32_MAX ? (uint32_t)numerator / denominator : numerator / denominator;
+    const uint64_t distance = quotient + 0x200u;
     const unsigned cutoff = range == XTR_DRAW_FULL ? XTR_TRACK_FAR_DEPTH * 256u :
         ORIGINAL_ROAD_CUTOFF * (range == XTR_DRAW_EXTENDED ? XTR_EXTENDED_DRAW_MULTIPLIER : 1u);
     if (distance >= cutoff) return (XtrProjectionRow){0};
@@ -118,10 +128,34 @@ XtrProjectionRow xtr_road_sample_depth_range(uint16_t camera_height, uint16_t ho
     return (XtrProjectionRow){sample, UINT32_C(0x10000000) / sample};
 }
 
+unsigned xtr_road_sampled_rows(uint16_t camera_height, uint16_t horizon, bool tall, unsigned source_rows,
+                               unsigned target_rows, XtrDrawDistance range, bool original_cutoff)
+{
+    /* The sampled distance increases with row until the cutoff. Count
+       the visible rows without projecting every one during game ticks. */
+    unsigned first = 0, end = target_rows;
+    while (first < end) {
+        const unsigned row = first + (end - first) / 2;
+        const XtrProjectionRow depth = xtr_road_sample_depth_range(camera_height, horizon, tall,
+                                                                   row, source_rows, target_rows, range);
+        if (depth.distance && (!original_cutoff || xtr_road_has_line(depth.distance))) first = row + 1;
+        else end = row;
+    }
+    return first;
+}
+
 XtrProjectionRow xtr_road_sample_depth(uint16_t camera_height, uint16_t horizon, bool tall,
                                        unsigned row, unsigned source_rows, unsigned target_rows)
 {
     return xtr_road_sample_depth_range(camera_height, horizon, tall, row, source_rows, target_rows, XTR_DRAW_ORIGINAL);
+}
+
+static int64_t scale_sampled_step(int32_t step, uint64_t divisor)
+{
+    if (step >= INT16_MIN && step <= INT16_MAX && divisor <= INT32_MAX)
+        return (step * 65536) / (int32_t)divisor;
+    if (divisor > INT64_MAX) return 0;
+    return (int64_t)step * 65536 / (int64_t)divisor;
 }
 
 bool xtr_road_project_sampled_line(XtrRoadView view, XtrProjectionRow row, unsigned width, bool half_step,
@@ -131,11 +165,11 @@ bool xtr_road_project_sampled_line(XtrRoadView view, XtrProjectionRow row, unsig
     if (!row.reciprocal || !width || !output_height || !samples) return false;
     /* Keep the original native focal scale. A regular source sample spans
        256/output_height of a screen-height unit, or double in short splits. */
-    const int64_t divisor = (int64_t)output_height * samples;
-    const int64_t step_x = signed_long(perspective_step(view.direction_x, row.reciprocal, half_step)) *
-                           (256 * unit) / divisor;
-    const int64_t step_z = signed_long(perspective_step(view.direction_z, row.reciprocal, half_step)) *
-                           (256 * unit) / divisor;
+    const uint64_t divisor = (uint64_t)output_height * samples;
+    const int32_t base_x = (int32_t)signed_long(perspective_step(view.direction_x, row.reciprocal, half_step));
+    const int32_t base_z = (int32_t)signed_long(perspective_step(view.direction_z, row.reciprocal, half_step));
+    const int64_t step_x = scale_sampled_step(base_x, divisor);
+    const int64_t step_z = scale_sampled_step(base_z, divisor);
     const int64_t x = ((int64_t)view.center_x - signed_long(asr_long(view.direction_x * row.distance, 8))) *
                       unit - step_z * (width / 2u);
     const int64_t z = ((int64_t)view.center_z - signed_long(asr_long(view.direction_z * row.distance, 8))) *
