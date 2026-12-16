@@ -26,8 +26,10 @@ model.
 A full-height single-player view on a linear 32-bit RTG screen can draw
 directly into the framebuffer using a 2 MiB Fast RAM texture cache. If a
 further 2 MiB of Fast RAM is available, the renderer caches a second tile
-layout for steep texture scans. The indexed renderer handles other screen
-modes and systems that lack room for the first cache.
+layout for steep texture scans. The 68060 build can use another 8 MiB of
+Fast RAM to join neighboring tiles and draw longer spans. The indexed
+renderer handles other screen modes and systems that lack room for the
+first cache.
 
 The resolution can be set up to 1920x1200, subject to the modes and performance
 of your RTG setup. Use `FPS` to cap how often the CPU draws a frame.

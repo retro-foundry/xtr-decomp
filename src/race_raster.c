@@ -12,7 +12,29 @@ typedef struct {
     bool valid, gradient, transposed;
 } ColourTile;
 
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__mc68060__)
+#define XTR_HAVE_ROAD_ATLAS 1
+
+enum { ATLAS_SLOTS = 32, ATLAS_TILES = 4, ATLAS_SIDE = ATLAS_TILES * TILE_SIDE };
+
+typedef struct {
+    const uint8_t *tile[ATLAS_TILES][ATLAS_TILES];
+    uint32_t used[PALETTE_MASK_WORDS];
+    XtrRoadGridTexture grid;
+    void *context;
+    int32_t x, z;
+    unsigned frame;
+    bool assigned, transpose, ready;
+} AtlasPatch;
+#endif
+
 struct XtrRoadColourCache {
+#ifdef XTR_HAVE_ROAD_ATLAS
+    uint32_t (*atlas)[ATLAS_SIDE * ATLAS_SIDE];
+    AtlasPatch patches[ATLAS_SLOTS];
+    unsigned frame, last_slot;
+    bool atlas_attempted;
+#endif
     const uint8_t *last_tile, *last_rgb;
     bool last_transposed;
     ColourTile tiles[COLOUR_TILES];
@@ -24,6 +46,13 @@ struct XtrRoadColourCache {
 void xtr_road_reset_colours(XtrRoadColourCache *cache)
 {
     if (cache) {
+#ifdef XTR_HAVE_ROAD_ATLAS
+        xtr_frame_free(cache->atlas);
+        cache->atlas = NULL;
+        cache->atlas_attempted = false;
+        cache->frame = 0;
+        memset(cache->patches, 0, sizeof cache->patches);
+#endif
         cache->last_tile = NULL;
         memset(cache->tiles, 0, sizeof cache->tiles);
     }
@@ -31,8 +60,13 @@ void xtr_road_reset_colours(XtrRoadColourCache *cache)
 
 void xtr_road_free_colours(XtrRoadColourCache *cache)
 {
-    if (cache) xtr_frame_free(cache->columns);
-    xtr_frame_free(cache);
+    if (cache) {
+#ifdef XTR_HAVE_ROAD_ATLAS
+        xtr_frame_free(cache->atlas);
+#endif
+        xtr_frame_free(cache->columns);
+        xtr_frame_free(cache);
+    }
 }
 
 bool xtr_road_prepare_colours(XtrRoadColourCache **cache, const uint32_t palette[256])
@@ -41,19 +75,42 @@ bool xtr_road_prepare_colours(XtrRoadColourCache **cache, const uint32_t palette
         *cache = xtr_frame_alloc(sizeof **cache);
         if (!*cache) return false;
         (*cache)->columns = NULL;
+#ifdef XTR_HAVE_ROAD_ATLAS
+        (*cache)->atlas = NULL;
+#endif
 #if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
         (*cache)->columns = xtr_frame_alloc(sizeof (*cache)->pixels);
 #endif
         xtr_road_reset_colours(*cache);
         memcpy((*cache)->palette, palette, sizeof (*cache)->palette);
-        return true;
     }
     XtrRoadColourCache *c = *cache;
+#ifdef XTR_HAVE_ROAD_ATLAS
+    if (!c->atlas_attempted) {
+        c->atlas = xtr_frame_alloc(sizeof *c->atlas * ATLAS_SLOTS);
+        c->atlas_attempted = true;
+    }
+    if (++c->frame == 0) {
+        memset(c->patches, 0, sizeof c->patches);
+        ++c->frame;
+    }
+#endif
     if (!memcmp(c->palette, palette, sizeof c->palette)) return true;
     c->last_tile = NULL;
     uint32_t changed[PALETTE_MASK_WORDS] = {0};
     for (unsigned i = 0; i < 256; ++i)
         if (palette[i] != c->palette[i]) changed[i / 32] |= UINT32_C(1) << (i % 32);
+#ifdef XTR_HAVE_ROAD_ATLAS
+    for (unsigned i = 0; i < ATLAS_SLOTS; ++i) {
+        AtlasPatch *patch = &c->patches[i];
+        if (!patch->ready) continue;
+        for (unsigned j = 0; j < PALETTE_MASK_WORDS; ++j)
+            if (patch->used[j] & changed[j]) {
+                patch->ready = false;
+                break;
+            }
+    }
+#endif
     for (unsigned i = 0; i < COLOUR_TILES; ++i) {
         ColourTile *tile = &c->tiles[i];
         if (!tile->valid || tile->gradient) continue;
@@ -117,6 +174,9 @@ static const uint8_t *colour_tile(XtrRoadColourCache *cache, const uint8_t *sour
            those tiles against its current palette. */
         cache->last_tile = source;
         cache->last_transposed = transpose;
+#ifdef XTR_HAVE_ROAD_ATLAS
+        cache->last_slot = slot;
+#endif
         cache->last_rgb = NULL;
         if (tile->gradient) return NULL;
         if (!tile->valid) {
@@ -198,16 +258,16 @@ static uint32_t in_tile(int32_t fraction, int32_t step, int32_t last)
 /* The word adds accumulate the fractional steps. Apply the X carry with
    the whole-texel step and move the row address only when Z rolls over. */
 static inline void draw_carry_span(uint8_t *output, const uint8_t *texels, unsigned count,
-                                   uint32_t x, uint32_t z, int32_t dx, int32_t dz, bool rgb)
+                                   uint32_t x, uint32_t z, int32_t dx, int32_t dz, bool rgb, unsigned stride)
 {
     uint16_t x_phase = dx < 0 ? (uint16_t)~x : (uint16_t)x;
     uint16_t z_phase = dz < 0 ? (uint16_t)~z : (uint16_t)z;
     const unsigned x_step = dx < 0 ? (unsigned)-dx : (unsigned)dx;
     const unsigned z_step = dz < 0 ? (unsigned)-dz : (unsigned)dz;
     const unsigned x_advance = x_step >> 16;
-    const int z_stride = dz < 0 ? -256 : 256;
+    const int z_stride = dz < 0 ? -(int)stride : (int)stride;
     unsigned column = x >> 16;
-    const uint8_t *row = texels + (z >> 16) * 256;
+    const uint8_t *row = texels + (z >> 16) * stride;
 #define DRAW_CARRY_PIXEL(MOVE, COLUMN_OP, ROW_STEP) \
         "move." MOVE " (%[row],%[column].w*4),(%[output])+\n\t" \
         "add.w %[x_step],%[x_phase]\n\t" \
@@ -270,6 +330,102 @@ static inline void draw_carry_span(uint8_t *output, const uint8_t *texels, unsig
 #undef DRAW_CARRY_PIXEL
 }
 
+#ifdef XTR_HAVE_ROAD_ATLAS
+static const uint8_t *atlas_patch(XtrRoadColourCache *cache, XtrRoadGridTexture grid, void *context,
+                                  int32_t tx, int32_t tz, bool transpose)
+{
+    const uint32_t key = (uint32_t)(tx / ATLAS_TILES) * 31u + (uint32_t)(tz / ATLAS_TILES) * 19u;
+    const unsigned slot = (key ^ (key >> 4) ^ (transpose ? 7u : 0u)) & (ATLAS_SLOTS - 1);
+    AtlasPatch *p = &cache->patches[slot];
+    uint32_t *pixels = cache->atlas[slot];
+    const bool same = p->assigned && p->x == tx && p->z == tz && p->transpose == transpose;
+    if (same && p->frame == cache->frame && p->grid == grid && p->context == context)
+        return p->ready ? (const uint8_t *)pixels : NULL;
+    p->grid = grid;
+    p->context = context;
+    if (!same || !p->ready) memset(p->used, 0, sizeof p->used);
+    p->frame = cache->frame;
+    p->assigned = true;
+    p->x = tx;
+    p->z = tz;
+    p->transpose = transpose;
+    for (unsigned z = 0; z < ATLAS_TILES; ++z) {
+        for (unsigned x = 0; x < ATLAS_TILES; ++x) {
+            const uint8_t *tile = grid(context, tx + (int32_t)x, tz + (int32_t)z);
+            if (same && p->ready && p->tile[z][x] == tile) continue;
+            const uint8_t *rgb = tile ? colour_tile(cache, tile, transpose) : NULL;
+            if (!rgb) {
+                p->ready = false;
+                return NULL;
+            }
+            p->tile[z][x] = tile;
+            for (unsigned j = 0; j < PALETTE_MASK_WORDS; ++j)
+                p->used[j] |= cache->tiles[cache->last_slot].used[j];
+            uint32_t *out = pixels + (transpose ? x * ATLAS_SIDE + z : z * ATLAS_SIDE + x) * TILE_SIDE;
+            /* Both rows are aligned in Fast RAM. Copy one texture row
+               and advance to its place in the wider atlas. */
+            unsigned remaining = TILE_SIDE;
+            __asm__ volatile (
+                "1:\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "move16 (%[src])+,(%[dst])+\n\t"
+                "lea %c[row_skip](%[dst]),%[dst]\n\t"
+                "subq.l #1,%[remaining]\n\t"
+                "bne.s 1b"
+                : [dst] "+&a" (out), [src] "+&a" (rgb), [remaining] "+&d" (remaining)
+                : [row_skip] "i" ((ATLAS_SIDE - TILE_SIDE) * sizeof *out)
+                : "cc", "memory");
+        }
+    }
+    p->ready = true;
+    return (const uint8_t *)pixels;
+}
+
+static unsigned draw_atlas_span(XtrRoadColourCache *cache, XtrRoadGridTexture grid, void *context,
+                                int32_t *tx, int32_t *tz, int32_t *x, int32_t *z, uint8_t *output,
+                                unsigned remaining, int32_t dx, int32_t dz, bool transpose)
+{
+    enum { ATLAS_LIMIT = ATLAS_SIDE << 16 };
+    if (remaining < TILE_SIDE) return 0;
+    const int32_t bx = *tx & -ATLAS_TILES, bz = *tz & -ATLAS_TILES;
+    const uint32_t px = ((uint32_t)(*tx - bx) << 22) + ((uint32_t)*x >> 2);
+    const uint32_t pz = ((uint32_t)(*tz - bz) << 22) + (uint32_t)*z;
+    /* Reject short spans before dividing at either atlas edge. */
+    if (px + (TILE_SIDE - 1u) * (uint32_t)dx >= ATLAS_LIMIT ||
+        pz + (TILE_SIDE - 1u) * (uint32_t)dz >= ATLAS_LIMIT) return 0;
+    uint32_t count = remaining;
+    if (px + (count - 1u) * (uint32_t)dx >= ATLAS_LIMIT) count = in_tile(px, dx, ATLAS_LIMIT - 1);
+    if (pz + (count - 1u) * (uint32_t)dz >= ATLAS_LIMIT) count = in_tile(pz, dz, ATLAS_LIMIT - 1);
+    const uint32_t end_x = px + (count - 1u) * (uint32_t)dx, end_z = pz + (count - 1u) * (uint32_t)dz;
+    if (((end_x ^ px) | (end_z ^ pz)) < (1u << 22)) return 0;
+    const uint8_t *rgb = atlas_patch(cache, grid, context, bx, bz, transpose);
+    if (!rgb) return 0;
+    if (transpose) draw_carry_span(output, rgb, count, pz, px, dz, dx, true, ATLAS_SIDE * 4);
+    else draw_carry_span(output, rgb, count, px, pz, dx, dz, true, ATLAS_SIDE * 4);
+    const int32_t next_x = (int32_t)px + (int32_t)count * dx, next_z = (int32_t)pz + (int32_t)count * dz;
+    *tx = bx + (next_x >> 22);
+    *tz = bz + (next_z >> 22);
+    *x = (next_x & 0x3fffff) << 2;
+    *z = next_z & 0x3fffff;
+    return count;
+}
+
+#endif
+
 /* Sample within one tile with eight extra fraction bits. Shift Z once per
    span so that the texture row and column can share one index word. */
 static inline void draw_sampled_span(uint8_t *output, const uint8_t *texels, unsigned count,
@@ -277,7 +433,7 @@ static inline void draw_sampled_span(uint8_t *output, const uint8_t *texels, uns
 {
     const int32_t dx_texel = dx / 4;
     if (dz > -65536 && dz < 65536 && count >= 8) {
-        draw_carry_span(output, texels, count, (uint32_t)*x >> 2, (uint32_t)*z, dx_texel, dz, rgb);
+        draw_carry_span(output, texels, count, (uint32_t)*x >> 2, (uint32_t)*z, dx_texel, dz, rgb, 256);
         *x += (int32_t)count * dx;
         *z += (int32_t)count * dz;
         return;
@@ -363,10 +519,28 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
        keeps both layouts so that steering can change the choice. */
     const bool transpose = cache && cache->columns && dx > -65536 && dx < 65536 &&
                            (dx < 0 ? -dx : dx) < (step_z < 0 ? -step_z : step_z);
+#ifdef XTR_HAVE_ROAD_ATLAS
+    const bool atlas = cache && cache->atlas && fraction == 8 && !order && grid && width <= 2048 &&
+                       dx >= -262144 && dx <= 262144 && step_z >= -262144 && step_z <= 262144 &&
+                       (transpose || (step_z > -65536 && step_z < 65536));
+    int32_t attempted_x = INT32_MIN, attempted_z = INT32_MIN;
+#endif
 #endif
     int32_t x = (int32_t)line.local_x, z = (int32_t)line.local_z;
     int32_t tile = signed_word(line.tile_slot), tx = line.tile_x, tz = line.tile_z;
     for (unsigned pixel = 0; pixel < width;) {
+#ifdef XTR_HAVE_ROAD_ATLAS
+        if (atlas && ((tx & -ATLAS_TILES) != attempted_x || (tz & -ATLAS_TILES) != attempted_z)) {
+            attempted_x = tx & -ATLAS_TILES;
+            attempted_z = tz & -ATLAS_TILES;
+            const unsigned covered = draw_atlas_span(cache, grid, context, &tx, &tz, &x, &z,
+                                                     output + 4 * pixel, width - pixel, dx, step_z, transpose);
+            if (covered) {
+                pixel += covered;
+                continue;
+            }
+        }
+#endif
         const uint8_t *texels = grid ? grid(context, tx, tz) : texture(context, tile);
         if (!texels) return false;
         const uint32_t across_x = in_tile(x, step_x, limit_x - 4);
@@ -379,7 +553,7 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
         if (!order && fraction == 8 && count) {
             const uint8_t *rgb = cache && count >= 8 ? colour_tile(cache, texels, transpose) : NULL;
             if (rgb && transpose) {
-                draw_carry_span(output + 4 * pixel, rgb, count, (uint32_t)z, (uint32_t)x >> 2, step_z, dx, true);
+                draw_carry_span(output + 4 * pixel, rgb, count, (uint32_t)z, (uint32_t)x >> 2, step_z, dx, true, 256);
                 x += (int32_t)count * step_x;
                 z += (int32_t)count * step_z;
                 pixel = stop;

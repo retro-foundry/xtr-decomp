@@ -49,6 +49,14 @@ static const uint8_t *single_tile(void *context, int32_t x, int32_t z)
     return !x && !z ? context : NULL;
 }
 
+typedef struct { const uint8_t *second; bool vertical; } AtlasTiles;
+
+static const uint8_t *atlas_grid(void *context, int32_t x, int32_t z)
+{
+    const AtlasTiles *tiles = context;
+    return (tiles->vertical ? z : x) == 1 ? tiles->second : origin;
+}
+
 static void expect(bool passed, const char *label)
 {
     if (!passed) {
@@ -195,6 +203,31 @@ int main(void)
     palette[XTR_SKY_INDEX] = 0xffff1133u;
     expect(xtr_road_draw_rgb(gradient, 16, rgb, single_tile, origin, colours, palette) &&
            rgb[0] == palette[XTR_SKY_INDEX] && rgb[15] == palette[51], "gradient changes by output row");
+    xtr_road_reset_colours(colours);
+    memset(origin, 51, sizeof origin);
+    memset(after, 52, sizeof after);
+    memset(before, 53, sizeof before);
+    palette[53] = 0xff998877u;
+    uint32_t atlas_pixels[256];
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        AtlasTiles tiles = {.second = after, .vertical = axis != 0};
+        XtrRoadLine line = axis ? vertical : gradient;
+        if (axis) line.local_z = 32u << 16;
+        else line.local_x = 32u << 18;
+        expect(xtr_road_prepare_colours(&colours, palette), "prepare cross-tile colours");
+        expect(xtr_road_draw_rgb(line, 256, atlas_pixels, atlas_grid, &tiles, colours, palette),
+               "scan across tile and patch boundaries");
+        for (unsigned i = 0; i < 256; ++i)
+            expect(atlas_pixels[i] == palette[i >= 32 && i < 96 ? 52 : 51], "cross-tile colour");
+        palette[52] ^= 0x00110011u;
+        expect(xtr_road_prepare_colours(&colours, palette) &&
+               xtr_road_draw_rgb(line, 256, atlas_pixels, atlas_grid, &tiles, colours, palette) &&
+               atlas_pixels[32] == palette[52], "patch palette update");
+        tiles.second = before;
+        expect(xtr_road_prepare_colours(&colours, palette) &&
+               xtr_road_draw_rgb(line, 256, atlas_pixels, atlas_grid, &tiles, colours, palette) &&
+               atlas_pixels[32] == palette[53] && atlas_pixels[96] == palette[51], "patch tile replacement");
+    }
     xtr_road_free_colours(colours);
     return EXIT_SUCCESS;
 }

@@ -46,6 +46,7 @@ static inline void draw_colour_sprite_column(XtrSpriteBlit draw, uint32_t *outpu
     uint32_t phase = draw.row_phase, carry = draw.row_carry;
     unsigned remaining = draw.rows - 1u;
     unsigned index;
+    /* The remaining-row counter indexes the ramp from the top of the sprite. */
     __asm__ volatile (
         "moveq #0,%[index]\n\t"
         "lsr.l #1,%[carry]\n"
@@ -53,19 +54,20 @@ static inline void draw_colour_sprite_column(XtrSpriteBlit draw, uint32_t *outpu
         "move.b (%[texels],%[phase].w),%[index]\n\t"
         "beq.s 2f\n\t"
         "cmpi.b #32,%[index]\n\t"
-        "bne.s 3f\n\t"
-        "move.l (%[ramp]),(%[output])\n\t"
-        "bra.s 2f\n"
-        "3:\n\t"
+        "beq.s 3f\n\t"
         "move.l (%[palette],%[index].w*4),(%[output])\n"
         "2:\n\t"
         "addx.l %[step],%[phase]\n\t"
         "suba.l %[stride],%[output]\n\t"
-        "subq.l #4,%[ramp]\n\t"
-        "dbra %[remaining],1b"
+        "dbra %[remaining],1b\n\t"
+        "bra.s 4f\n"
+        "3:\n\t"
+        "move.l (%[ramp],%[remaining].l*4),(%[output])\n\t"
+        "bra.s 2b\n"
+        "4:"
         : [output] "+&a" (output), [phase] "+&d" (phase), [carry] "+&d" (carry),
-          [remaining] "+&d" (remaining), [ramp] "+&a" (ramp), [index] "=&d" (index)
-        : [texels] "a" (texels), [step] "d" (draw.row_step), [stride] "a" (stride), [palette] "a" (palette)
+          [remaining] "+&d" (remaining), [index] "=&d" (index)
+        : [texels] "a" (texels), [step] "d" (draw.row_step), [stride] "a" (stride), [palette] "a" (palette), [ramp] "a" (ramp)
         : "cc", "memory");
 }
 #endif
@@ -141,7 +143,7 @@ XtrSpriteResult xtr_draw_sprite_rgb(XtrSpriteBlit draw, uint32_t *dest, unsigned
         uint32_t *output = dest + (bottom - 1u) * pitch + left + x;
 #if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
         if (fast_rows) {
-            draw_colour_sprite_column(draw, output, texels, palette, gradient + bottom - 1u, pitch * sizeof *output);
+            draw_colour_sprite_column(draw, output, texels, palette, gradient + bottom - draw.rows, pitch * sizeof *output);
             continue;
         }
 #endif
