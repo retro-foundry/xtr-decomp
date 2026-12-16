@@ -13,6 +13,7 @@ typedef struct {
 } ColourTile;
 
 struct XtrRoadColourCache {
+    const uint8_t *last_tile, *last_rgb;
     ColourTile tiles[COLOUR_TILES];
     uint32_t palette[256];
     _Alignas(XTR_CACHE_LINE) uint32_t pixels[COLOUR_TILES][TEXELS_PER_TILE];
@@ -20,7 +21,10 @@ struct XtrRoadColourCache {
 
 void xtr_road_reset_colours(XtrRoadColourCache *cache)
 {
-    if (cache) memset(cache->tiles, 0, sizeof cache->tiles);
+    if (cache) {
+        cache->last_tile = NULL;
+        memset(cache->tiles, 0, sizeof cache->tiles);
+    }
 }
 
 void xtr_road_free_colours(XtrRoadColourCache *cache)
@@ -39,6 +43,7 @@ bool xtr_road_prepare_colours(XtrRoadColourCache **cache, const uint32_t palette
     }
     XtrRoadColourCache *c = *cache;
     if (!memcmp(c->palette, palette, sizeof c->palette)) return true;
+    c->last_tile = NULL;
     uint32_t changed[PALETTE_MASK_WORDS] = {0};
     for (unsigned i = 0; i < 256; ++i)
         if (palette[i] != c->palette[i]) changed[i / 32] |= UINT32_C(1) << (i % 32);
@@ -57,8 +62,33 @@ bool xtr_road_prepare_colours(XtrRoadColourCache **cache, const uint32_t palette
 }
 
 #if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+static void bake_tile(uint32_t *output, const uint8_t *source, const uint32_t *palette, uint8_t *seen)
+{
+    /* Mark the indices while expanding the tile. Packing the flags once
+       per palette entry avoids a variable shift and a mask read/write
+       for every texel. */
+    unsigned groups = TEXELS_PER_TILE / 4, index;
+#define BAKE_PIXEL \
+        "move.b (%[source]),%[index]\n\t" \
+        "move.b #1,(%[seen],%[index].w)\n\t" \
+        "move.l (%[palette],%[index].w*4),(%[output])+\n\t" \
+        "addq.l #4,%[source]\n\t"
+    __asm__ volatile (
+        "moveq #0,%[index]\n"
+        "1:\n\t"
+        BAKE_PIXEL BAKE_PIXEL BAKE_PIXEL BAKE_PIXEL
+        "subq.l #1,%[groups]\n\t"
+        "bne.s 1b"
+        : [output] "+&a" (output), [source] "+&a" (source),
+          [groups] "+&d" (groups), [index] "=&d" (index)
+        : [palette] "a" (palette), [seen] "a" (seen)
+        : "cc", "memory");
+#undef BAKE_PIXEL
+}
+
 static const uint8_t *colour_tile(XtrRoadColourCache *cache, const uint8_t *source)
 {
+    if (cache->last_tile == source) return cache->last_rgb;
     /* Chk tiles have four byte lanes, which can have different sampling
        addresses. Probe on the complete address so lanes remain distinct. */
     unsigned slot = ((uintptr_t)source >> 14) & (COLOUR_TILES - 1);
@@ -67,23 +97,25 @@ static const uint8_t *colour_tile(XtrRoadColourCache *cache, const uint8_t *sour
         uint32_t *pixels = cache->pixels[slot];
         if (!tile->source) {
             tile->source = source;
-            for (unsigned i = 0; i < TEXELS_PER_TILE; ++i) {
-                const unsigned index = source[i * 4];
-                pixels[i] = cache->palette[index];
-                tile->used[index / 32] |= UINT32_C(1) << (index % 32);
-            }
-            tile->gradient = (tile->used[XTR_SKY_INDEX / 32] & (UINT32_C(1) << (XTR_SKY_INDEX % 32))) != 0;
+            uint8_t seen[256] = {0};
+            bake_tile(pixels, source, cache->palette, seen);
+            for (unsigned i = 0; i < 256; ++i)
+                if (seen[i]) tile->used[i / 32] |= UINT32_C(1) << (i % 32);
+            tile->gradient = seen[XTR_SKY_INDEX] != 0;
             tile->valid = true;
         }
         if (tile->source != source) continue;
         /* Gradient entries depend on the output row. The span samples
            those tiles against its current palette. */
+        cache->last_tile = source;
+        cache->last_rgb = NULL;
         if (tile->gradient) return NULL;
         if (!tile->valid) {
             for (unsigned i = 0; i < TEXELS_PER_TILE; ++i) pixels[i] = cache->palette[source[i * 4]];
             tile->valid = true;
         }
-        return (const uint8_t *)pixels;
+        cache->last_rgb = (const uint8_t *)pixels;
+        return cache->last_rgb;
     }
     return NULL;
 }
