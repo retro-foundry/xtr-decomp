@@ -262,6 +262,36 @@ static void fill(uint32_t *dest, size_t count, uint32_t colour)
     for (size_t x = 0; x < count; ++x) dest[x] = colour;
 }
 
+static void expand_row(uint32_t *restrict dest, const uint8_t *restrict pixel,
+                        const uint32_t *restrict colours, unsigned count)
+{
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+    unsigned groups = count >> 2;
+    if (groups) {
+        uint32_t index;
+        __asm__ volatile (
+            "moveq #0,%[index]\n"
+            "1:\n\t"
+            "move.b (%[source])+,%[index]\n\t"
+            "move.l (%[palette],%[index].w*4),(%[dest])+\n\t"
+            "move.b (%[source])+,%[index]\n\t"
+            "move.l (%[palette],%[index].w*4),(%[dest])+\n\t"
+            "move.b (%[source])+,%[index]\n\t"
+            "move.l (%[palette],%[index].w*4),(%[dest])+\n\t"
+            "move.b (%[source])+,%[index]\n\t"
+            "move.l (%[palette],%[index].w*4),(%[dest])+\n\t"
+            "subq.l #1,%[groups]\n\t"
+            "bne.s 1b"
+            : [dest] "+&a" (dest), [source] "+&a" (pixel), [index] "=&d" (index),
+              [groups] "+&d" (groups)
+            : [palette] "a" (colours)
+            : "cc", "memory");
+    }
+    count &= 3u;
+#endif
+    for (unsigned x = 0; x < count; ++x) dest[x] = colours[pixel[x]];
+}
+
 static void raster_row(uint32_t *restrict dest, int count, const uint8_t *restrict pixel, bool double_x,
                        uint32_t *restrict colours, uint32_t default_sky, const XtrNativeStorage *state,
                        uint32_t sky, uint32_t ground, int distance, XtrPixelFormat format)
@@ -274,7 +304,7 @@ static void raster_row(uint32_t *restrict dest, int count, const uint8_t *restri
     else if (double_x) {
         for (int x = 0; x < count; x += 2) dest[x] = dest[x + 1] = colours[pixel[x / 2]];
     } else {
-        for (int x = 0; x < count; ++x) dest[x] = colours[pixel[x]];
+        expand_row(dest, pixel, colours, (unsigned)count);
     }
 }
 

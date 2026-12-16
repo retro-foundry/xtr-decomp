@@ -35,6 +35,14 @@ static const uint8_t *jump_grid(void *context, int32_t x, int32_t z)
     return NULL;
 }
 
+static const uint8_t *reverse_grid(void *context, int32_t x, int32_t z)
+{
+    Visit *visit = context;
+    if (visit->reads++ == 0 && x == 128 && z == 5) return origin;
+    if (visit->reads == 2 && x == 127 && z == 4) return before;
+    return NULL;
+}
+
 static void expect(bool passed, const char *label)
 {
     if (!passed) {
@@ -91,6 +99,26 @@ int main(void)
     expect(xtr_road_draw_linear(extended, 4, output, grid, &visit) &&
            !memcmp(output, (uint8_t[]){11,22,22,22}, sizeof output) && visit.reads == 2,
            "wide tile-grid corner without row wrap");
+
+    visit = (Visit){0};
+    const XtrRoadLine sampled = {
+        .step_x = (uint32_t)-512, .step_z = 512,
+        .local_x = 65528u << 8, .local_z = 16382u << 8,
+        .tile_x = 127, .tile_z = 4, .extra_fraction = 8,
+    };
+    expect(xtr_road_draw_linear(sampled, 4, output, grid, &visit) &&
+           !memcmp(output, (uint8_t[]){11,22,22,22}, sizeof output) && visit.reads == 2,
+           "sampled forward corner");
+
+    visit = (Visit){0};
+    const XtrRoadLine sampled_reverse = {
+        .step_x = 257, .step_z = (uint32_t)-257,
+        .local_x = 4, .local_z = 1, .tile_x = 128, .tile_z = 5, .extra_fraction = 8,
+    };
+    expect(xtr_road_draw_linear(sampled_reverse, 4, output, reverse_grid, &visit) &&
+           !memcmp(output, (uint8_t[]){9,24,24,24}, sizeof output) && visit.reads == 2,
+           "sampled backward corner with fractional carry");
+
     visit = (Visit){0};
     origin[0xfcu] = 19;
     after[0x3f00u] = 27;

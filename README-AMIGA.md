@@ -18,8 +18,10 @@ uses the original draw distance.
 Use AmigaOS 3.0+, Fast RAM and a Picasso96 or CyberGraphX driver that provides
 the requested mode in 15-bit colour or higher. High-resolution play is
 intended for a modern accelerator or accelerated emulation. A WinUAE
-68060 profile set to 50 MHz struggled at 640x480. Use the compatible 68020
-build on accelerators that expose a different CPU model.
+68060 profile set to 50 MHz drew a 640x480 Road Circuit 1 frame in 322 ms
+on average, down from 476 ms with the C road sampling and palette loops.
+Use the compatible 68020 build on accelerators that expose a different CPU
+model.
 
 The resolution can be set up to 1920x1200, subject to the modes and performance
 of your RTG setup. Use `FPS` to cap how often the CPU draws a frame.

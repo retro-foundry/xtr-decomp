@@ -49,6 +49,37 @@ static uint32_t in_tile(int32_t fraction, int32_t step, int32_t last)
     return UINT32_MAX;
 }
 
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+/* Sample within one tile with eight extra fraction bits. Shift Z once per
+   span so that the texture row and column can share one index word. */
+static inline void draw_sampled_span(uint8_t *output, const uint8_t *texels, unsigned count,
+                                     int32_t *x, int32_t *z, int32_t dx, int32_t dz)
+{
+    uint32_t column = (uint32_t)*x, row = (uint32_t)*z << 8;
+    uint32_t xbits, index;
+    const uint32_t row_step = (uint32_t)dz << 8;
+    __asm__ volatile (
+        "1:\n\t"
+        "move.l %[column],%[xbits]\n\t"
+        "move.l %[row],%[index]\n\t"
+        "swap %[xbits]\n\t"
+        "swap %[index]\n\t"
+        "move.b %[xbits],%[index]\n\t"
+        "and.w #0x3ffc,%[index]\n\t"
+        "move.b (%[texels],%[index].w),(%[output])+\n\t"
+        "add.l %[dx],%[column]\n\t"
+        "add.l %[row_step],%[row]\n\t"
+        "subq.l #1,%[count]\n\t"
+        "bne.s 1b"
+        : [column] "+&d" (column), [row] "+&d" (row), [output] "+&a" (output),
+          [count] "+&d" (count), [xbits] "=&d" (xbits), [index] "=&d" (index)
+        : [texels] "a" (texels), [dx] "d" (dx), [row_step] "d" (row_step)
+        : "cc", "memory");
+    *x = (int32_t)column;
+    *z = (int32_t)row >> 8;
+}
+#endif
+
 static bool draw_grid_jumps(XtrRoadLine line, uint16_t width, uint8_t *output,
                              XtrRoadGridTexture texture, void *context,
                              int32_t step_x, int32_t step_z, int32_t limit_x, int32_t limit_z)
@@ -102,6 +133,12 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
         if (count > across_x) count = across_x;
         if (count > across_z) count = across_z;
         const unsigned stop = pixel + count;
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+        if (!order && fraction == 8 && count) {
+            draw_sampled_span(output + pixel, texels, count, &x, &z, step_x, step_z);
+            pixel = stop;
+        } else
+#endif
         for (; pixel < stop; ++pixel) {
             const unsigned offset = (((unsigned)z >> fraction) & 0x3f00u) | (((unsigned)x >> (8 + fraction)) & 0xfcu);
             output[order ? order[pixel] : pixel] = texels[offset];
