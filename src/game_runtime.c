@@ -92,7 +92,7 @@ static uint16_t read16(void *ctx, uint32_t at)
 {
     if (at & 1u) fail(ctx, XTR_GAME_READ_FAULT, "Unaligned callback word", at);
     const uint8_t *p = access(ctx, at, 2, true);
-    return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+    return xtr_read_be16(p);
 }
 
 static uint32_t read32(void *ctx, uint32_t at)
@@ -100,7 +100,7 @@ static uint32_t read32(void *ctx, uint32_t at)
     XtrGame *g = ctx;
     if (at & 1u) fail(g, XTR_GAME_READ_FAULT, "Unaligned callback longword", at);
     const uint8_t *p = xtr_storage_read_span(&g->storage, at, 4);
-    if (p) return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    if (p) return xtr_read_be32(p);
     const uint32_t high = read16(g, at);
     return (high << 16) | read16(g, at + 2);
 }
@@ -109,8 +109,7 @@ static void write16(void *ctx, uint32_t at, uint16_t v)
 {
     if (at & 1u) fail(ctx, XTR_GAME_WRITE_FAULT, "Unaligned callback word", at);
     uint8_t *p = access(ctx, at, 2, false);
-    p[0] = (uint8_t)(v >> 8);
-    p[1] = (uint8_t)v;
+    xtr_write_be16(p, v);
 }
 
 static void write32(void *ctx, uint32_t at, uint32_t v)
@@ -119,10 +118,7 @@ static void write32(void *ctx, uint32_t at, uint32_t v)
     if (at & 1u) fail(g, XTR_GAME_WRITE_FAULT, "Unaligned callback longword", at);
     uint8_t *p = xtr_storage_write_span(&g->storage, at, 4);
     if (p) {
-        p[0] = (uint8_t)(v >> 24);
-        p[1] = (uint8_t)(v >> 16);
-        p[2] = (uint8_t)(v >> 8);
-        p[3] = (uint8_t)v;
+        xtr_write_be32(p, v);
     } else {
         write16(g, at, (uint16_t)(v >> 16));
         write16(g, at + 2, (uint16_t)v);
@@ -188,7 +184,8 @@ static uint8_t *render_span(void *ctx, uint32_t at, uint32_t bytes)
 
 static XtrEffectMemory effects(void *ctx)
 {
-    return (XtrEffectMemory){ctx, menu_span, 0x8e2d7c, read32(ctx, 0x8e154a), 0x8e38bc};
+    XtrGame *g = ctx;
+    return (XtrEffectMemory){ctx, menu_span, 0x8e2d7c, read32(ctx, 0x8e154a), 0x8e38bc, g->storage.race};
 }
 
 static XtrEffectMemory render_memory(void *ctx)

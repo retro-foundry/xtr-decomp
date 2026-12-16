@@ -19,6 +19,7 @@ typedef struct {
     void *context;
     uint8_t *(*memory)(void *, uint32_t address, uint32_t bytes);
     uint32_t vectors, decay_sprite_bank, angles;
+    uint8_t *race_ram;
 } XtrEffectMemory;
 
 typedef struct {

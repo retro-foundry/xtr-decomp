@@ -45,6 +45,57 @@ static inline uint8_t *xtr_storage_write_span(XtrNativeStorage *storage,
     return (uint8_t *)xtr_storage_read_span(storage, offset, length);
 }
 
+/* The Amiga builds target the 68020 and later, which support unaligned
+ * word and longword moves for the game's packed big-endian records. */
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+typedef struct __attribute__((packed, may_alias)) { uint16_t value; } XtrBeWord;
+typedef struct __attribute__((packed, may_alias)) { uint32_t value; } XtrBeLong;
+#endif
+
+static inline uint16_t xtr_read_be16(const uint8_t *bytes)
+{
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+    uint16_t value;
+    __asm__("move.w %1,%0" : "=d"(value) : "m"(*(const XtrBeWord *)bytes) : "cc");
+    return value;
+#else
+    return (uint16_t)((uint16_t)bytes[0] << 8 | bytes[1]);
+#endif
+}
+
+static inline uint32_t xtr_read_be32(const uint8_t *bytes)
+{
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+    uint32_t value;
+    __asm__("move.l %1,%0" : "=d"(value) : "m"(*(const XtrBeLong *)bytes) : "cc");
+    return value;
+#else
+    return (uint32_t)bytes[0] << 24 | (uint32_t)bytes[1] << 16 | (uint32_t)bytes[2] << 8 | bytes[3];
+#endif
+}
+
+static inline void xtr_write_be16(uint8_t *bytes, uint16_t value)
+{
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+    __asm__("move.w %1,%0" : "=m"(*(XtrBeWord *)bytes) : "d"(value) : "cc");
+#else
+    bytes[0] = (uint8_t)(value >> 8);
+    bytes[1] = (uint8_t)value;
+#endif
+}
+
+static inline void xtr_write_be32(uint8_t *bytes, uint32_t value)
+{
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+    __asm__("move.l %1,%0" : "=m"(*(XtrBeLong *)bytes) : "d"(value) : "cc");
+#else
+    bytes[0] = (uint8_t)(value >> 24);
+    bytes[1] = (uint8_t)(value >> 16);
+    bytes[2] = (uint8_t)(value >> 8);
+    bytes[3] = (uint8_t)value;
+#endif
+}
+
 static inline uint8_t xtr_storage_peek8(const XtrNativeStorage *storage, uint32_t offset)
 {
     const uint8_t *p = xtr_storage_read_span(storage, offset, 1);
@@ -54,7 +105,7 @@ static inline uint8_t xtr_storage_peek8(const XtrNativeStorage *storage, uint32_
 static inline uint16_t xtr_storage_peek16(const XtrNativeStorage *storage, uint32_t offset)
 {
     const uint8_t *p = xtr_storage_read_span(storage, offset, 2);
-    if (p) return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+    if (p) return xtr_read_be16(p);
     return (uint16_t)((uint16_t)xtr_storage_peek8(storage, offset) << 8 |
                       xtr_storage_peek8(storage, offset + 1));
 }
@@ -62,7 +113,7 @@ static inline uint16_t xtr_storage_peek16(const XtrNativeStorage *storage, uint3
 static inline uint32_t xtr_storage_peek32(const XtrNativeStorage *storage, uint32_t offset)
 {
     const uint8_t *p = xtr_storage_read_span(storage, offset, 4);
-    if (p) return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    if (p) return xtr_read_be32(p);
     return (uint32_t)xtr_storage_peek16(storage, offset) << 16 |
            xtr_storage_peek16(storage, offset + 2);
 }

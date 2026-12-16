@@ -32,7 +32,7 @@ enum {
 
 static uint8_t *span(XtrEffectMemory m, uint32_t at, uint32_t size)
 {
-    return m.memory(m.context, at, size);
+    return xtr_ram_span(m, at, size);
 }
 
 typedef struct {
@@ -241,8 +241,7 @@ static const uint8_t *road_grid_texture(void *context, int32_t x, int32_t z)
        Read live entries, but reuse the checked texture span for runs of
        identical tiles. Track edits remain visible on the next draw. */
     const uint8_t *entry = t->map + 4 * (z * XTR_TRACK_TILE_COLUMNS + x);
-    const uint32_t address = (uint32_t)entry[0] << 24 | (uint32_t)entry[1] << 16 |
-                             (uint32_t)entry[2] << 8 | entry[3];
+    const uint32_t address = xtr_read_be32(entry);
     if (!t->last_texture || address != t->last_address) {
         t->last_texture = span(t->memory, address, 0x4000);
         t->last_address = address;
