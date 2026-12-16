@@ -126,9 +126,16 @@ static const uint8_t *colour_tile(XtrRoadColourCache *cache, const uint8_t *sour
         if (transpose) {
             uint32_t *column = cache->columns[slot];
             if (!tile->transposed) {
-                for (unsigned x = 0; x < TILE_SIDE; ++x)
-                    for (unsigned z = 0; z < TILE_SIDE; ++z)
-                        *column++ = pixels[z * TILE_SIDE + x];
+                /* Reuse each source cache line across four columns. */
+                for (unsigned x = 0; x < TILE_SIDE; x += 4, column += 4 * TILE_SIDE) {
+                    for (unsigned z = 0; z < TILE_SIDE; ++z) {
+                        const uint32_t *row = pixels + z * TILE_SIDE + x;
+                        column[z] = row[0];
+                        column[z + TILE_SIDE] = row[1];
+                        column[z + 2 * TILE_SIDE] = row[2];
+                        column[z + 3 * TILE_SIDE] = row[3];
+                    }
+                }
                 tile->transposed = true;
             }
             pixels = cache->columns[slot];
