@@ -329,9 +329,29 @@ void xtr_race_present_rgb_init(XtrRaceRgb *rgb, const XtrNativeStorage *state, X
     const int height = canvas.output_height;
     const int horizon = height - canvas.road_rows, base = height - canvas.base_road_rows;
     for (unsigned i = 0; i < 256; ++i) rgb->colours[i] = xtr_encode_pixel(0xff000000u | palette[i], format);
-    for (int y = 0; y < height; ++y)
-        rgb->gradient[y] = gradient_colour(state, sky, ground, sampled_gradient(y, horizon, base, height),
-                                          palette[PALETTE_SKY], format);
+    if (!height) return;
+
+    /* Advance the quotient and remainder of (y - base) * HEIGHT / height.
+       This preserves the rounded ramp positions when the output is taller. */
+    int distance = gradient_distance(-base, height);
+    int fraction = -base * HEIGHT - distance * height;
+    const int step = HEIGHT / height, remainder = HEIGHT % height;
+    int previous = INT32_MIN;
+    uint32_t colour = 0;
+    for (int y = 0; y < height; ++y) {
+        const int ramp = y >= horizon ? max_int(0, distance) : distance;
+        if (ramp != previous) {
+            colour = gradient_colour(state, sky, ground, ramp, palette[PALETTE_SKY], format);
+            previous = ramp;
+        }
+        rgb->gradient[y] = colour;
+        distance += step;
+        fraction += remainder;
+        if (fraction >= height) {
+            fraction -= height;
+            ++distance;
+        }
+    }
 }
 
 void xtr_race_present_rgb_sky(XtrRaceRgb *rgb, const uint8_t *indexed, unsigned pitch,

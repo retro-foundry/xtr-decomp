@@ -56,7 +56,10 @@ static XtrSpritePlacement project_sprite(XtrSpriteView view, XtrSpritePose sprit
     int32_t center_pixel = signed_word(center);
     if (view.source_rows) {
         width = width * view.x_scale / 256u;
-        center_pixel = (int32_t)((int64_t)64 * signed_word(side) * view.x_scale / ((int64_t)depth * 256));
+        const int32_t lateral = signed_word(side);
+        const int32_t divisor = depth * 4;
+        center_pixel = view.x_scale <= UINT16_MAX ? lateral * (int32_t)view.x_scale / divisor :
+            (int32_t)((int64_t)lateral * view.x_scale / divisor);
     }
     if (!width) return result;
     int32_t left = center_pixel - (int32_t)(width >> 1) + (view.width >> 1);
@@ -93,9 +96,15 @@ static XtrSpritePlacement project_sprite(XtrSpriteView view, XtrSpritePose sprit
                                          view.vertical_origin - 1u));
     if (view.source_rows) {
         const int32_t origin = (int32_t)view.vertical_origin - 1;
+        const int32_t divisor = adjusted_depth * (int32_t)view.source_rows;
         height = height * view.height / view.source_rows;
-        top = (int32_t)(((int64_t)vertical_numerator + (int64_t)origin * adjusted_depth) * view.height /
-                        ((int64_t)adjusted_depth * view.source_rows));
+        /* Normal view sizes admit a 32-bit divide. Preserve the full
+           product and its rounding for large or distant projections. */
+        const int64_t offset = (int64_t)vertical_numerator + (int64_t)origin * adjusted_depth;
+        enum { HEIGHT_BOUND = 2048 };
+        if (view.height <= HEIGHT_BOUND && offset > INT32_MIN / HEIGHT_BOUND && offset <= INT32_MAX / HEIGHT_BOUND)
+            top = (int32_t)offset * (int32_t)view.height / divisor;
+        else top = (int32_t)(offset * view.height / divisor);
     }
     if (!height) return result;
     int32_t bottom = top + (int32_t)height - 1;

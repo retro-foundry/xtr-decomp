@@ -658,7 +658,9 @@ static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRender
         stats->effects += (unsigned)(cars_and_effects - cars);
         stats->objects += (unsigned)(scene.count - cars_and_effects);
     }
-    xtr_scene_sort(r->scene, scene.count);
+    /* Only the painter's pass needs depth order. The metadata pass
+       still updates activation and computes the maximum dirty extent. */
+    if (dest.pixels) xtr_scene_sort(r->scene, scene.count);
     return draw_scene(&scene, stats, dest, view);
 }
 
