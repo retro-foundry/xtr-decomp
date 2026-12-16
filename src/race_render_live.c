@@ -412,7 +412,7 @@ typedef struct {
     XtrSceneBasis basis;
     size_t count;
     XtrDrawDistance distance;
-    bool read_only;
+    bool read_only, activation_only;
 } Scene;
 
 static bool project(Scene *s, uint32_t object, XtrScenePoint position, bool car)
@@ -473,7 +473,8 @@ static bool walk_objects(Scene *s, uint32_t view, uint32_t object, uint16_t last
             xtr_ram_write16(m, object + 6, 1);
             continue;
         case XTR_SCENE_PROJECT:
-            if (!project(s, object, (XtrScenePoint){x, xtr_ram_read16(m, object + 4)}, false)) return false;
+            if (!s->activation_only && !project(s, object, (XtrScenePoint){x, xtr_ram_read16(m, object + 4)}, false))
+                return false;
             break;
         case XTR_SCENE_KEEP: break;
         }
@@ -608,39 +609,44 @@ static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRender
         write_marker(m, MARKER_FIRST, angles.first, origin);
     }
 
-    const uint32_t angle = yaw_index(m, view_yaw(m, dest, view));
+    /* A sampled view draws the full canvas when it presents. Its field pass
+       still places markers and wakes objects before the next simulation step. */
+    const bool activation_only = dest.output_height && !dest.pixels;
     Scene scene = {
-        .renderer = r, .memory = m,
-        .camera = view_origin(m, dest, view),
-        .basis = {xtr_ram_read16(m, angle), xtr_ram_read16(m, angle + 0x168)},
-        .distance = dest.distance,
-        .read_only = dest.motion != NULL,
+        .renderer = r, .memory = m, .distance = dest.distance,
+        .read_only = dest.motion != NULL, .activation_only = activation_only,
     };
+    size_t cars = 0, cars_and_effects = 0;
     const uint16_t count = xtr_ram_read16(m, CAR_COUNT);
     if (!count || count > 8) return "invalid XTR car count for scene";
-    for (uint32_t i = 0; i < count; ++i) {
-        const uint32_t car = ROSTER + CAR_STRIDE * i;
-        const XtrRaceMotionPose *pose = motion_pose(dest.motion, car);
-        const XtrScenePoint point = pose ? (XtrScenePoint){pose->car_x >> 17, pose->car_z >> 17} :
-                                          (XtrScenePoint){xtr_ram_read16(m, car + 0x74), xtr_ram_read16(m, car + 0x76)};
-        if (!project(&scene, car, point, true))
-            return full;
+    if (!activation_only) {
+        const uint32_t angle = yaw_index(m, view_yaw(m, dest, view));
+        scene.camera = view_origin(m, dest, view);
+        scene.basis = (XtrSceneBasis){xtr_ram_read16(m, angle), xtr_ram_read16(m, angle + 0x168)};
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t car = ROSTER + CAR_STRIDE * i;
+            const XtrRaceMotionPose *pose = motion_pose(dest.motion, car);
+            const XtrScenePoint point = pose ? (XtrScenePoint){pose->car_x >> 17, pose->car_z >> 17} :
+                                              (XtrScenePoint){xtr_ram_read16(m, car + 0x74), xtr_ram_read16(m, car + 0x76)};
+            if (!project(&scene, car, point, true))
+                return full;
+        }
+        cars = scene.count;
+        uint16_t last = xtr_ram_read16(m, EFFECT_LAST);
+        if (!(last & 0x8000u)) {
+            uint32_t effect = xtr_ram_read32(m, EFFECT_LIST);
+            do {
+                uint16_t x;
+                while (!(x = xtr_ram_read16(m, effect + 2)) || (x & 0x8000u)) effect += 16;
+                const uint32_t graphic = xtr_ram_read32(m, effect + 8);
+                const XtrScenePoint pos = xtr_scene_effect_position((XtrScenePoint){x, xtr_ram_read16(m, effect + 4)},
+                    (XtrScenePoint){xtr_ram_read16(m, graphic), xtr_ram_read16(m, graphic + 8)});
+                if (!project(&scene, effect, pos, false)) return full;
+                effect += 16;
+            } while (last--);
+        }
+        cars_and_effects = scene.count;
     }
-    const size_t cars = scene.count;
-    uint16_t last = xtr_ram_read16(m, EFFECT_LAST);
-    if (!(last & 0x8000u)) {
-        uint32_t effect = xtr_ram_read32(m, EFFECT_LIST);
-        do {
-            uint16_t x;
-            while (!(x = xtr_ram_read16(m, effect + 2)) || (x & 0x8000u)) effect += 16;
-            const uint32_t graphic = xtr_ram_read32(m, effect + 8);
-            const XtrScenePoint pos = xtr_scene_effect_position((XtrScenePoint){x, xtr_ram_read16(m, effect + 4)},
-                (XtrScenePoint){xtr_ram_read16(m, graphic), xtr_ram_read16(m, graphic + 8)});
-            if (!project(&scene, effect, pos, false)) return full;
-            effect += 16;
-        } while (last--);
-    }
-    const size_t cars_and_effects = scene.count;
     if (!walk_objects(&scene, view, xtr_ram_read32(m, TRANSIENT_OBJECTS), xtr_ram_read16(m, TRANSIENT_LAST)) ||
         !walk_objects(&scene, view, xtr_ram_read32(m, PRIMARY_OBJECTS), xtr_ram_read16(m, PRIMARY_LAST)))
         return full;
@@ -658,8 +664,7 @@ static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRender
         stats->effects += (unsigned)(cars_and_effects - cars);
         stats->objects += (unsigned)(scene.count - cars_and_effects);
     }
-    /* Only the painter's pass needs depth order. The metadata pass
-       still updates activation and computes the maximum dirty extent. */
+    if (activation_only) return NULL;
     if (dest.pixels) xtr_scene_sort(r->scene, scene.count);
     return draw_scene(&scene, stats, dest, view);
 }
@@ -717,9 +722,9 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
     }
     const uint16_t pitch = wide ? r->canvas.pitch : columns;
     const uint32_t view_bytes = (uint32_t)pitch * rows;
-    /* The game still owns scene activation, the ring and the dirty bounds.
-       When presenting interpolated motion, only the host draw needs pixels.
-       Always paint the first frame and any changed layout or paused frame. */
+    /* A sampled frame redraws the full visible area at presentation time.
+       Keep scene activation and the buffer ring current on intervening fields.
+       Paint the first frame and any changed layout or paused frame. */
     const bool metadata_only = r->smooth && output_height && r->have_motion && !trace &&
         previous_canvas.pixels && previous_canvas.columns == columns && previous_canvas.rows == rows &&
         previous_canvas.count == count && previous_canvas.output_height == output_height &&
