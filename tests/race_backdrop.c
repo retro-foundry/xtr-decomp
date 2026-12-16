@@ -1,4 +1,5 @@
 #include "race_backdrop.h"
+#include "frame_memory.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,5 +77,25 @@ int main(void)
     }
     expect(sampled[(clear - 1u) * PITCH] == 0xad && sampled[(HEIGHT - ROAD_ROWS) * PITCH] == 0xad,
            "fractional panorama leaves other bands for the compositor");
+    XtrPanoramaCache cache = {0};
+    uint8_t cached[sizeof sampled];
+    XtrPanorama native = {359 * 30 + 29, 0, 8, 4, 1, 30};
+    for (unsigned reload = 0; reload < 2; ++reload) {
+        for (unsigned step = 1; step <= 2; ++step) {
+            uint16_t fast_clear = 0;
+            native.source_column_step = 30 * step;
+            memset(sampled, 0xad, sizeof sampled);
+            memset(cached, 0xad, sizeof cached);
+            expect(xtr_panorama_draw_sampled(native, WIDTH, PITCH, HEIGHT, HEIGHT, ROAD_ROWS, 256,
+                                              sampled, panorama, &clear) &&
+                   xtr_panorama_draw_sampled_cached(native, WIDTH, PITCH, HEIGHT, HEIGHT, ROAD_ROWS, 256,
+                                                     cached, panorama, &fast_clear, &cache) &&
+                   cache.rows && clear == fast_clear && !memcmp(cached, sampled, sizeof cached),
+                   "cached panorama preserves wrapped and alternating columns");
+        }
+        for (unsigned i = 0; i < sizeof panorama; ++i) panorama[i] ^= 0x53;
+        cache.source = NULL;
+    }
+    xtr_frame_free(cache.rows);
     return EXIT_SUCCESS;
 }

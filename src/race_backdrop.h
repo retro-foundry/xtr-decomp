@@ -20,6 +20,12 @@ typedef struct {
     uint32_t source_row_step, source_column_step;
 } XtrPanorama;
 
+typedef struct {
+    const uint8_t *source;
+    uint8_t (*rows)[30][360];
+    bool allocation_attempted;
+} XtrPanoramaCache;
+
 enum { XTR_SKY_INDEX = 32 };
 
 XtrBackdropBand xtr_backdrop_band(uint16_t width, uint16_t height, uint16_t previous,
@@ -32,6 +38,10 @@ bool xtr_panorama_draw_linear(XtrPanorama plot, uint16_t width, uint16_t pitch, 
 bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height, uint16_t source_rows,
                                uint16_t road_rows, unsigned x_scale, uint8_t *destination, const uint8_t *source,
                                uint16_t *clear_rows);
+bool xtr_panorama_draw_sampled_cached(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height,
+                                     uint16_t source_rows, uint16_t road_rows, unsigned x_scale,
+                                     uint8_t *destination, const uint8_t *source, uint16_t *clear_rows,
+                                     XtrPanoramaCache *cache);
 
 /* Blit the column-major panorama into the race's byte-lane indexed buffer.
  * Column steps are signed big-endian longwords in the original layout table. */

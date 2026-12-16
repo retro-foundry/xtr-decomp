@@ -1,6 +1,7 @@
 #include "race_raster.h"
-#include "race_backdrop.h"
+#include "chunky_frame.h"
 #include "frame_memory.h"
+#include "race_backdrop.h"
 
 #include <string.h>
 
@@ -18,7 +19,7 @@ typedef struct {
 enum { ATLAS_SLOTS = 32, ATLAS_TILES = 4, ATLAS_SIDE = ATLAS_TILES * TILE_SIDE };
 
 typedef struct {
-    const uint8_t *tile[ATLAS_TILES][ATLAS_TILES];
+    const uint8_t *tile[ATLAS_TILES][2 * ATLAS_TILES];
     uint32_t used[PALETTE_MASK_WORDS];
     XtrRoadGridTexture grid;
     void *context;
@@ -30,10 +31,10 @@ typedef struct {
 
 struct XtrRoadColourCache {
 #ifdef XTR_HAVE_ROAD_ATLAS
-    uint32_t (*atlas)[ATLAS_SIDE * ATLAS_SIDE];
+    uint32_t *atlas;
     AtlasPatch patches[ATLAS_SLOTS];
     unsigned frame, last_slot;
-    bool atlas_attempted;
+    bool atlas_attempted, atlas_wide;
 #endif
     const uint8_t *last_tile, *last_rgb;
     bool last_transposed;
@@ -50,6 +51,7 @@ void xtr_road_reset_colours(XtrRoadColourCache *cache)
         xtr_frame_free(cache->atlas);
         cache->atlas = NULL;
         cache->atlas_attempted = false;
+        cache->atlas_wide = false;
         cache->frame = 0;
         memset(cache->patches, 0, sizeof cache->patches);
 #endif
@@ -87,7 +89,7 @@ bool xtr_road_prepare_colours(XtrRoadColourCache **cache, const uint32_t palette
     XtrRoadColourCache *c = *cache;
 #ifdef XTR_HAVE_ROAD_ATLAS
     if (!c->atlas_attempted) {
-        c->atlas = xtr_frame_alloc(sizeof *c->atlas * ATLAS_SLOTS);
+        c->atlas = xtr_frame_alloc(sizeof *c->atlas * ATLAS_SLOTS * ATLAS_SIDE * ATLAS_SIDE);
         c->atlas_attempted = true;
     }
     if (++c->frame == 0) {
@@ -334,10 +336,15 @@ static inline void draw_carry_span(uint8_t *output, const uint8_t *texels, unsig
 static const uint8_t *atlas_patch(XtrRoadColourCache *cache, XtrRoadGridTexture grid, void *context,
                                   int32_t tx, int32_t tz, bool transpose)
 {
-    const uint32_t key = (uint32_t)(tx / ATLAS_TILES) * 31u + (uint32_t)(tz / ATLAS_TILES) * 19u;
-    const unsigned slot = (key ^ (key >> 4) ^ (transpose ? 7u : 0u)) & (ATLAS_SLOTS - 1);
+    const bool wide = cache->atlas_wide;
+    const unsigned tiles_x = (wide && !transpose) ? 2 * ATLAS_TILES : ATLAS_TILES;
+    const unsigned tiles_z = (wide && transpose) ? 2 * ATLAS_TILES : ATLAS_TILES;
+    const unsigned pitch = wide ? 2 * ATLAS_SIDE : ATLAS_SIDE;
+    const uint32_t key = (uint32_t)(tx >> (wide && !transpose ? 3 : 2)) * 31u +
+                         (uint32_t)(tz >> (wide && transpose ? 3 : 2)) * 19u;
+    const unsigned slot = (key ^ (key >> 4) ^ (transpose ? 7u : 0u)) & ((ATLAS_SLOTS >> wide) - 1);
     AtlasPatch *p = &cache->patches[slot];
-    uint32_t *pixels = cache->atlas[slot];
+    uint32_t *pixels = cache->atlas + (slot << wide) * ATLAS_SIDE * ATLAS_SIDE;
     const bool same = p->assigned && p->x == tx && p->z == tz && p->transpose == transpose;
     if (same && p->frame == cache->frame && p->grid == grid && p->context == context)
         return p->ready ? (const uint8_t *)pixels : NULL;
@@ -349,19 +356,20 @@ static const uint8_t *atlas_patch(XtrRoadColourCache *cache, XtrRoadGridTexture 
     p->x = tx;
     p->z = tz;
     p->transpose = transpose;
-    for (unsigned z = 0; z < ATLAS_TILES; ++z) {
-        for (unsigned x = 0; x < ATLAS_TILES; ++x) {
+    for (unsigned z = 0; z < tiles_z; ++z) {
+        for (unsigned x = 0; x < tiles_x; ++x) {
+            const unsigned row = transpose ? x : z, column = transpose ? z : x;
             const uint8_t *tile = grid(context, tx + (int32_t)x, tz + (int32_t)z);
-            if (same && p->ready && p->tile[z][x] == tile) continue;
+            if (same && p->ready && p->tile[row][column] == tile) continue;
             const uint8_t *rgb = tile ? colour_tile(cache, tile, transpose) : NULL;
             if (!rgb) {
                 p->ready = false;
                 return NULL;
             }
-            p->tile[z][x] = tile;
+            p->tile[row][column] = tile;
             for (unsigned j = 0; j < PALETTE_MASK_WORDS; ++j)
                 p->used[j] |= cache->tiles[cache->last_slot].used[j];
-            uint32_t *out = pixels + (transpose ? x * ATLAS_SIDE + z : z * ATLAS_SIDE + x) * TILE_SIDE;
+            uint32_t *out = pixels + (row * pitch + column) * TILE_SIDE;
             /* Both rows are aligned in Fast RAM. Copy one texture row
                and advance to its place in the wider atlas. */
             unsigned remaining = TILE_SIDE;
@@ -383,11 +391,11 @@ static const uint8_t *atlas_patch(XtrRoadColourCache *cache, XtrRoadGridTexture 
                 "move16 (%[src])+,(%[dst])+\n\t"
                 "move16 (%[src])+,(%[dst])+\n\t"
                 "move16 (%[src])+,(%[dst])+\n\t"
-                "lea %c[row_skip](%[dst]),%[dst]\n\t"
+                "adda.w %[row_skip],%[dst]\n\t"
                 "subq.l #1,%[remaining]\n\t"
                 "bne.s 1b"
                 : [dst] "+&a" (out), [src] "+&a" (rgb), [remaining] "+&d" (remaining)
-                : [row_skip] "i" ((ATLAS_SIDE - TILE_SIDE) * sizeof *out)
+                : [row_skip] "d" ((pitch - TILE_SIDE) * sizeof *out)
                 : "cc", "memory");
         }
     }
@@ -399,23 +407,26 @@ static unsigned draw_atlas_span(XtrRoadColourCache *cache, XtrRoadGridTexture gr
                                 int32_t *tx, int32_t *tz, int32_t *x, int32_t *z, uint8_t *output,
                                 unsigned remaining, int32_t dx, int32_t dz, bool transpose)
 {
-    enum { ATLAS_LIMIT = ATLAS_SIDE << 16 };
     if (remaining < TILE_SIDE) return 0;
-    const int32_t bx = *tx & -ATLAS_TILES, bz = *tz & -ATLAS_TILES;
+    const bool wide = cache->atlas_wide;
+    const unsigned atlas_width = (wide && !transpose) ? 2 * ATLAS_TILES : ATLAS_TILES;
+    const unsigned atlas_height = (wide && transpose) ? 2 * ATLAS_TILES : ATLAS_TILES;
+    const uint32_t limit_x = atlas_width << 22, limit_z = atlas_height << 22;
+    const int32_t bx = *tx & -(int32_t)atlas_width, bz = *tz & -(int32_t)atlas_height;
     const uint32_t px = ((uint32_t)(*tx - bx) << 22) + ((uint32_t)*x >> 2);
     const uint32_t pz = ((uint32_t)(*tz - bz) << 22) + (uint32_t)*z;
     /* Reject short spans before dividing at either atlas edge. */
-    if (px + (TILE_SIDE - 1u) * (uint32_t)dx >= ATLAS_LIMIT ||
-        pz + (TILE_SIDE - 1u) * (uint32_t)dz >= ATLAS_LIMIT) return 0;
+    if (px + (TILE_SIDE - 1u) * (uint32_t)dx >= limit_x ||
+        pz + (TILE_SIDE - 1u) * (uint32_t)dz >= limit_z) return 0;
     uint32_t count = remaining;
-    if (px + (count - 1u) * (uint32_t)dx >= ATLAS_LIMIT) count = in_tile(px, dx, ATLAS_LIMIT - 1);
-    if (pz + (count - 1u) * (uint32_t)dz >= ATLAS_LIMIT) count = in_tile(pz, dz, ATLAS_LIMIT - 1);
+    if (px + (count - 1u) * (uint32_t)dx >= limit_x) count = in_tile(px, dx, limit_x - 1);
+    if (pz + (count - 1u) * (uint32_t)dz >= limit_z) count = in_tile(pz, dz, limit_z - 1);
     const uint32_t end_x = px + (count - 1u) * (uint32_t)dx, end_z = pz + (count - 1u) * (uint32_t)dz;
     if (((end_x ^ px) | (end_z ^ pz)) < (1u << 22)) return 0;
     const uint8_t *rgb = atlas_patch(cache, grid, context, bx, bz, transpose);
     if (!rgb) return 0;
-    if (transpose) draw_carry_span(output, rgb, count, pz, px, dz, dx, true, ATLAS_SIDE * 4);
-    else draw_carry_span(output, rgb, count, px, pz, dx, dz, true, ATLAS_SIDE * 4);
+    if (transpose) draw_carry_span(output, rgb, count, pz, px, dz, dx, true, (ATLAS_SIDE * 4) << wide);
+    else draw_carry_span(output, rgb, count, px, pz, dx, dz, true, (ATLAS_SIDE * 4) << wide);
     const int32_t next_x = (int32_t)px + (int32_t)count * dx, next_z = (int32_t)pz + (int32_t)count * dz;
     *tx = bx + (next_x >> 22);
     *tz = bz + (next_z >> 22);
@@ -523,6 +534,13 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
     const bool atlas = cache && cache->atlas && fraction == 8 && !order && grid && width <= 2048 &&
                        dx >= -262144 && dx <= 262144 && step_z >= -262144 && step_z <= 262144 &&
                        (transpose || (step_z > -65536 && step_z < 65536));
+    const bool use_wide = width == XTR_CHUNKY_WIDTH;
+    if (atlas && cache->atlas_wide != use_wide) {
+        memset(cache->patches, 0, sizeof cache->patches);
+        cache->atlas_wide = use_wide;
+    }
+    const int mask_x = -(use_wide && !transpose ? 2 * ATLAS_TILES : ATLAS_TILES);
+    const int mask_z = -(use_wide && transpose ? 2 * ATLAS_TILES : ATLAS_TILES);
     int32_t attempted_x = INT32_MIN, attempted_z = INT32_MIN;
 #endif
 #endif
@@ -530,9 +548,9 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
     int32_t tile = signed_word(line.tile_slot), tx = line.tile_x, tz = line.tile_z;
     for (unsigned pixel = 0; pixel < width;) {
 #ifdef XTR_HAVE_ROAD_ATLAS
-        if (atlas && ((tx & -ATLAS_TILES) != attempted_x || (tz & -ATLAS_TILES) != attempted_z)) {
-            attempted_x = tx & -ATLAS_TILES;
-            attempted_z = tz & -ATLAS_TILES;
+        if (atlas && ((tx & mask_x) != attempted_x || (tz & mask_z) != attempted_z)) {
+            attempted_x = tx & mask_x;
+            attempted_z = tz & mask_z;
             const unsigned covered = draw_atlas_span(cache, grid, context, &tx, &tz, &x, &z,
                                                      output + 4 * pixel, width - pixel, dx, step_z, transpose);
             if (covered) {

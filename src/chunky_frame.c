@@ -1,5 +1,7 @@
 #include "chunky_frame.h"
 
+#include <stdbool.h>
+
 #define WIDTH XTR_CHUNKY_WIDTH
 #define HEIGHT XTR_CHUNKY_HEIGHT
 
@@ -15,6 +17,29 @@ void xtr_chunky_read_lanes(uint8_t *dest, const uint8_t *source, size_t bytes)
 static void stamp(XtrUiCanvas out, XtrChunkyBox view, const uint8_t *glyph, int x, int y, int w, int h,
                   const uint32_t *colours, unsigned count)
 {
+    /* Check the bounds once for a fully visible, native-size glyph. */
+    if (out.scale == 1 && x >= view.left && y >= view.top &&
+        x - view.left <= view.width - w && y - view.top <= view.height - h && count <= 16 &&
+        out.format <= XTR_PIXEL_BGRA) {
+        uint32_t encoded[16] = {0};
+        for (unsigned pen = 1; pen < count; ++pen)
+            encoded[pen] = xtr_encode_pixel(0xff000000u | colours[pen], out.format);
+        const int pitch = out.pitch ? out.pitch : out.width;
+        uint32_t *dst = out.pixels + y * pitch;
+        for (int j = 0; j < h; ++j) {
+            bool drawn = false;
+            for (int i = 0; i < w; ++i) {
+                const unsigned pen = *glyph++;
+                if (pen && pen < count) {
+                    dst[x + i] = encoded[pen];
+                    drawn = true;
+                }
+            }
+            if (drawn && out.retained_sky) out.retained_sky[y + j] = 0;
+            dst += pitch;
+        }
+        return;
+    }
     for (int j = 0; j < h; ++j) {
         for (int i = 0; i < w; ++i) {
             const unsigned index = glyph[j * w + i];

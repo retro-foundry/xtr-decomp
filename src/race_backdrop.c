@@ -1,4 +1,5 @@
 #include "race_backdrop.h"
+#include "frame_memory.h"
 #include "race_canvas.h"
 #include <string.h>
 
@@ -82,9 +83,49 @@ bool xtr_panorama_draw_linear(XtrPanorama plot, uint16_t width, uint16_t pitch, 
     return true;
 }
 
-bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height, uint16_t source_rows,
-                               uint16_t road_rows, unsigned x_scale, uint8_t *destination, const uint8_t *source,
-                               uint16_t *clear_rows)
+static void panorama_cache_rows(XtrPanoramaCache *cache, const uint8_t *source)
+{
+    if (cache->source == source) return;
+    cache->source = source;
+    for (unsigned y = 0; y < 30; ++y) {
+        for (unsigned x = 0; x < 360; ++x) {
+            const uint8_t pen = source[30 * x + 29 - y];
+            cache->rows[0][y][x] = pen;
+            cache->rows[1][y][x / 2 + (x & 1u) * 180] = pen;
+        }
+    }
+}
+
+static unsigned panorama_copy_rows(XtrPanorama plot, unsigned width, unsigned pitch, unsigned height,
+                                   unsigned road_rows, unsigned first, unsigned step,
+                                   uint8_t *destination, const uint8_t *source, XtrPanoramaCache *cache)
+{
+    panorama_cache_rows(cache, source);
+    const unsigned sky = height - road_rows, columns = 360 / step;
+    const unsigned start = first / step;
+    const unsigned parity = step == 2 && (first & 1u) ? 180 : 0;
+    unsigned y = 0;
+    for (; y < sky && y < plot.height; ++y) {
+        const unsigned texel = y * plot.source_row_step;
+        if (texel >= 30) break;
+        const uint8_t *src = cache->rows[step - 1][texel] + parity;
+        uint8_t *row = destination + (sky - y - 1) * pitch;
+        unsigned remaining = width, at = start;
+        while (remaining) {
+            const unsigned count = remaining < columns - at ? remaining : columns - at;
+            memcpy(row, src + at, count);
+            row += count;
+            remaining -= count;
+            at = 0;
+        }
+    }
+    return sky - y;
+}
+
+bool xtr_panorama_draw_sampled_cached(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height,
+                                     uint16_t source_rows, uint16_t road_rows, unsigned x_scale,
+                                     uint8_t *destination, const uint8_t *source, uint16_t *clear_rows,
+                                     XtrPanoramaCache *cache)
 {
     if (!source_rows || !x_scale || width > XTR_RACE_MAX_COLUMNS || pitch < width || road_rows >= height) return false;
     uint16_t offsets[XTR_RACE_MAX_COLUMNS];
@@ -99,6 +140,17 @@ bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch,
     const unsigned step_offset = (step_columns % 360u) * 30u;
     const unsigned step_remainder = (unsigned)dx - step_columns * x_scale;
     const unsigned first_column = (unsigned)phase / x_scale;
+    if (cache && source_rows == height && !step_remainder && step_columns >= 1 && step_columns <= 2) {
+        if (!cache->allocation_attempted) {
+            cache->allocation_attempted = true;
+            cache->rows = xtr_frame_alloc(2 * sizeof *cache->rows);
+        }
+        if (cache->rows) {
+            *clear_rows = (uint16_t)panorama_copy_rows(plot, width, pitch, height, road_rows, first_column,
+                                                     step_columns, destination, source, cache);
+            return true;
+        }
+    }
     unsigned offset = first_column * 30u;
     unsigned remainder = (unsigned)phase - first_column * x_scale;
     /* The original panorama repeats every 360 columns. Carry the
@@ -123,7 +175,30 @@ bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch,
         if (texel == previous) memcpy(row, row + pitch, width);
         else {
             const uint8_t *colour = source + 29u - texel;
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+            unsigned groups = width >> 2;
+            const uint16_t *index = offsets;
+            unsigned offset;
+            if (groups)
+                __asm__ volatile (
+                    "1:\n\t"
+                    "move.w (%[index])+,%[offset]\n\t"
+                    "move.b (%[colour],%[offset].w),(%[row])+\n\t"
+                    "move.w (%[index])+,%[offset]\n\t"
+                    "move.b (%[colour],%[offset].w),(%[row])+\n\t"
+                    "move.w (%[index])+,%[offset]\n\t"
+                    "move.b (%[colour],%[offset].w),(%[row])+\n\t"
+                    "move.w (%[index])+,%[offset]\n\t"
+                    "move.b (%[colour],%[offset].w),(%[row])+\n\t"
+                    "subq.l #1,%[groups]\n\t"
+                    "bne.s 1b"
+                    : [index] "+&a" (index), [row] "+&a" (row), [groups] "+&d" (groups),
+                      [offset] "=&d" (offset)
+                    : [colour] "a" (colour) : "cc", "memory");
+            for (unsigned x = 0; x < (width & 3u); ++x) row[x] = colour[index[x]];
+#else
             for (unsigned x = 0; x < width; ++x) row[x] = colour[offsets[x]];
+#endif
             previous = texel;
         }
         native_y += row_step;
@@ -135,6 +210,14 @@ bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch,
     }
     *clear_rows = (uint16_t)(sky_rows + 1u - y);
     return true;
+}
+
+bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch, uint16_t height, uint16_t source_rows,
+                               uint16_t road_rows, unsigned x_scale, uint8_t *destination, const uint8_t *source,
+                               uint16_t *clear_rows)
+{
+    return xtr_panorama_draw_sampled_cached(plot, width, pitch, height, source_rows, road_rows,
+                                           x_scale, destination, source, clear_rows, NULL);
 }
 
 static uint32_t read_step(const uint8_t *p)

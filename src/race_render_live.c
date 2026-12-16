@@ -1,7 +1,6 @@
 #include "race_render_live.h"
 #include "frame_memory.h"
 #include "chunky_frame.h"
-#include "race_backdrop.h"
 #include "race_display_config.h"
 #include "race_extra_view.h"
 #include "race_projectile_pool.h"
@@ -81,6 +80,7 @@ void xtr_race_renderer_release(XtrRaceRenderer *r)
     xtr_frame_free(r->scene);
     xtr_frame_free(r->wide_pixels);
     xtr_frame_free(r->road.depths);
+    xtr_frame_free(r->panorama.rows);
     xtr_road_free_colours(r->road_colours);
     *r = (XtrRaceRenderer){0};
 }
@@ -125,6 +125,8 @@ bool xtr_race_reserve_scene(XtrRaceRenderer *r, XtrEffectMemory m)
         XTR_RACE_POSE_CARS + XTR_PRIMARY_SPRITES + XTR_TRANSIENT_SPRITES +
         XTR_DUST_CARS * ((XTR_DUST_BANK_BYTES - 2u) / XTR_EFFECT_OBJECT_BYTES);
     xtr_road_reset_colours(r->road_colours);
+    r->panorama.source = NULL;
+    r->panorama.allocation_attempted = r->panorama.rows != NULL;
     if (capacity <= r->scene_capacity) return true;
     XtrSceneEntry *next = xtr_frame_alloc(capacity * sizeof *next);
     if (!next) return false;
@@ -171,7 +173,8 @@ const char *xtr_render_snapshot(XtrCallbackState *f, XtrEffectMemory m)
     return NULL;
 }
 
-static const char *draw_backdrop(XtrEffectMemory m, XtrRenderStats *stats, Target dest, uint32_t camera,
+static const char *draw_backdrop(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats,
+                                 Target dest, uint32_t camera,
                                  uint16_t previous)
 {
     const uint16_t width = xtr_ram_read16(m, VIEW_WIDTH), height = xtr_ram_read16(m, VIEW_HEIGHT);
@@ -197,9 +200,9 @@ static const char *draw_backdrop(XtrEffectMemory m, XtrRenderStats *stats, Targe
         const uint32_t address = xtr_ram_read32(m, PANORAMA_PIXELS);
         bool drawn;
         if (dest.output_height) {
-            drawn = xtr_panorama_draw_sampled(plot, dest.width, dest.pitch, dest.height, height, dest.road_rows,
-                                              dest.output_height * dest.samples, dest.pixels, span(m, address, 360u * 30),
-                                              dest.clear_sky_rows);
+            drawn = xtr_panorama_draw_sampled_cached(plot, dest.width, dest.pitch, dest.height, height, dest.road_rows,
+                                                     dest.output_height * dest.samples, dest.pixels,
+                                                     span(m, address, 360u * 30), dest.clear_sky_rows, &r->panorama);
         } else if (dest.linear) {
             drawn = xtr_panorama_draw_linear(plot, dest.width, dest.pitch, dest.height, dest.pixels, span(m, address, 360u * 30));
         } else {
@@ -672,7 +675,7 @@ static const char *render_scene(XtrRaceRenderer *r, XtrEffectMemory m, XtrRender
 static const char *draw_view(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderStats *stats, Target surface,
                              uint32_t dst, uint32_t camera, uint16_t previous)
 {
-    const char *error = draw_backdrop(m, stats, surface, camera, previous);
+    const char *error = draw_backdrop(r, m, stats, surface, camera, previous);
     if (!error && surface.rgb)
         xtr_race_present_rgb_sky(surface.rgb, surface.pixels, surface.pitch, surface.height - surface.road_rows,
                                  *surface.clear_sky_rows);

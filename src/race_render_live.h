@@ -3,6 +3,7 @@
 
 #include "callback_state.h"
 #include "chunky_frame.h"
+#include "race_backdrop.h"
 #include "race_canvas.h"
 #include "race_effects.h"
 #include "race_projection.h"
@@ -56,6 +57,7 @@ typedef struct {
     uint8_t *wide_pixels;
     size_t wide_capacity;
     XtrSampledRoad road;
+    XtrPanoramaCache panorama;
     uint16_t output_width, output_height;
     XtrDrawDistance distance;
     bool smooth;
