@@ -174,6 +174,20 @@ int main(void)
     for (unsigned i = 0; i < 16; ++i) expect(rgb[i] == palette[51], "updated RGB texture colour");
 
     xtr_road_reset_colours(colours);
+    const XtrRoadLine vertical = {.step_x = (uint32_t)-65536, .extra_fraction = 8};
+    for (unsigned row = 1; row < 16; ++row) origin[row * 256] = 52;
+    palette[52] = 0xff987654u;
+    for (unsigned update = 0; update < 2; ++update) {
+        expect(xtr_road_prepare_colours(&colours, palette), "update both tile layouts");
+        expect(xtr_road_draw_rgb(gradient, 16, rgb, single_tile, origin, colours, palette), "horizontal tile layout");
+        for (unsigned i = 0; i < 16; ++i) expect(rgb[i] == palette[51], "horizontal texture colour");
+        expect(xtr_road_draw_rgb(vertical, 16, rgb, single_tile, origin, colours, palette), "vertical tile layout");
+        expect(rgb[0] == palette[51], "vertical first texel");
+        for (unsigned i = 1; i < 16; ++i) expect(rgb[i] == palette[52], "vertical texture colour");
+        palette[52] = 0xff654321u;
+    }
+
+    xtr_road_reset_colours(colours);
     origin[0] = XTR_SKY_INDEX;
     palette[XTR_SKY_INDEX] = 0xffddee00u;
     expect(xtr_road_draw_rgb(gradient, 16, rgb, single_tile, origin, colours, palette) &&

@@ -4,19 +4,21 @@
 
 #include <string.h>
 
-enum { COLOUR_TILES = 128, TEXELS_PER_TILE = 64 * 64, PALETTE_MASK_WORDS = 256 / 32 };
+enum { COLOUR_TILES = 128, TILE_SIDE = 64, TEXELS_PER_TILE = TILE_SIDE * TILE_SIDE, PALETTE_MASK_WORDS = 256 / 32 };
 
 typedef struct {
     const uint8_t *source;
     uint32_t used[PALETTE_MASK_WORDS];
-    bool valid, gradient;
+    bool valid, gradient, transposed;
 } ColourTile;
 
 struct XtrRoadColourCache {
     const uint8_t *last_tile, *last_rgb;
+    bool last_transposed;
     ColourTile tiles[COLOUR_TILES];
     uint32_t palette[256];
     _Alignas(XTR_CACHE_LINE) uint32_t pixels[COLOUR_TILES][TEXELS_PER_TILE];
+    uint32_t (*columns)[TEXELS_PER_TILE];
 };
 
 void xtr_road_reset_colours(XtrRoadColourCache *cache)
@@ -29,6 +31,7 @@ void xtr_road_reset_colours(XtrRoadColourCache *cache)
 
 void xtr_road_free_colours(XtrRoadColourCache *cache)
 {
+    if (cache) xtr_frame_free(cache->columns);
     xtr_frame_free(cache);
 }
 
@@ -37,6 +40,10 @@ bool xtr_road_prepare_colours(XtrRoadColourCache **cache, const uint32_t palette
     if (!*cache) {
         *cache = xtr_frame_alloc(sizeof **cache);
         if (!*cache) return false;
+        (*cache)->columns = NULL;
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+        (*cache)->columns = xtr_frame_alloc(sizeof (*cache)->pixels);
+#endif
         xtr_road_reset_colours(*cache);
         memcpy((*cache)->palette, palette, sizeof (*cache)->palette);
         return true;
@@ -53,6 +60,7 @@ bool xtr_road_prepare_colours(XtrRoadColourCache **cache, const uint32_t palette
         for (unsigned j = 0; j < PALETTE_MASK_WORDS; ++j) {
             if (tile->used[j] & changed[j]) {
                 tile->valid = false;
+                tile->transposed = false;
                 break;
             }
         }
@@ -86,9 +94,9 @@ static void bake_tile(uint32_t *output, const uint8_t *source, const uint32_t *p
 #undef BAKE_PIXEL
 }
 
-static const uint8_t *colour_tile(XtrRoadColourCache *cache, const uint8_t *source)
+static const uint8_t *colour_tile(XtrRoadColourCache *cache, const uint8_t *source, bool transpose)
 {
-    if (cache->last_tile == source) return cache->last_rgb;
+    if (cache->last_tile == source && cache->last_transposed == transpose) return cache->last_rgb;
     /* Chk tiles have four byte lanes, which can have different sampling
        addresses. Probe on the complete address so lanes remain distinct. */
     unsigned slot = ((uintptr_t)source >> 14) & (COLOUR_TILES - 1);
@@ -108,11 +116,22 @@ static const uint8_t *colour_tile(XtrRoadColourCache *cache, const uint8_t *sour
         /* Gradient entries depend on the output row. The span samples
            those tiles against its current palette. */
         cache->last_tile = source;
+        cache->last_transposed = transpose;
         cache->last_rgb = NULL;
         if (tile->gradient) return NULL;
         if (!tile->valid) {
             for (unsigned i = 0; i < TEXELS_PER_TILE; ++i) pixels[i] = cache->palette[source[i * 4]];
             tile->valid = true;
+        }
+        if (transpose) {
+            uint32_t *column = cache->columns[slot];
+            if (!tile->transposed) {
+                for (unsigned x = 0; x < TILE_SIDE; ++x)
+                    for (unsigned z = 0; z < TILE_SIDE; ++z)
+                        *column++ = pixels[z * TILE_SIDE + x];
+                tile->transposed = true;
+            }
+            pixels = cache->columns[slot];
         }
         cache->last_rgb = (const uint8_t *)pixels;
         return cache->last_rgb;
@@ -331,6 +350,13 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
         return grid && view_step != INT32_MIN &&
                draw_grid_jumps(line, width, output, grid, context, step_x, -view_step, limit_x, limit_z, colours);
     const int32_t step_z = -view_step;
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+    const int32_t dx = step_x / 4;
+    /* Use the slower-moving axis for the row carry. The colour cache
+       keeps both layouts so that steering can change the choice. */
+    const bool transpose = cache && cache->columns && dx > -65536 && dx < 65536 &&
+                           (dx < 0 ? -dx : dx) < (step_z < 0 ? -step_z : step_z);
+#endif
     int32_t x = (int32_t)line.local_x, z = (int32_t)line.local_z;
     int32_t tile = signed_word(line.tile_slot), tx = line.tile_x, tz = line.tile_z;
     for (unsigned pixel = 0; pixel < width;) {
@@ -344,8 +370,13 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
         const unsigned stop = pixel + count;
 #if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
         if (!order && fraction == 8 && count) {
-            const uint8_t *rgb = cache && count >= 8 ? colour_tile(cache, texels) : NULL;
-            if (rgb || !colours) {
+            const uint8_t *rgb = cache && count >= 8 ? colour_tile(cache, texels, transpose) : NULL;
+            if (rgb && transpose) {
+                draw_carry_span(output + 4 * pixel, rgb, count, (uint32_t)z, (uint32_t)x >> 2, step_z, dx, true);
+                x += (int32_t)count * step_x;
+                z += (int32_t)count * step_z;
+                pixel = stop;
+            } else if (rgb || !colours) {
                 draw_sampled_span(output + (rgb ? 4 * pixel : pixel), rgb ? rgb : texels,
                                   count, &x, &z, step_x, step_z, rgb != NULL);
                 pixel = stop;
