@@ -25,6 +25,9 @@ typedef struct {
  * layout table gives the byte advance after each screen column. */
 XtrSpriteResult xtr_draw_sprite(XtrSpriteBlit draw, uint8_t *destination, size_t destination_size,
                                 const uint8_t *source, const uint8_t *column_steps);
+XtrSpriteResult xtr_draw_sprite_rgb(XtrSpriteBlit draw, uint32_t *dest, unsigned pitch, unsigned width, unsigned height,
+                                    const uint8_t *source, const uint32_t palette[256], const uint32_t *gradient);
+
 
 #ifdef __cplusplus
 }

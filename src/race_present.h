@@ -25,6 +25,19 @@ typedef struct {
 
 typedef struct { const char *error; uint32_t address; } XtrRacePresentResult;
 
+typedef struct {
+    uint32_t *pixels, *gradient;
+    uint32_t colours[256];
+    unsigned width, pitch;
+} XtrRaceRgb;
+
+void xtr_race_present_rgb_init(XtrRaceRgb *, const XtrNativeStorage *, XtrRaceCanvas,
+                                const uint32_t palette[256], XtrPixelFormat);
+void xtr_race_present_rgb_sky(XtrRaceRgb *, const uint8_t *indexed, unsigned pitch, unsigned sky_rows, unsigned clear_rows);
+XtrRacePresentResult xtr_race_present_rgb_overlay(const XtrNativeStorage *, const XtrRaceArt *, XtrRaceCanvas,
+                                                  const uint32_t palette[256], XtrRaceRgb *, XtrPixelFormat);
+
+
 void xtr_race_present_light_palette(XtrRaceArt *art, const uint8_t rgb[XTR_LIGHT_COLOURS * 3]);
 XtrRacePresentResult xtr_race_present_palette(const XtrNativeStorage *state, uint32_t palette[256]);
 XtrRacePresentResult xtr_race_present_capture(const XtrNativeStorage *state,

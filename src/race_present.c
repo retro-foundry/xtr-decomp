@@ -313,14 +313,45 @@ static void expand_row(uint32_t *restrict dest, const uint8_t *restrict pixel,
     for (unsigned x = 0; x < count; ++x) dest[x] = colours[pixel[x]];
 }
 
+static uint32_t gradient_colour(const XtrNativeStorage *state, uint32_t sky, uint32_t ground,
+                                int distance, uint32_t base, XtrPixelFormat format)
+{
+    const uint32_t rgb = distance >= 0 && ground ?
+        xtr_storage_peek32(state, ground + (uint32_t)min_int(distance, 255) * 4u) :
+        sky ? xtr_storage_peek32(state, sky + (uint32_t)clamp(-distance - 1, 0, 255) * 4u) : base;
+    return xtr_encode_pixel(0xff000000u | rgb, format);
+}
+
+void xtr_race_present_rgb_init(XtrRaceRgb *rgb, const XtrNativeStorage *state, XtrRaceCanvas canvas,
+                                const uint32_t palette[256], XtrPixelFormat format)
+{
+    const uint32_t sky = xtr_storage_peek32(state, SKY_RAMP), ground = xtr_storage_peek32(state, GROUND_RAMP);
+    const int height = canvas.output_height;
+    const int horizon = height - canvas.road_rows, base = height - canvas.base_road_rows;
+    for (unsigned i = 0; i < 256; ++i) rgb->colours[i] = xtr_encode_pixel(0xff000000u | palette[i], format);
+    for (int y = 0; y < height; ++y)
+        rgb->gradient[y] = gradient_colour(state, sky, ground, sampled_gradient(y, horizon, base, height),
+                                          palette[PALETTE_SKY], format);
+}
+
+void xtr_race_present_rgb_sky(XtrRaceRgb *rgb, const uint8_t *indexed, unsigned pitch,
+                              unsigned sky_rows, unsigned clear_rows)
+{
+    for (unsigned y = 0; y < sky_rows; ++y) {
+        uint32_t *row = rgb->pixels + y * rgb->pitch;
+        if (y < clear_rows) fill(row, rgb->width, rgb->gradient[y]);
+        else {
+            rgb->colours[PALETTE_SKY] = rgb->gradient[y];
+            expand_row(row, indexed + y * pitch, rgb->colours, rgb->width);
+        }
+    }
+}
+
 static void raster_row(uint32_t *restrict dest, int count, const uint8_t *restrict pixel, bool double_x,
                        uint32_t *restrict colours, uint32_t default_sky, const XtrNativeStorage *state,
                        uint32_t sky, uint32_t ground, int distance, XtrPixelFormat format)
 {
-    const uint32_t gradient = distance >= 0 && ground ?
-        xtr_storage_peek32(state, ground + (uint32_t)min_int(distance, 255) * 4u) :
-        sky ? xtr_storage_peek32(state, sky + (uint32_t)clamp(-distance - 1, 0, 255) * 4u) : default_sky;
-    colours[PALETTE_SKY] = xtr_encode_pixel(0xff000000u | gradient, format);
+    colours[PALETTE_SKY] = gradient_colour(state, sky, ground, distance, default_sky, format);
     if (!pixel) fill(dest, (size_t)count, colours[PALETTE_SKY]);
     else if (double_x) {
         for (int x = 0; x < count; x += 2) dest[x] = dest[x + 1] = colours[pixel[x / 2]];
@@ -347,7 +378,7 @@ static void draw_car(XtrUiCanvas out, const uint32_t *palette, const XtrNativeSt
 static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrRaceArt *art,
                                       const uint8_t *pixels, size_t bytes, const XtrRaceCanvas *canvas,
                                       const uint32_t palette[256], uint32_t *frame, unsigned output_pitch,
-                                      XtrPixelFormat format)
+                                      XtrPixelFormat format, bool overlay)
 {
     const unsigned count = view_count(state);
     const int width = canvas ? canvas->output_width : WIDTH;
@@ -362,7 +393,8 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
     const XtrUiCanvas ui = {frame, width, output_height, scale, pitch, format};
     const uint32_t black = xtr_encode_pixel(0xff000000u, format);
     _Alignas(XTR_CACHE_LINE) uint32_t colours[256];
-    for (unsigned i = 0; i < 256; ++i) colours[i] = xtr_encode_pixel(0xff000000u | palette[i], format);
+    if (!overlay)
+        for (unsigned i = 0; i < 256; ++i) colours[i] = xtr_encode_pixel(0xff000000u | palette[i], format);
     const uint32_t sky = xtr_storage_peek32(state, SKY_RAMP), ground = xtr_storage_peek32(state, GROUND_RAMP);
     const int phase = (int16_t)xtr_storage_peek16(state, START_PHASE);
     const unsigned light = xtr_storage_peek16(state, LIGHT_FRAME);
@@ -399,7 +431,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
             const unsigned top = first_row + i * panel_height;
             const XtrChunkyBox box = {canvas ? 0 : (int)view.left, (int)top,
                                       canvas ? width : (int)view.panel_width, (int)panel_height};
-            for (unsigned y = 0; y < panel_height; ++y) {
+            for (unsigned y = 0; !overlay && y < panel_height; ++y) {
                 const unsigned start = (top + y) * (unsigned)pitch + (unsigned)box.left;
                 const unsigned row = sampled ? y : y * view.rows / view.panel_height;
                 const uint8_t *src = canvas ? canvas->pixels + (i * canvas->rows + row) * source_pitch :
@@ -428,7 +460,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
         const int top = output_height - (canvas ? canvas->rows : (int)(bytes / WIDTH));
         const XtrChunkyBox box = {0, 0, width, output_height};
         const int clear = top + (canvas ? canvas->clear_sky_rows[0] : 0);
-        for (int y = 0; y < output_height; ++y) {
+        for (int y = 0; !overlay && y < output_height; ++y) {
             const int distance = y - sky_rows;
             const int gradient = sampled ? sampled_gradient(y, sky_rows, base_horizon, output_height) : distance;
             raster_row(frame + y * pitch, width, y < clear ? NULL : pixels + (y - top) * source_pitch,
@@ -446,7 +478,7 @@ XtrRacePresentResult xtr_race_present_draw(const XtrNativeStorage *state, const 
                                            const uint8_t *pixels, size_t bytes, const uint32_t palette[256],
                                            uint32_t frame[XTR_CHUNKY_PIXELS])
 {
-    return draw_frame(state, art, pixels, bytes, NULL, palette, frame, 0, XTR_PIXEL_ARGB);
+    return draw_frame(state, art, pixels, bytes, NULL, palette, frame, 0, XTR_PIXEL_ARGB, false);
 }
 
 XtrRacePresentResult xtr_race_present_draw_canvas(const XtrNativeStorage *state, const XtrRaceArt *art,
@@ -470,5 +502,12 @@ XtrRacePresentResult xtr_race_present_draw_format(const XtrNativeStorage *state,
         (canvas.output_width == WIDTH && !canvas.output_height) ||
         canvas.output_width > XTR_RACE_MAX_COLUMNS || canvas.output_height > XTR_RACE_MAX_ROWS)
         return (XtrRacePresentResult){"invalid XTR wide canvas width", PUBLISHED_FIELD};
-    return draw_frame(state, art, canvas.pixels, 0, &canvas, palette, frame, pitch, format);
+    return draw_frame(state, art, canvas.pixels, 0, &canvas, palette, frame, pitch, format, false);
+}
+
+XtrRacePresentResult xtr_race_present_rgb_overlay(const XtrNativeStorage *state, const XtrRaceArt *art,
+                                                  XtrRaceCanvas canvas, const uint32_t palette[256],
+                                                  XtrRaceRgb *rgb, XtrPixelFormat format)
+{
+    return draw_frame(state, art, canvas.pixels, 0, &canvas, palette, rgb->pixels, rgb->pitch, format, true);
 }

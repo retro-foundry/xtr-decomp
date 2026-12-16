@@ -1,6 +1,93 @@
 #include "race_raster.h"
+#include "race_backdrop.h"
+#include "frame_memory.h"
 
-#include <stddef.h>
+#include <string.h>
+
+enum { COLOUR_TILES = 128, TEXELS_PER_TILE = 64 * 64, PALETTE_MASK_WORDS = 256 / 32 };
+
+typedef struct {
+    const uint8_t *source;
+    uint32_t used[PALETTE_MASK_WORDS];
+    bool valid, gradient;
+} ColourTile;
+
+struct XtrRoadColourCache {
+    ColourTile tiles[COLOUR_TILES];
+    uint32_t palette[256];
+    _Alignas(XTR_CACHE_LINE) uint32_t pixels[COLOUR_TILES][TEXELS_PER_TILE];
+};
+
+void xtr_road_reset_colours(XtrRoadColourCache *cache)
+{
+    if (cache) memset(cache->tiles, 0, sizeof cache->tiles);
+}
+
+void xtr_road_free_colours(XtrRoadColourCache *cache)
+{
+    xtr_frame_free(cache);
+}
+
+bool xtr_road_prepare_colours(XtrRoadColourCache **cache, const uint32_t palette[256])
+{
+    if (!*cache) {
+        *cache = xtr_frame_alloc(sizeof **cache);
+        if (!*cache) return false;
+        xtr_road_reset_colours(*cache);
+        memcpy((*cache)->palette, palette, sizeof (*cache)->palette);
+        return true;
+    }
+    XtrRoadColourCache *c = *cache;
+    if (!memcmp(c->palette, palette, sizeof c->palette)) return true;
+    uint32_t changed[PALETTE_MASK_WORDS] = {0};
+    for (unsigned i = 0; i < 256; ++i)
+        if (palette[i] != c->palette[i]) changed[i / 32] |= UINT32_C(1) << (i % 32);
+    for (unsigned i = 0; i < COLOUR_TILES; ++i) {
+        ColourTile *tile = &c->tiles[i];
+        if (!tile->valid || tile->gradient) continue;
+        for (unsigned j = 0; j < PALETTE_MASK_WORDS; ++j) {
+            if (tile->used[j] & changed[j]) {
+                tile->valid = false;
+                break;
+            }
+        }
+    }
+    memcpy(c->palette, palette, sizeof c->palette);
+    return true;
+}
+
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+static const uint8_t *colour_tile(XtrRoadColourCache *cache, const uint8_t *source)
+{
+    /* Chk tiles have four byte lanes, which can have different sampling
+       addresses. Probe on the complete address so lanes remain distinct. */
+    unsigned slot = ((uintptr_t)source >> 14) & (COLOUR_TILES - 1);
+    for (unsigned probes = 0; probes < COLOUR_TILES; ++probes, slot = (slot + 1) & (COLOUR_TILES - 1)) {
+        ColourTile *tile = &cache->tiles[slot];
+        uint32_t *pixels = cache->pixels[slot];
+        if (!tile->source) {
+            tile->source = source;
+            for (unsigned i = 0; i < TEXELS_PER_TILE; ++i) {
+                const unsigned index = source[i * 4];
+                pixels[i] = cache->palette[index];
+                tile->used[index / 32] |= UINT32_C(1) << (index % 32);
+            }
+            tile->gradient = (tile->used[XTR_SKY_INDEX / 32] & (UINT32_C(1) << (XTR_SKY_INDEX % 32))) != 0;
+            tile->valid = true;
+        }
+        if (tile->source != source) continue;
+        /* Gradient entries depend on the output row. The span samples
+           those tiles against its current palette. */
+        if (tile->gradient) return NULL;
+        if (!tile->valid) {
+            for (unsigned i = 0; i < TEXELS_PER_TILE; ++i) pixels[i] = cache->palette[source[i * 4]];
+            tile->valid = true;
+        }
+        return (const uint8_t *)pixels;
+    }
+    return NULL;
+}
+#endif
 
 unsigned xtr_road_pair_gap(uint32_t walker)
 {
@@ -53,7 +140,7 @@ static uint32_t in_tile(int32_t fraction, int32_t step, int32_t last)
 /* The word adds accumulate the fractional steps. Apply the X carry with
    the whole-texel step and move the row address only when Z rolls over. */
 static inline void draw_carry_span(uint8_t *output, const uint8_t *texels, unsigned count,
-                                   uint32_t x, uint32_t z, int32_t dx, int32_t dz)
+                                   uint32_t x, uint32_t z, int32_t dx, int32_t dz, bool rgb)
 {
     uint16_t x_phase = dx < 0 ? (uint16_t)~x : (uint16_t)x;
     uint16_t z_phase = dz < 0 ? (uint16_t)~z : (uint16_t)z;
@@ -63,8 +150,8 @@ static inline void draw_carry_span(uint8_t *output, const uint8_t *texels, unsig
     const int z_stride = dz < 0 ? -256 : 256;
     unsigned column = x >> 16;
     const uint8_t *row = texels + (z >> 16) * 256;
-#define DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
-        "move.b (%[row],%[column].w*4),(%[output])+\n\t" \
+#define DRAW_CARRY_PIXEL(MOVE, COLUMN_OP, ROW_STEP) \
+        "move." MOVE " (%[row],%[column].w*4),(%[output])+\n\t" \
         "add.w %[x_step],%[x_phase]\n\t" \
         COLUMN_OP ".w %[x_advance],%[column]\n\t" \
         ROW_STEP
@@ -75,43 +162,49 @@ static inline void draw_carry_span(uint8_t *output, const uint8_t *texels, unsig
         "adda.l %[z_stride],%[row]\n" \
         "2:\n\t"
     /* Peel the one- and two-pixel tails before the four-pixel loop. */
-#define DRAW_CARRY_LOOP(COLUMN_OP, ROW_STEP) \
+#define DRAW_CARRY_LOOP(MOVE, COLUMN_OP, ROW_STEP) \
     __asm__ volatile ( \
         "lsr.l #1,%[count]\n\t" \
         "bcc.s 1f\n\t" \
-        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(MOVE, COLUMN_OP, ROW_STEP) \
         "1:\n\t" \
         "lsr.l #1,%[count]\n\t" \
         "bcc.s 3f\n\t" \
-        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
-        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(MOVE, COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(MOVE, COLUMN_OP, ROW_STEP) \
         "3:\n\t" \
-        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
-        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
-        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
-        DRAW_CARRY_PIXEL(COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(MOVE, COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(MOVE, COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(MOVE, COLUMN_OP, ROW_STEP) \
+        DRAW_CARRY_PIXEL(MOVE, COLUMN_OP, ROW_STEP) \
         "subq.l #1,%[count]\n\t" \
         "bne.s 3b"
 
-#define DRAW_CARRY(COLUMN_OP) \
-    DRAW_CARRY_LOOP(COLUMN_OP, DRAW_CARRY_ROW_STEP) \
+#define DRAW_CARRY(MOVE, COLUMN_OP) \
+    DRAW_CARRY_LOOP(MOVE, COLUMN_OP, DRAW_CARRY_ROW_STEP) \
         : [column] "+&d" (column), [row] "+&a" (row), [output] "+&a" (output), \
           [count] "+&d" (count), [x_phase] "+&d" (x_phase), [z_phase] "+&d" (z_phase) \
         : [x_step] "d" (x_step), [z_step] "d" (z_step), \
           [x_advance] "d" (x_advance), [z_stride] "a" (z_stride) \
         : "cc", "memory")
-#define DRAW_CARRY_FIXED(COLUMN_OP) \
-    DRAW_CARRY_LOOP(COLUMN_OP, "") \
+#define DRAW_CARRY_FIXED(MOVE, COLUMN_OP) \
+    DRAW_CARRY_LOOP(MOVE, COLUMN_OP, "") \
         : [column] "+&d" (column), [output] "+&a" (output), [count] "+&d" (count), \
           [x_phase] "+&d" (x_phase) \
         : [x_step] "d" (x_step), [x_advance] "d" (x_advance), [row] "a" (row) \
         : "cc", "memory")
     /* The whole span may fit before the next row boundary. */
-    if (z_phase + (count - 1u) * z_step < 65536u) {
-        if (dx < 0) DRAW_CARRY_FIXED("subx");
-        else DRAW_CARRY_FIXED("addx");
-    } else if (dx < 0) DRAW_CARRY("subx");
-    else DRAW_CARRY("addx");
+#define DRAW_SPAN(MOVE) \
+    do { \
+        if (z_phase + (count - 1u) * z_step < 65536u) { \
+            if (dx < 0) DRAW_CARRY_FIXED(MOVE, "subx"); \
+            else DRAW_CARRY_FIXED(MOVE, "addx"); \
+        } else if (dx < 0) DRAW_CARRY(MOVE, "subx"); \
+        else DRAW_CARRY(MOVE, "addx"); \
+    } while (0)
+    if (rgb) DRAW_SPAN("l");
+    else DRAW_SPAN("b");
+#undef DRAW_SPAN
 #undef DRAW_CARRY_FIXED
 #undef DRAW_CARRY
 #undef DRAW_CARRY_LOOP
@@ -122,11 +215,11 @@ static inline void draw_carry_span(uint8_t *output, const uint8_t *texels, unsig
 /* Sample within one tile with eight extra fraction bits. Shift Z once per
    span so that the texture row and column can share one index word. */
 static inline void draw_sampled_span(uint8_t *output, const uint8_t *texels, unsigned count,
-                                     int32_t *x, int32_t *z, int32_t dx, int32_t dz)
+                                     int32_t *x, int32_t *z, int32_t dx, int32_t dz, bool rgb)
 {
     const int32_t dx_texel = dx / 4;
     if (dz > -65536 && dz < 65536 && count >= 8) {
-        draw_carry_span(output, texels, count, (uint32_t)*x >> 2, (uint32_t)*z, dx_texel, dz);
+        draw_carry_span(output, texels, count, (uint32_t)*x >> 2, (uint32_t)*z, dx_texel, dz, rgb);
         *x += (int32_t)count * dx;
         *z += (int32_t)count * dz;
         return;
@@ -134,23 +227,27 @@ static inline void draw_sampled_span(uint8_t *output, const uint8_t *texels, uns
     uint32_t column = (uint32_t)*x, row = (uint32_t)*z << 8;
     uint32_t xbits, index;
     const uint32_t row_step = (uint32_t)dz << 8;
-    __asm__ volatile (
-        "1:\n\t"
-        "move.l %[column],%[xbits]\n\t"
-        "move.l %[row],%[index]\n\t"
-        "swap %[xbits]\n\t"
-        "swap %[index]\n\t"
-        "move.b %[xbits],%[index]\n\t"
-        "and.w #0x3ffc,%[index]\n\t"
-        "move.b (%[texels],%[index].w),(%[output])+\n\t"
-        "add.l %[dx],%[column]\n\t"
-        "add.l %[row_step],%[row]\n\t"
-        "subq.l #1,%[count]\n\t"
-        "bne.s 1b"
-        : [column] "+&d" (column), [row] "+&d" (row), [output] "+&a" (output),
-          [count] "+&d" (count), [xbits] "=&d" (xbits), [index] "=&d" (index)
-        : [texels] "a" (texels), [dx] "d" (dx), [row_step] "d" (row_step)
-        : "cc", "memory");
+#define DRAW_SAMPLED(MOVE) \
+    __asm__ volatile (\
+        "1:\n\t"\
+        "move.l %[column],%[xbits]\n\t"\
+        "move.l %[row],%[index]\n\t"\
+        "swap %[xbits]\n\t"\
+        "swap %[index]\n\t"\
+        "move.b %[xbits],%[index]\n\t"\
+        "and.w #0x3ffc,%[index]\n\t"\
+        "move." MOVE " (%[texels],%[index].w),(%[output])+\n\t"\
+        "add.l %[dx],%[column]\n\t"\
+        "add.l %[row_step],%[row]\n\t"\
+        "subq.l #1,%[count]\n\t"\
+        "bne.s 1b"\
+        : [column] "+&d" (column), [row] "+&d" (row), [output] "+&a" (output),\
+          [count] "+&d" (count), [xbits] "=&d" (xbits), [index] "=&d" (index)\
+        : [texels] "a" (texels), [dx] "d" (dx), [row_step] "d" (row_step)\
+        : "cc", "memory")
+    if (rgb) DRAW_SAMPLED("l");
+    else DRAW_SAMPLED("b");
+#undef DRAW_SAMPLED
     *x = (int32_t)column;
     *z = (int32_t)row >> 8;
 }
@@ -159,7 +256,8 @@ static inline void draw_sampled_span(uint8_t *output, const uint8_t *texels, uns
 
 static bool draw_grid_jumps(XtrRoadLine line, uint16_t width, uint8_t *output,
                              XtrRoadGridTexture texture, void *context,
-                             int32_t step_x, int32_t step_z, int32_t limit_x, int32_t limit_z)
+                             int32_t step_x, int32_t step_z, int32_t limit_x, int32_t limit_z,
+                             const uint32_t *colours)
 {
     /* Near the horizon a pixel may skip entire tiles. Split each step
        once so the inner loop still wraps only its local remainder. */
@@ -172,7 +270,8 @@ static bool draw_grid_jumps(XtrRoadLine line, uint16_t width, uint8_t *output,
         const uint8_t *texels = texture(context, tx, tz);
         if (!texels) return false;
         const unsigned offset = (((unsigned)z >> fraction) & 0x3f00u) | (((unsigned)x >> (8 + fraction)) & 0xfcu);
-        output[i] = texels[offset];
+        if (colours) ((uint32_t *)output)[i] = colours[texels[offset]];
+        else output[i] = texels[offset];
         tx += tiles_x;
         tz += tiles_z;
         x += step_x;
@@ -186,7 +285,8 @@ static bool draw_grid_jumps(XtrRoadLine line, uint16_t width, uint8_t *output,
 }
 
 static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, uint8_t *output,
-                      XtrRoadTexture texture, XtrRoadGridTexture grid, void *context)
+                      XtrRoadTexture texture, XtrRoadGridTexture grid, void *context,
+                      XtrRoadColourCache *cache, const uint32_t *colours)
 {
     /* X uses two extra fraction bits to address four-byte texture entries.
      * The scan walks against the X component of the view vector in Z. */
@@ -197,7 +297,7 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
     const int32_t view_step = signed_long(line.step_x);
     if (view_step < -limit_z || view_step > limit_z || step_x < -limit_x || step_x > limit_x)
         return grid && view_step != INT32_MIN &&
-               draw_grid_jumps(line, width, output, grid, context, step_x, -view_step, limit_x, limit_z);
+               draw_grid_jumps(line, width, output, grid, context, step_x, -view_step, limit_x, limit_z, colours);
     const int32_t step_z = -view_step;
     int32_t x = (int32_t)line.local_x, z = (int32_t)line.local_z;
     int32_t tile = signed_word(line.tile_slot), tx = line.tile_x, tz = line.tile_z;
@@ -212,13 +312,20 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
         const unsigned stop = pixel + count;
 #if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
         if (!order && fraction == 8 && count) {
-            draw_sampled_span(output + pixel, texels, count, &x, &z, step_x, step_z);
-            pixel = stop;
-        } else
+            const uint8_t *rgb = cache && count >= 8 ? colour_tile(cache, texels) : NULL;
+            if (rgb || !colours) {
+                draw_sampled_span(output + (rgb ? 4 * pixel : pixel), rgb ? rgb : texels,
+                                  count, &x, &z, step_x, step_z, rgb != NULL);
+                pixel = stop;
+            }
+        }
+#else
+        (void)cache;
 #endif
         for (; pixel < stop; ++pixel) {
             const unsigned offset = (((unsigned)z >> fraction) & 0x3f00u) | (((unsigned)x >> (8 + fraction)) & 0xfcu);
-            output[order ? order[pixel] : pixel] = texels[offset];
+            if (colours) ((uint32_t *)output)[pixel] = colours[texels[offset]];
+            else output[order ? order[pixel] : pixel] = texels[offset];
             x += step_x;
             z += step_z;
         }
@@ -233,11 +340,17 @@ static bool draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order, u
 bool xtr_road_draw_line(XtrRoadLine line, uint16_t width, const uint16_t *order,
                         uint8_t *output, XtrRoadTexture texture, void *context)
 {
-    return draw_line(line, width, order, output, texture, NULL, context);
+    return draw_line(line, width, order, output, texture, NULL, context, NULL, NULL);
 }
 
 bool xtr_road_draw_linear(XtrRoadLine line, uint16_t width, uint8_t *output,
                           XtrRoadGridTexture texture, void *context)
 {
-    return draw_line(line, width, NULL, output, NULL, texture, context);
+    return draw_line(line, width, NULL, output, NULL, texture, context, NULL, NULL);
+}
+
+bool xtr_road_draw_rgb(XtrRoadLine line, uint16_t width, uint32_t *output, XtrRoadGridTexture texture,
+                       void *context, XtrRoadColourCache *cache, const uint32_t palette[256])
+{
+    return draw_line(line, width, NULL, (uint8_t *)output, NULL, texture, context, cache, palette);
 }

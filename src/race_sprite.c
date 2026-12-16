@@ -1,4 +1,5 @@
 #include "race_sprite.h"
+#include "race_backdrop.h"
 
 static uint32_t read_step(const uint8_t *p)
 {
@@ -37,6 +38,34 @@ static inline void draw_sprite_column(XtrSpriteBlit draw, uint8_t *output, const
         : [output] "+&a" (output), [phase] "+&d" (phase), [carry] "+&d" (carry),
           [remaining] "+&d" (remaining), [index] "=&d" (index)
         : [texels] "a" (texels), [step] "d" (draw.row_step), [stride] "a" ((uint32_t)draw.stride)
+        : "cc", "memory");
+}
+static inline void draw_colour_sprite_column(XtrSpriteBlit draw, uint32_t *output, const uint8_t *texels,
+                                             const uint32_t *palette, const uint32_t *ramp, unsigned stride)
+{
+    uint32_t phase = draw.row_phase, carry = draw.row_carry;
+    unsigned remaining = draw.rows - 1u;
+    unsigned index;
+    __asm__ volatile (
+        "moveq #0,%[index]\n\t"
+        "lsr.l #1,%[carry]\n"
+        "1:\n\t"
+        "move.b (%[texels],%[phase].w),%[index]\n\t"
+        "beq.s 2f\n\t"
+        "cmpi.b #32,%[index]\n\t"
+        "bne.s 3f\n\t"
+        "move.l (%[ramp]),(%[output])\n\t"
+        "bra.s 2f\n"
+        "3:\n\t"
+        "move.l (%[palette],%[index].w*4),(%[output])\n"
+        "2:\n\t"
+        "addx.l %[step],%[phase]\n\t"
+        "suba.l %[stride],%[output]\n\t"
+        "subq.l #4,%[ramp]\n\t"
+        "dbra %[remaining],1b"
+        : [output] "+&a" (output), [phase] "+&d" (phase), [carry] "+&d" (carry),
+          [remaining] "+&d" (remaining), [ramp] "+&a" (ramp), [index] "=&d" (index)
+        : [texels] "a" (texels), [step] "d" (draw.row_step), [stride] "a" (stride), [palette] "a" (palette)
         : "cc", "memory");
 }
 #endif
@@ -87,6 +116,45 @@ XtrSpriteResult xtr_draw_sprite(XtrSpriteBlit draw, uint8_t *destination, size_t
         }
         column += column_step;
         dest += column_steps ? read_step(column_steps + x * 4u) : 1u;
+    }
+    return XTR_SPRITE_OK;
+}
+
+XtrSpriteResult xtr_draw_sprite_rgb(XtrSpriteBlit draw, uint32_t *dest, unsigned pitch, unsigned width, unsigned height,
+                                    const uint8_t *source, const uint32_t palette[256], const uint32_t *gradient)
+{
+    if (!draw.stride) return XTR_SPRITE_DESTINATION;
+    const unsigned bottom = draw.before_first_pixel / draw.stride;
+    const unsigned left = draw.before_first_pixel % draw.stride;
+    if (bottom < draw.rows || bottom > height || left + draw.columns > width) return XTR_SPRITE_DESTINATION;
+    if (!draw.rows) return XTR_SPRITE_OK;
+
+    uint32_t column = draw.column_phase;
+    if (draw.mirror) column = ((uint32_t)draw.source_width << 16) - 1u - column;
+    const uint32_t column_step = draw.mirror ? 0u - draw.column_step : draw.column_step;
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+    const bool fast_rows = sprite_rows_in_bounds(draw);
+#endif
+    for (unsigned x = 0; x < draw.columns; ++x, column += column_step) {
+        if ((column >> 16) >= draw.source_width) return XTR_SPRITE_COLUMN;
+        const uint8_t *texels = source + (column >> 16) * draw.source_height;
+        uint32_t *output = dest + (bottom - 1u) * pitch + left + x;
+#if defined(__amigaos__) && defined(__GNUC__) && defined(__m68k__)
+        if (fast_rows) {
+            draw_colour_sprite_column(draw, output, texels, palette, gradient + bottom - 1u, pitch * sizeof *output);
+            continue;
+        }
+#endif
+        uint32_t phase = draw.row_phase, carry = draw.row_carry;
+        for (unsigned y = 0; y < draw.rows; ++y) {
+            const uint16_t row = (uint16_t)phase;
+            if ((row & 0x8000u) || row >= draw.source_height) return XTR_SPRITE_ROW;
+            const uint8_t index = texels[row];
+            if (index) output[-(ptrdiff_t)y * (ptrdiff_t)pitch] = index == XTR_SKY_INDEX ? gradient[bottom - y - 1u] : palette[index];
+            const uint32_t step = phase + draw.row_step;
+            phase = step + carry;
+            carry = step < draw.row_step || phase < step;
+        }
     }
     return XTR_SPRITE_OK;
 }

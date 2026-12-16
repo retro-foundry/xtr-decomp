@@ -53,5 +53,14 @@ int main(void)
     static const uint8_t four_columns[] = {0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,1};
     expect(xtr_draw_sprite(flipped, raster, sizeof raster, art, four_columns) == XTR_SPRITE_OK &&
            !memcmp(raster + 12, (uint8_t[]){21,21,11,11}, 4), "mirrored fractional far edge");
+    static const uint8_t rgb_art[] = {11, 12, 13, 14, 21, 0, 32, 24};
+    static const uint32_t rgb_gradient[] = {0xff000011u, 0xff000022u, 0xff000033u, 0xff000044u};
+    uint32_t rgb[20], palette[256];
+    for (unsigned i = 0; i < 256; ++i) palette[i] = 0xaabbcc00u | i;
+    for (unsigned i = 0; i < 20; ++i) rgb[i] = palette[99];
+    expect(xtr_draw_sprite_rgb(base, rgb, 5, 4, 4, rgb_art, palette, rgb_gradient) == XTR_SPRITE_OK &&
+           rgb[0] == palette[14] && rgb[1] == palette[24] && rgb[4] == palette[99] &&
+           rgb[6] == rgb_gradient[1] && rgb[11] == palette[99] && rgb[16] == palette[21],
+           "RGB gradient, transparency and padded pitch");
     return EXIT_SUCCESS;
 }

@@ -161,7 +161,6 @@ static bool present(RtgDisplay *display, XtrGame *game, FieldClock *clock, Playb
     const unsigned width = xtr_game_frame_width(game), height = xtr_game_frame_height(game);
     const uint64_t started = stats ? clock_us(clock) : 0;
     if (game->racing && game->renderer.canvas.pixels && width == display->width && height == display->height) {
-        if (!xtr_game_prepare_motion(game, XTR_RACE_BLEND_ONE)) return false;
         display->scaled = false;
         if (display->linear_32) {
             struct BitMap *bitmap = display->screen->RastPort.BitMap;
@@ -174,16 +173,26 @@ static bool present(RtgDisplay *display, XtrGame *game, FieldClock *clock, Playb
             if (lock) {
                 const unsigned pitch = stride / sizeof *base;
                 const bool direct = base && stride % sizeof *base == 0 && pitch >= width;
-                const bool drawn = direct &&
-                    xtr_game_compose_format(game, base, pitch, (size_t)pitch * height, display->format);
-                UnLockBitMap(lock);
+                XtrRtgResult result = XTR_RTG_INDEXED;
                 if (direct) {
+                    result = xtr_game_present_rgb(game, base, pitch, (size_t)pitch * height,
+                                                  (uint8_t *)display->pixels, (size_t)width * height * sizeof *base,
+                                                  display->format);
+                    if (result == XTR_RTG_INDEXED) {
+                        const bool drawn = xtr_game_prepare_motion(game, XTR_RACE_BLEND_ONE) &&
+                            xtr_game_compose_format(game, base, pitch, (size_t)pitch * height, display->format);
+                        result = drawn ? XTR_RTG_DRAWN : XTR_RTG_ERROR;
+                    }
+                }
+                UnLockBitMap(lock);
+                if (result != XTR_RTG_INDEXED) {
                     if (stats) record_max(&stats->render_max_us, clock_us(clock) - started);
-                    return drawn;
+                    return result == XTR_RTG_DRAWN;
                 }
             }
         }
-        if (!xtr_game_compose_frame(game, display->pixels, (size_t)width * height)) return false;
+        if (!xtr_game_prepare_motion(game, XTR_RACE_BLEND_ONE) ||
+            !xtr_game_compose_frame(game, display->pixels, (size_t)width * height)) return false;
     } else {
         const bool scale = width != display->width || height != display->height;
         if (width != XTR_CHUNKY_WIDTH || height != XTR_CHUNKY_HEIGHT ||

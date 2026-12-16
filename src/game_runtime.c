@@ -459,11 +459,36 @@ bool xtr_game_compose(XtrGame *g, uint32_t screen[XTR_CHUNKY_PIXELS])
     return xtr_game_compose_frame(g, screen, XTR_CHUNKY_PIXELS);
 }
 
+#ifdef __amigaos__
+XtrRtgResult xtr_game_present_rgb(XtrGame *g, uint32_t *screen, unsigned pitch, size_t capacity,
+                                  uint8_t *scratch, size_t scratch_bytes, XtrPixelFormat format)
+{
+    if (g->error.kind) return XTR_RTG_ERROR;
+    const XtrRaceCanvas canvas = g->renderer.canvas;
+    if (!g->racing || xtr_game_paused(g) || !xtr_render_can_draw_rgb(&g->renderer) ||
+        pitch < canvas.output_width || pitch > XTR_RACE_MAX_COLUMNS || canvas.output_height > XTR_RACE_MAX_ROWS ||
+        capacity < (size_t)pitch * canvas.output_height ||
+        scratch_bytes < (size_t)xtr_race_canvas_pitch(&canvas) * canvas.rows)
+        return XTR_RTG_INDEXED;
+
+    if (setjmp(g->unwind)) return XTR_RTG_ERROR;
+    uint32_t gradient[XTR_RACE_MAX_ROWS];
+    XtrRaceRgb rgb = {.pixels = screen, .gradient = gradient, .width = canvas.columns, .pitch = pitch};
+    xtr_race_present_rgb_init(&rgb, &g->storage, canvas, g->palette, format);
+    if (!xtr_road_prepare_colours(&g->renderer.road_colours, rgb.colours)) return XTR_RTG_INDEXED;
+
+    const char *error = xtr_render_present_rgb(&g->renderer, render_memory(g), &rgb, scratch);
+    if (error) fatal(g, error, XTR_RENDER_VIEWPORTS);
+    require_present(g, xtr_race_present_rgb_overlay(&g->storage, &g->race_art, canvas, g->palette, &rgb, format));
+    return XTR_RTG_DRAWN;
+}
+#endif
+
 bool xtr_game_prepare_motion(XtrGame *g, unsigned fraction)
 {
     if (g->error.kind) return false;
     if (setjmp(g->unwind)) return false;
-    if (g->racing && !xtr_game_paused(g)) {
+    if (g->racing && (!xtr_game_paused(g) || g->renderer.indexed_stale)) {
         const char *error = xtr_render_present(&g->renderer, render_memory(g), fraction);
         if (error) fatal(g, error, XTR_RENDER_VIEWPORTS);
     }

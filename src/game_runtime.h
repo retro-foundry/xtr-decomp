@@ -77,6 +77,11 @@ unsigned xtr_game_frame_height(const XtrGame *);
 bool xtr_game_compose_frame(XtrGame *, uint32_t *screen, size_t capacity);
 bool xtr_game_compose_pitched(XtrGame *, uint32_t *screen, unsigned pitch, size_t capacity);
 bool xtr_game_compose_format(XtrGame *, uint32_t *screen, unsigned pitch, size_t capacity, XtrPixelFormat);
+#ifdef __amigaos__
+typedef enum { XTR_RTG_INDEXED, XTR_RTG_DRAWN, XTR_RTG_ERROR } XtrRtgResult;
+XtrRtgResult xtr_game_present_rgb(XtrGame *, uint32_t *screen, unsigned pitch, size_t capacity,
+                                  uint8_t *scratch, size_t scratch_bytes, XtrPixelFormat);
+#endif
 bool xtr_game_prepare_motion(XtrGame *, unsigned fraction);
 bool xtr_game_shutdown(XtrGame *);
 bool xtr_game_paused(const XtrGame *);

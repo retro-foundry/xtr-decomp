@@ -6,6 +6,8 @@
 #include "race_canvas.h"
 #include "race_effects.h"
 #include "race_projection.h"
+#include "race_present.h"
+#include "race_raster.h"
 #include "race_scene.h"
 
 #ifdef __cplusplus
@@ -58,7 +60,8 @@ typedef struct {
     XtrDrawDistance distance;
     bool smooth;
     XtrRaceMotion previous, current;
-    bool have_motion;
+    bool have_motion, indexed_stale;
+    XtrRoadColourCache *road_colours;
     XtrRaceCanvas canvas;
     uint32_t canvas_profile;
     XtrRenderStats stats;
@@ -72,6 +75,9 @@ const char *xtr_render_viewports(XtrRaceRenderer *renderer, XtrCallbackState *fr
                                 XtrEffectMemory memory, bool trace);
 void xtr_render_sample_motion(XtrRaceRenderer *renderer, XtrEffectMemory memory);
 const char *xtr_render_present(XtrRaceRenderer *renderer, XtrEffectMemory memory, unsigned fraction);
+bool xtr_render_can_draw_rgb(const XtrRaceRenderer *renderer);
+const char *xtr_render_present_rgb(XtrRaceRenderer *, XtrEffectMemory, XtrRaceRgb *, uint8_t *scratch);
+
 
 #ifdef __cplusplus
 }

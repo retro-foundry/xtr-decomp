@@ -46,6 +46,7 @@ typedef struct {
     const XtrRaceMotion *motion;
     uint16_t pitch;
     uint16_t *clear_sky_rows;
+    XtrRaceRgb *rgb;
 } Target;
 
 static const XtrRaceMotionPose *motion_pose(const XtrRaceMotion *motion, uint32_t car)
@@ -80,6 +81,7 @@ void xtr_race_renderer_release(XtrRaceRenderer *r)
     xtr_frame_free(r->scene);
     xtr_frame_free(r->wide_pixels);
     xtr_frame_free(r->road.depths);
+    xtr_road_free_colours(r->road_colours);
     *r = (XtrRaceRenderer){0};
 }
 
@@ -122,6 +124,7 @@ bool xtr_race_reserve_scene(XtrRaceRenderer *r, XtrEffectMemory m)
     const size_t capacity = xtr_ram_read16(m, xtr_ram_read32(m, ACTIVE_COURSE) + 0xbe) +
         XTR_RACE_POSE_CARS + XTR_PRIMARY_SPRITES + XTR_TRANSIENT_SPRITES +
         XTR_DUST_CARS * ((XTR_DUST_BANK_BYTES - 2u) / XTR_EFFECT_OBJECT_BYTES);
+    xtr_road_reset_colours(r->road_colours);
     if (capacity <= r->scene_capacity) return true;
     XtrSceneEntry *next = xtr_frame_alloc(capacity * sizeof *next);
     if (!next) return false;
@@ -374,7 +377,11 @@ static const char *draw_ground(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderS
         uint8_t *pixels = dest.pixels + (size_t)(--row) * dest.pitch;
         bool drawn;
         if (dest.linear) {
-            drawn = xtr_road_draw_linear(line, dest.width, pixels, road_grid_texture, &textures);
+            if (dest.rgb) {
+                dest.rgb->colours[XTR_SKY_INDEX] = dest.rgb->gradient[row];
+                drawn = xtr_road_draw_rgb(line, dest.width, dest.rgb->pixels + row * dest.rgb->pitch,
+                                         road_grid_texture, &textures, r->road_colours, dest.rgb->colours);
+            } else drawn = xtr_road_draw_linear(line, dest.width, pixels, road_grid_texture, &textures);
         } else {
             const unsigned quadrant = ((line.step_z << 2) & 0x8000u ? 2u : 0u) | (line.step_x >> 31);
             const unsigned gap = gaps[quadrant];
@@ -548,7 +555,7 @@ static const char *draw_scene(const Scene *s, XtrRenderStats *stats, Target dest
         const uint32_t target_size = (uint32_t)dest.pitch * view.height;
         const uint8_t *texture = span(m, sprite.pixels, (uint32_t)draw.source_width * draw.source_height);
         const uint8_t *columns = dest.linear ? NULL : span(m, table + (uint32_t)x * 4u, draw.columns * 4u);
-        if (dest.output_height) {
+        if (dest.output_height && !dest.rgb) {
             const int top = view.height - position.y - draw.rows;
             if (top >= 0 && top < *dest.clear_sky_rows) {
                 memset(dest.pixels + (size_t)top * dest.pitch, XTR_SKY_INDEX,
@@ -556,7 +563,10 @@ static const char *draw_scene(const Scene *s, XtrRenderStats *stats, Target dest
                 *dest.clear_sky_rows = (uint16_t)top;
             }
         }
-        const XtrSpriteResult result = xtr_draw_sprite(draw, dest.pixels, target_size, texture, columns);
+        const XtrSpriteResult result = dest.rgb ?
+            xtr_draw_sprite_rgb(draw, dest.rgb->pixels, dest.rgb->pitch, dest.width, dest.height,
+                                texture, dest.rgb->colours, dest.rgb->gradient) :
+            xtr_draw_sprite(draw, dest.pixels, target_size, texture, columns);
         if (result != XTR_SPRITE_OK) {
             if (stats) {
                 const uint32_t object = s->renderer->scene[i].object;
@@ -650,6 +660,9 @@ static const char *draw_view(XtrRaceRenderer *r, XtrEffectMemory m, XtrRenderSta
                              uint32_t dst, uint32_t camera, uint16_t previous)
 {
     const char *error = draw_backdrop(m, stats, surface, camera, previous);
+    if (!error && surface.rgb)
+        xtr_race_present_rgb_sky(surface.rgb, surface.pixels, surface.pitch, surface.height - surface.road_rows,
+                                 *surface.clear_sky_rows);
     if (!error) error = draw_ground(r, m, stats, surface, dst, camera);
     if (!error) error = render_scene(r, m, stats, surface, camera);
     return error;
@@ -735,6 +748,7 @@ const char *xtr_render_viewports(XtrRaceRenderer *r, XtrCallbackState *f, XtrEff
         xtr_ram_write32(m, ACTIVE_CAMERA, ROSTER + views.camera_offset);
         if (!next) break;
     }
+    if (!metadata_only) r->indexed_stale = false;
     finish_callback(f, m);
     return NULL;
 }
@@ -834,11 +848,22 @@ static XtrRaceMotion blend_motion(const XtrRaceRenderer *r, unsigned fraction)
     return at;
 }
 
-const char *xtr_render_present(XtrRaceRenderer *r, XtrEffectMemory m, unsigned fraction)
+bool xtr_render_can_draw_rgb(const XtrRaceRenderer *r)
+{
+    const XtrRaceCanvas *canvas = &r->canvas;
+    return r->have_motion && canvas->pixels && canvas->output_height && canvas->count == 1 &&
+           canvas->rows == canvas->output_height && canvas->columns == canvas->output_width &&
+           r->canvas_profile == r->current.profile && r->current.views == 1 && !r->current.extra;
+}
+
+static const char *render_motion(XtrRaceRenderer *r, XtrEffectMemory m, unsigned fraction,
+                                 XtrRaceRgb *rgb, uint8_t *scratch)
 {
     const XtrRaceCanvas canvas = r->canvas;
-    if (!r->have_motion || !canvas.pixels || !canvas.output_height) return NULL;
-    const XtrRaceMotion at = blend_motion(r, fraction);
+    if ((!r->have_motion && !r->indexed_stale) || !canvas.pixels || !canvas.output_height) return NULL;
+    /* A pause can hold the last published camera while no new motion is sampled.
+       Rebuild its indexed surface on demand after a direct present. */
+    const XtrRaceMotion at = r->have_motion ? blend_motion(r, fraction) : r->current;
     if (canvas.count != at.views + at.extra || r->canvas_profile != at.profile)
         return NULL; /* Mode change awaiting publication. */
     const uint16_t first = xtr_ram_read16(m, LINK_ORDER) ? xtr_ram_read16(m, LINK_FIRST_COUNT) : 0;
@@ -847,11 +872,25 @@ const char *xtr_render_present(XtrRaceRenderer *r, XtrEffectMemory m, unsigned f
     const uint16_t pitch = canvas.pitch;
     const size_t bytes = (size_t)pitch * canvas.rows;
     for (unsigned i = 0; i < canvas.count; ++i) {
-        const Target dest = {r->wide_pixels + i * bytes, canvas.columns, canvas.rows, true, canvas.output_height,
-                             canvas.road_rows, samples, r->distance, &at, pitch, &r->canvas.clear_sky_rows[i]};
+        uint16_t clear_sky = 0;
+        const Target dest = {
+            rgb ? scratch : r->wide_pixels + i * bytes, canvas.columns, canvas.rows, true, canvas.output_height,
+            canvas.road_rows, samples, r->distance, &at, pitch, rgb ? &clear_sky : &r->canvas.clear_sky_rows[i], rgb,
+        };
         const char *error = draw_view(r, m, NULL, dest, 0, ROSTER + views.camera_offset, 0);
         if (error) return error;
         if (!xtr_next_viewport(&views)) break;
     }
+    r->indexed_stale = rgb != NULL;
     return NULL;
+}
+
+const char *xtr_render_present(XtrRaceRenderer *r, XtrEffectMemory m, unsigned fraction)
+{
+    return render_motion(r, m, fraction, NULL, NULL);
+}
+
+const char *xtr_render_present_rgb(XtrRaceRenderer *r, XtrEffectMemory m, XtrRaceRgb *rgb, uint8_t *scratch)
+{
+    return render_motion(r, m, XTR_RACE_BLEND_ONE, rgb, scratch);
 }

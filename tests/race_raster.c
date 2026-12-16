@@ -1,4 +1,5 @@
 #include "race_raster.h"
+#include "race_backdrop.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -159,5 +160,27 @@ int main(void)
             }
         }
     }
+    XtrRoadColourCache *colours = NULL;
+    uint32_t palette[256] = {0}, rgb[16];
+    const XtrRoadLine gradient = {.step_z = 65536, .extra_fraction = 8};
+    memset(origin, 51, sizeof origin);
+    palette[51] = 0xff123456u;
+    expect(xtr_road_prepare_colours(&colours, palette), "allocate RGB tiles");
+    expect(xtr_road_draw_rgb(gradient, 16, rgb, single_tile, origin, colours, palette), "RGB tile span");
+    for (unsigned i = 0; i < 16; ++i) expect(rgb[i] == palette[51], "RGB texture colour");
+    palette[51] = 0xff789abcu;
+    expect(xtr_road_prepare_colours(&colours, palette), "rotate RGB tile palette");
+    expect(xtr_road_draw_rgb(gradient, 16, rgb, single_tile, origin, colours, palette), "recolour cached texture");
+    for (unsigned i = 0; i < 16; ++i) expect(rgb[i] == palette[51], "updated RGB texture colour");
+
+    xtr_road_reset_colours(colours);
+    origin[0] = XTR_SKY_INDEX;
+    palette[XTR_SKY_INDEX] = 0xffddee00u;
+    expect(xtr_road_draw_rgb(gradient, 16, rgb, single_tile, origin, colours, palette) &&
+           rgb[0] == palette[XTR_SKY_INDEX] && rgb[1] == palette[51], "gradient in reused tile storage");
+    palette[XTR_SKY_INDEX] = 0xffff1133u;
+    expect(xtr_road_draw_rgb(gradient, 16, rgb, single_tile, origin, colours, palette) &&
+           rgb[0] == palette[XTR_SKY_INDEX] && rgb[15] == palette[51], "gradient changes by output row");
+    xtr_road_free_colours(colours);
     return EXIT_SUCCESS;
 }
