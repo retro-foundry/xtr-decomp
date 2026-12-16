@@ -245,6 +245,33 @@ static void high_resolution_ui(XtrNativeStorage *s)
     xtr_frame_free(indexed);
 }
 
+static void retained_sky(void)
+{
+    enum { WIDTH = 4, PITCH = 5, HEIGHT = 4 };
+    uint32_t frame[PITCH * HEIGHT] = {0};
+    uint32_t gradient[HEIGHT] = {0xff102030u, 0xff304050u, 0xff506070u, 0xff708090u};
+    uint32_t retained[HEIGHT] = {0};
+    uint8_t indexed[PITCH * HEIGHT] = {0};
+    XtrRaceRgb rgb = {.pixels = frame, .gradient = gradient, .retained_sky = retained,
+                     .width = WIDTH, .pitch = PITCH, .height = HEIGHT};
+    rgb.colours[0] = 0xff506070u;
+    xtr_race_present_rgb_sky(&rgb, indexed, PITCH, 3, 2);
+    CHECK(retained[0] == gradient[0] && retained[1] == gradient[1] && !retained[2]);
+    for (unsigned x = 0; x < WIDTH; ++x) CHECK(frame[x] == gradient[0] && frame[PITCH + x] == gradient[1]);
+
+    const XtrUiCanvas ui = {.pixels = frame, .width = WIDTH, .height = HEIGHT,
+                            .scale = 1, .pitch = PITCH, .retained_sky = retained};
+    xtr_ui_texel(ui, (XtrChunkyBox){0, 0, WIDTH, HEIGHT}, 0, 0, 0xff885522u);
+    CHECK(frame[0] == 0xff885522u && !retained[0] && retained[1] == gradient[1]);
+    xtr_race_present_rgb_sky(&rgb, indexed, PITCH, 3, 2);
+    CHECK(frame[0] == gradient[0] && retained[0] == gradient[0]);
+
+    gradient[0] = 0xff385575u;
+    xtr_race_present_rgb_sky(&rgb, indexed, PITCH, 3, 1);
+    CHECK(frame[0] == gradient[0] && frame[PITCH] == rgb.colours[0]);
+    CHECK(retained[0] == gradient[0] && !retained[1] && !retained[2] && frame[PITCH - 1] == 0);
+}
+
 int main(void)
 {
     XtrNativeStorage storage;
@@ -253,6 +280,7 @@ int main(void)
     split(&storage);
     wide_countdown(&storage);
     high_resolution_ui(&storage);
+    retained_sky();
     xtr_storage_destroy(&storage);
     puts("Solo and split rows, gradients, classic and wide lights, scores, items, and the pause overlay passed");
     return EXIT_SUCCESS;

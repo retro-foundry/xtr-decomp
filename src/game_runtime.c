@@ -461,7 +461,7 @@ bool xtr_game_compose(XtrGame *g, uint32_t screen[XTR_CHUNKY_PIXELS])
 
 #ifdef __amigaos__
 XtrRtgResult xtr_game_present_rgb(XtrGame *g, uint32_t *screen, unsigned pitch, size_t capacity,
-                                  uint8_t *scratch, size_t scratch_bytes, XtrPixelFormat format)
+                                  uint8_t *scratch, size_t scratch_bytes, XtrPixelFormat format, uint32_t *retained_sky)
 {
     if (g->error.kind) return XTR_RTG_ERROR;
     const XtrRaceCanvas canvas = g->renderer.canvas;
@@ -473,7 +473,8 @@ XtrRtgResult xtr_game_present_rgb(XtrGame *g, uint32_t *screen, unsigned pitch, 
 
     if (setjmp(g->unwind)) return XTR_RTG_ERROR;
     uint32_t gradient[XTR_RACE_MAX_ROWS];
-    XtrRaceRgb rgb = {.pixels = screen, .gradient = gradient, .width = canvas.columns, .pitch = pitch};
+    XtrRaceRgb rgb = {.pixels = screen, .gradient = gradient, .retained_sky = retained_sky,
+                     .width = canvas.columns, .pitch = pitch, .height = canvas.output_height};
     xtr_race_present_rgb_init(&rgb, &g->storage, canvas, g->palette, format);
     if (!xtr_road_prepare_colours(&g->renderer.road_colours, rgb.colours)) return XTR_RTG_INDEXED;
 

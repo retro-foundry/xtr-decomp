@@ -337,13 +337,19 @@ void xtr_race_present_rgb_init(XtrRaceRgb *rgb, const XtrNativeStorage *state, X
 void xtr_race_present_rgb_sky(XtrRaceRgb *rgb, const uint8_t *indexed, unsigned pitch,
                               unsigned sky_rows, unsigned clear_rows)
 {
-    for (unsigned y = 0; y < sky_rows; ++y) {
-        uint32_t *row = rgb->pixels + y * rgb->pitch;
-        if (y < clear_rows) fill(row, rgb->width, rgb->gradient[y]);
-        else {
-            rgb->colours[PALETTE_SKY] = rgb->gradient[y];
-            expand_row(row, indexed + y * pitch, rgb->colours, rgb->width);
-        }
+    rgb->solid_sky_rows = clear_rows;
+    uint32_t *retained = rgb->retained_sky;
+    if (retained)
+        memset(retained + clear_rows, 0, (rgb->height - clear_rows) * sizeof *retained);
+    for (unsigned y = 0; y < clear_rows; ++y) {
+        const uint32_t gradient = rgb->gradient[y];
+        if (retained && retained[y] == gradient) continue;
+        fill(rgb->pixels + y * rgb->pitch, rgb->width, gradient);
+        if (retained) retained[y] = gradient;
+    }
+    for (unsigned y = clear_rows; y < sky_rows; ++y) {
+        rgb->colours[PALETTE_SKY] = rgb->gradient[y];
+        expand_row(rgb->pixels + y * rgb->pitch, indexed + y * pitch, rgb->colours, rgb->width);
     }
 }
 
@@ -378,7 +384,7 @@ static void draw_car(XtrUiCanvas out, const uint32_t *palette, const XtrNativeSt
 static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrRaceArt *art,
                                       const uint8_t *pixels, size_t bytes, const XtrRaceCanvas *canvas,
                                       const uint32_t palette[256], uint32_t *frame, unsigned output_pitch,
-                                      XtrPixelFormat format, bool overlay)
+                                      XtrPixelFormat format, bool overlay, uint32_t *retained_sky)
 {
     const unsigned count = view_count(state);
     const int width = canvas ? canvas->output_width : WIDTH;
@@ -390,7 +396,7 @@ static XtrRacePresentResult draw_frame(const XtrNativeStorage *state, const XtrR
     const int output_height = sampled ? canvas->output_height : HEIGHT;
     int scale = 1;
     while (scale * 2 * HEIGHT <= output_height) scale *= 2;
-    const XtrUiCanvas ui = {frame, width, output_height, scale, pitch, format};
+    const XtrUiCanvas ui = {frame, width, output_height, scale, pitch, format, retained_sky};
     const uint32_t black = xtr_encode_pixel(0xff000000u, format);
     _Alignas(XTR_CACHE_LINE) uint32_t colours[256];
     if (!overlay)
@@ -478,7 +484,7 @@ XtrRacePresentResult xtr_race_present_draw(const XtrNativeStorage *state, const 
                                            const uint8_t *pixels, size_t bytes, const uint32_t palette[256],
                                            uint32_t frame[XTR_CHUNKY_PIXELS])
 {
-    return draw_frame(state, art, pixels, bytes, NULL, palette, frame, 0, XTR_PIXEL_ARGB, false);
+    return draw_frame(state, art, pixels, bytes, NULL, palette, frame, 0, XTR_PIXEL_ARGB, false, NULL);
 }
 
 XtrRacePresentResult xtr_race_present_draw_canvas(const XtrNativeStorage *state, const XtrRaceArt *art,
@@ -502,12 +508,12 @@ XtrRacePresentResult xtr_race_present_draw_format(const XtrNativeStorage *state,
         (canvas.output_width == WIDTH && !canvas.output_height) ||
         canvas.output_width > XTR_RACE_MAX_COLUMNS || canvas.output_height > XTR_RACE_MAX_ROWS)
         return (XtrRacePresentResult){"invalid XTR wide canvas width", PUBLISHED_FIELD};
-    return draw_frame(state, art, canvas.pixels, 0, &canvas, palette, frame, pitch, format, false);
+    return draw_frame(state, art, canvas.pixels, 0, &canvas, palette, frame, pitch, format, false, NULL);
 }
 
 XtrRacePresentResult xtr_race_present_rgb_overlay(const XtrNativeStorage *state, const XtrRaceArt *art,
                                                   XtrRaceCanvas canvas, const uint32_t palette[256],
                                                   XtrRaceRgb *rgb, XtrPixelFormat format)
 {
-    return draw_frame(state, art, canvas.pixels, 0, &canvas, palette, rgb->pixels, rgb->pitch, format, true);
+    return draw_frame(state, art, canvas.pixels, 0, &canvas, palette, rgb->pixels, rgb->pitch, format, true, rgb->retained_sky);
 }

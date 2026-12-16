@@ -19,7 +19,12 @@ enum {
 typedef struct { int elapsed, best; unsigned rank, lap; } XtrHudValues;
 typedef struct { int left, top, width, height; } XtrChunkyBox;
 typedef enum { XTR_PIXEL_ARGB, XTR_PIXEL_RGBA, XTR_PIXEL_BGRA } XtrPixelFormat;
-typedef struct { uint32_t *pixels; int width, height, scale, pitch; XtrPixelFormat format; } XtrUiCanvas;
+typedef struct {
+    uint32_t *pixels;
+    int width, height, scale, pitch;
+    XtrPixelFormat format;
+    uint32_t *retained_sky;
+} XtrUiCanvas;
 
 static inline uint32_t xtr_encode_pixel(uint32_t argb, XtrPixelFormat format)
 {
@@ -38,8 +43,10 @@ static inline void xtr_ui_texel(XtrUiCanvas out, XtrChunkyBox box, int x, int y,
     const int bottom = y + out.scale < box.top + box.height ? y + out.scale : box.top + box.height;
     const int pitch = out.pitch ? out.pitch : out.width;
     colour = xtr_encode_pixel(colour, out.format);
-    for (int j = top; j < bottom; ++j)
+    for (int j = top; j < bottom; ++j) {
+        if (out.retained_sky) out.retained_sky[j] = 0;
         for (int i = left; i < right; ++i) out.pixels[j * pitch + i] = colour;
+    }
 }
 
 /* Copy whole groups of sixteen from Race's alternating byte lanes. */

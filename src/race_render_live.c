@@ -582,6 +582,13 @@ static const char *draw_scene(const Scene *s, XtrRenderStats *stats, Target dest
             }
             return "XTR projected sprite exceeds its draw bounds";
         }
+        if (dest.rgb && dest.rgb->retained_sky) {
+            const unsigned bottom = view.height - position.y;
+            const unsigned top = bottom - draw.rows;
+            const unsigned past = bottom < dest.rgb->solid_sky_rows ? bottom : dest.rgb->solid_sky_rows;
+            if (top < past)
+                memset(dest.rgb->retained_sky + top, 0, (past - top) * sizeof *dest.rgb->retained_sky);
+        }
         if (stats) {
             ++stats->sprites;
             stats->mirrored_sprites += draw.mirror;

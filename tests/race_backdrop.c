@@ -53,5 +53,28 @@ int main(void)
     expect(xtr_panorama_draw_linear(centered, 12, 12, 1, wide, panorama) &&
            !memcmp(wide, (uint8_t[]){87,88,89,90,1,2,3,4,5,6,7,8}, sizeof wide),
            "wider panorama preserves centre and wraps added columns");
+    enum { WIDTH = 13, PITCH = 16, HEIGHT = 14, SOURCE_ROWS = 7, ROAD_ROWS = 3, SCALE = 311 };
+    uint8_t sampled[PITCH * HEIGHT];
+    const XtrPanorama scaled = {29, 0, 3, 4, 2, 60};
+    uint16_t clear = 0;
+    for (unsigned i = 0; i < sizeof panorama; ++i)
+        panorama[i] = (uint8_t)(i * 17 + i / 30);
+    memset(sampled, 0xad, sizeof sampled);
+    expect(xtr_panorama_draw_sampled(scaled, WIDTH, PITCH, HEIGHT, SOURCE_ROWS, ROAD_ROWS, SCALE,
+                                     sampled, panorama, &clear) && clear == 5,
+           "fractional panorama stops before the clear sky");
+    for (unsigned y = clear; y < HEIGHT - ROAD_ROWS; ++y) {
+        const unsigned sample_y = (HEIGHT - ROAD_ROWS - 1 - y) * SOURCE_ROWS / HEIGHT;
+        for (unsigned x = 0; x < WIDTH; ++x) {
+            int phase = (4 * SCALE + ((int)x - WIDTH / 2) * 512) % (360 * SCALE);
+            if (phase < 0) phase += 360 * SCALE;
+            const unsigned sample_x = (unsigned)phase / SCALE;
+            expect(sampled[y * PITCH + x] == panorama[sample_x * 30 + 29 - sample_y * 2],
+                   "fractional panorama wraps and repeats exactly");
+        }
+        expect(sampled[y * PITCH + WIDTH] == 0xad, "fractional panorama preserves pitch padding");
+    }
+    expect(sampled[(clear - 1u) * PITCH] == 0xad && sampled[(HEIGHT - ROAD_ROWS) * PITCH] == 0xad,
+           "fractional panorama leaves other bands for the compositor");
     return EXIT_SUCCESS;
 }

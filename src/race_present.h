@@ -27,8 +27,9 @@ typedef struct { const char *error; uint32_t address; } XtrRacePresentResult;
 
 typedef struct {
     uint32_t *pixels, *gradient;
+    uint32_t *retained_sky; /* Optional opaque row colours. Zero marks an overwritten row. */
     uint32_t colours[256];
-    unsigned width, pitch;
+    unsigned width, pitch, height, solid_sky_rows;
 } XtrRaceRgb;
 
 void xtr_race_present_rgb_init(XtrRaceRgb *, const XtrNativeStorage *, XtrRaceCanvas,

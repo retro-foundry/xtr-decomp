@@ -80,7 +80,7 @@ bool xtr_game_compose_format(XtrGame *, uint32_t *screen, unsigned pitch, size_t
 #ifdef __amigaos__
 typedef enum { XTR_RTG_INDEXED, XTR_RTG_DRAWN, XTR_RTG_ERROR } XtrRtgResult;
 XtrRtgResult xtr_game_present_rgb(XtrGame *, uint32_t *screen, unsigned pitch, size_t capacity,
-                                  uint8_t *scratch, size_t scratch_bytes, XtrPixelFormat);
+                                  uint8_t *scratch, size_t scratch_bytes, XtrPixelFormat, uint32_t *retained_sky);
 #endif
 bool xtr_game_prepare_motion(XtrGame *, unsigned fraction);
 bool xtr_game_shutdown(XtrGame *);

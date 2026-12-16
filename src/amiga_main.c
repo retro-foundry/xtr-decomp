@@ -37,7 +37,10 @@ typedef struct {
     uint16_t menu_column[MAX_WIDTH];
     uint32_t *pixels, *menu;
     UWORD *pointer;
-    bool scaled, linear_32;
+    bool scaled, linear_32, active;
+    const uint32_t *sky_surface;
+    unsigned sky_pitch;
+    uint32_t retained_sky[MAX_HEIGHT];
     XtrPixelFormat format;
 } RtgDisplay;
 
@@ -97,6 +100,7 @@ static const char *open_display(RtgDisplay *display, unsigned width, unsigned he
     };
     display->window = OpenWindowTagList(NULL, window_tags);
     if (!display->window) return "Unable to open the RTG input window";
+    display->active = true;
     display->pointer = AllocMem(POINTER_BYTES, MEMF_CHIP | MEMF_CLEAR);
     if (display->pointer) SetPointer(display->window, display->pointer, 1, 16, 0, 0);
     display->pixels = xtr_frame_alloc((size_t)width * height * sizeof *display->pixels);
@@ -175,9 +179,14 @@ static bool present(RtgDisplay *display, XtrGame *game, FieldClock *clock, Playb
                 const bool direct = base && stride % sizeof *base == 0 && pitch >= width;
                 XtrRtgResult result = XTR_RTG_INDEXED;
                 if (direct) {
+                    /* Any indexed draw or screen activation invalidates retained rows. */
+                    if (display->sky_surface != base || display->sky_pitch != pitch)
+                        memset(display->retained_sky, 0, height * sizeof display->retained_sky[0]);
                     result = xtr_game_present_rgb(game, base, pitch, (size_t)pitch * height,
                                                   (uint8_t *)display->pixels, (size_t)width * height * sizeof *base,
-                                                  display->format);
+                                                  display->format, display->active ? display->retained_sky : NULL);
+                    display->sky_surface = result == XTR_RTG_DRAWN && display->active ? base : NULL;
+                    display->sky_pitch = pitch;
                     if (result == XTR_RTG_INDEXED) {
                         const bool drawn = xtr_game_prepare_motion(game, XTR_RACE_BLEND_ONE) &&
                             xtr_game_compose_format(game, base, pitch, (size_t)pitch * height, display->format);
@@ -200,6 +209,7 @@ static bool present(RtgDisplay *display, XtrGame *game, FieldClock *clock, Playb
         if (scale) scale_menu(display);
         display->scaled = scale;
     }
+    display->sky_surface = NULL;
     const uint64_t upload = stats ? clock_us(clock) : 0;
     const ULONG written = WritePixelArray(display->pixels, 0, 0, display->width * sizeof *display->pixels,
                                          display->window->RPort, 0, 0, display->width, display->height, RECTFMT_ARGB);
@@ -259,8 +269,9 @@ static uint16_t joystick(ULONG bits)
            (bits & JPF_BUTTON_FORWARD ? XTR_PAD_RIGHT_SHOULDER : 0);
 }
 
-static bool read_input(struct Window *window, XtrInputFrame *input, bool *active)
+static bool read_input(RtgDisplay *display, XtrInputFrame *input)
 {
+    struct Window *window = display->window;
     struct IntuiMessage *message;
     bool quit = (SetSignal(0, 0) & SIGBREAKF_CTRL_C) != 0;
     while ((message = (struct IntuiMessage *)GetMsg(window->UserPort))) {
@@ -268,11 +279,13 @@ static bool read_input(struct Window *window, XtrInputFrame *input, bool *active
         const UWORD code = message->Code, qualifiers = message->Qualifier;
         ReplyMsg(&message->ExecMessage);
         if (type == IDCMP_INACTIVEWINDOW) {
-            *active = false;
+            display->active = false;
+            display->sky_surface = NULL;
             memset(input, 0, sizeof *input);
         } else if (type == IDCMP_ACTIVEWINDOW) {
-            *active = true;
-        } else if (*active && type == IDCMP_RAWKEY) {
+            display->active = true;
+            display->sky_surface = NULL;
+        } else if (display->active && type == IDCMP_RAWKEY) {
             const unsigned raw = code & 0x7f;
             const bool down = !(code & 0x80);
             if (down && raw == 0x10 && (qualifiers & IEQUALIFIER_CONTROL)) quit = true;
@@ -284,7 +297,7 @@ static bool read_input(struct Window *window, XtrInputFrame *input, bool *active
     }
     input->navigation = 0;
     input->connected_ports = 0;
-    if (!*active) return !quit;
+    if (!display->active) return !quit;
     const uint8_t *key = input->key;
     input->navigation = key[0x4c] | (key[0x4d] << 1) | (key[0x4f] << 2) | (key[0x4e] << 3) |
         (key[0x40] || key[0x44] || key[0x43] ? XTR_PAD_FIRE : 0) |
@@ -308,7 +321,7 @@ static const char *play(XtrGame *game, RtgDisplay *display, FieldClock *clock, X
 {
     XtrInputFrame input = {0};
     XtrAmigaAudioStats previous_audio = {0};
-    bool active = true, race_displayed = false;
+    bool race_displayed = false;
     unsigned fields = 0, pace = FIELDS_PER_SECOND - fps;
     const uint64_t start = clock_us(clock);
     uint64_t deadline = start;
@@ -327,7 +340,7 @@ static const char *play(XtrGame *game, RtgDisplay *display, FieldClock *clock, X
         }
         bool draw = false;
         do {
-            if (!read_input(display->window, &input, &active)) goto finish;
+            if (!read_input(display, &input)) goto finish;
             const uint64_t tick = stats ? clock_us(clock) : 0;
             if (!xtr_game_tick(game, &input)) return "Unable to advance the game";
             input.pressed_key = 0;

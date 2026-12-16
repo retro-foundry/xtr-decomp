@@ -95,14 +95,28 @@ bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch,
     const int dx = 256 * (int)step;
     int phase = (centre * (int)x_scale - (width / 2) * dx) % period;
     if (phase < 0) phase += period;
+    const unsigned step_columns = (unsigned)dx / x_scale;
+    const unsigned step_offset = (step_columns % 360u) * 30u;
+    const unsigned step_remainder = (unsigned)dx - step_columns * x_scale;
+    const unsigned first_column = (unsigned)phase / x_scale;
+    unsigned offset = first_column * 30u;
+    unsigned remainder = (unsigned)phase - first_column * x_scale;
+    /* The original panorama repeats every 360 columns. Carry the
+       fractional step between output pixels instead of dividing each one. */
     for (unsigned x = 0; x < width; ++x) {
-        offsets[x] = (uint16_t)(phase / (int)x_scale * 30);
-        phase += dx;
-        if (phase >= period) phase -= period;
+        offsets[x] = (uint16_t)offset;
+        offset += step_offset;
+        remainder += step_remainder;
+        if (remainder >= x_scale) {
+            remainder -= x_scale;
+            offset += 30u;
+        }
+        if (offset >= 360u * 30u) offset -= 360u * 30u;
     }
-    unsigned y = 0, previous = 30;
+    const unsigned row_step = source_rows / height, row_remainder = source_rows % height;
+    unsigned y = 0, previous = 30, native_y = 0;
+    remainder = 0;
     for (; y <= sky_rows; ++y) {
-        const unsigned native_y = y * source_rows / height;
         const unsigned texel = native_y * plot.source_row_step;
         if (texel >= 30u || native_y >= plot.height) break;
         uint8_t *row = destination + (sky_rows - y) * pitch;
@@ -111,6 +125,12 @@ bool xtr_panorama_draw_sampled(XtrPanorama plot, uint16_t width, uint16_t pitch,
             const uint8_t *colour = source + 29u - texel;
             for (unsigned x = 0; x < width; ++x) row[x] = colour[offsets[x]];
             previous = texel;
+        }
+        native_y += row_step;
+        remainder += row_remainder;
+        if (remainder >= height) {
+            remainder -= height;
+            ++native_y;
         }
     }
     *clear_rows = (uint16_t)(sky_rows + 1u - y);
