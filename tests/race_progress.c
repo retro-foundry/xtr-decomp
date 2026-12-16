@@ -100,6 +100,7 @@ static void test_laps(Fixture *f)
     CHECK(xtr_race_progress_update(&f->progress) == XTR_PROGRESS_PUBLISHED);
     CHECK(r16(f, CAR + 0xae) == 0 && !r16(f, CAR + 0xb0) && r16(f, CAR + 0xa2) == 1);
     CHECK(f->trace.forward_gates == 1 && !f->trace.laps);
+    CHECK(r32(f, 0x8e1f1e) == 1600); /* Distance to the gate reference at (50, 150). */
 
     w16(f, CAR + 0xae, 1);
     w16(f, CAR + 2, 1);
@@ -166,7 +167,8 @@ int main(void)
 {
     Fixture fixture = {0};
     CHECK(xtr_storage_create(&fixture.storage));
-    fixture.progress = (XtrRaceProgress){{&fixture, span, 0, 0, 0}, &fixture.frame, call, &fixture.trace};
+    fixture.progress = (XtrRaceProgress){{&fixture, span, 0, 0, 0, fixture.storage.race},
+        &fixture.frame, call, &fixture.trace};
     test_laps(&fixture);
     test_results(&fixture);
     xtr_storage_destroy(&fixture.storage);

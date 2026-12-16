@@ -26,6 +26,7 @@ enum Test {
     empty, x_miss, z_miss, tangent, diagonal_miss, cosmetic, level, near_below, far_below, far_above,
     top_glance, top_glance_edge, top_inside, typed_top, underside, hollow, sheltered,
     start_hole, middle_hole, resume_contact, resume_end, glance_then_contact, two_glances,
+    far_before_hole, far_last, largest_x_offset, wrapped_x_offset,
     count,
 };
 
@@ -89,7 +90,8 @@ struct Fixture {
         ram.write32(0x902352, objects);
         ram.write16(course_last, kind == empty ? 0xffff :
                               (kind == middle_hole || kind == resume_contact || kind == glance_then_contact ||
-                               kind == two_glances) ? 1 : 0);
+                               kind == two_glances || kind == far_before_hole || kind == far_last ||
+                               kind == largest_x_offset || kind == wrapped_x_offset) ? 1 : 0);
         ram.write16(car + 0x78, 100);
         ram.write16(car + 0x7c, 32);
         ram.write16(car + 0x80, 14);
@@ -128,6 +130,16 @@ struct Fixture {
         case glance_then_contact: case two_glances:
             object(0, sample, 0, 0, -25);
             object(1, sample, 0, 0, kind == two_glances ? -24 : 0);
+            break;
+        case far_before_hole: case far_last:
+            object(0, sample, 9000, 0, 0);
+            object(2, sample, kind == far_last ? -9000 : 0, 0, 0);
+            break;
+        case largest_x_offset: case wrapped_x_offset:
+            object(0, sample, 0, 0, 0);
+            ram.write16(objects + 2, static_cast<u16>(400 + 256 + (kind == wrapped_x_offset ? 32768 : 0)));
+            ram.write16(definitions, 0x8000);
+            object(1, sample, 9000, 0, 0);
             break;
         case count: throw std::logic_error("Invalid track contact scenario");
         }
@@ -285,7 +297,7 @@ int main(int argc, char** argv) {
         for (unsigned kind = 0; kind < count; ++kind)
             for (unsigned sample = 0; sample < samples; ++sample)
                 compare(original, native, static_cast<Test>(kind), sample, contacts, glances, wrecks);
-        check(contacts == 10 * samples && glances == 5 * samples && wrecks == samples,
+        check(contacts == 13 * samples && glances == 5 * samples && wrecks == samples,
               "Track contact fixtures did not reach the expected collision branches");
         std::printf("%u course contact scans matched (%u dispatched contacts, %u glances, %u underside crashes)\n",
                     count * samples, contacts, glances, wrecks);

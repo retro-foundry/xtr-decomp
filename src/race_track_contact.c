@@ -251,6 +251,13 @@ XtrTrackContactResult xtr_scan_track_contact(XtrEffectMemory memory, uint32_t dr
         if (--scan->remaining == UINT16_MAX) return XTR_TRACK_NO_CONTACT;
     }
 
+    const uint16_t probe_x = (uint16_t)scan->probe_x;
+    /* Prototype X offsets are signed words shifted right by seven.
+       Fold the distance at $8000 because the original also accepts an
+       absolute gap of $8000 as a negative word. Keep the final prop on
+       the exact path to publish its scratch words and flags. */
+    const unsigned radius = (uint16_t)scan->axis_limit + 256u;
+    const unsigned near_start = (unsigned)probe_x - radius;
     for (;;) {
         const uint8_t *object = span(memory, scan->object, XTR_EFFECT_OBJECT_BYTES);
         const uint16_t object_x = word(object + COURSE_X);
@@ -259,12 +266,16 @@ XtrTrackContactResult xtr_scan_track_contact(XtrEffectMemory memory, uint32_t dr
             scan->object += XTR_EFFECT_OBJECT_BYTES;
             continue;
         }
+        if ((((unsigned)object_x - near_start) & 0x7fffu) > 2u * radius && scan->remaining) {
+            --scan->remaining;
+            scan->object += XTR_EFFECT_OBJECT_BYTES;
+            continue;
+        }
 
         const uint32_t definition = longword(object + COURSE_SPRITE);
         const uint8_t *def = span(memory, definition, OBJECT_ART + 4);
         const uint16_t offset_x = shift_signed_word(word(def + OBJECT_X), 7);
         const uint16_t origin_x = (uint16_t)(object_x + offset_x);
-        const uint16_t probe_x = (uint16_t)scan->probe_x;
         const uint16_t dx = absolute_gap((uint16_t)(origin_x - probe_x));
         if (signed_word(dx) <= signed_word((uint16_t)scan->axis_limit)) {
             scan->definition = definition;

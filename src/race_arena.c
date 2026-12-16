@@ -1,5 +1,6 @@
 #include "race_arena.h"
 #include "race_checkpoints.h"
+#include "race_ram.h"
 #include "race_standings.h"
 
 #include <string.h>
@@ -19,25 +20,22 @@ enum {
 
 static uint8_t *span(XtrEffectMemory memory, uint32_t address, uint32_t bytes)
 {
-    return memory.memory(memory.context, address, bytes);
+    return xtr_ram_span(memory, address, bytes);
 }
 
 static uint16_t read_word(XtrEffectMemory memory, uint32_t address)
 {
-    const uint8_t *p = span(memory, address, 2);
-    return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+    return xtr_read_be16(span(memory, address, 2));
 }
 
 static uint32_t read_long(XtrEffectMemory memory, uint32_t address)
 {
-    return (uint32_t)read_word(memory, address) << 16 | read_word(memory, address + 2);
+    return xtr_read_be32(span(memory, address, 4));
 }
 
 static void write_word(XtrEffectMemory memory, uint32_t address, uint16_t value)
 {
-    uint8_t *p = span(memory, address, 2);
-    p[0] = (uint8_t)(value >> 8);
-    p[1] = (uint8_t)value;
+    xtr_write_be16(span(memory, address, 2), value);
 }
 
 static int32_t signed_word(uint16_t word)
@@ -50,15 +48,15 @@ void xtr_assign_race_places(XtrEffectMemory memory)
     XtrRacePlace order[DRIVER_CAPACITY];
     for (unsigned i = 0; i < DRIVER_CAPACITY; ++i) {
         const uint32_t row = STANDINGS + 4u * i;
-        const uint16_t id = read_word(memory, row);
-        order[i] = (XtrRacePlace){id, read_word(memory, row + 2),
+        const uint32_t place = read_long(memory, row);
+        const uint16_t id = (uint16_t)(place >> 16);
+        order[i] = (XtrRacePlace){id, (uint16_t)place,
                                  read_long(memory, DISTANCES + (uint32_t)(4 * signed_word(id)))};
     }
     xtr_sort_standings(order, DRIVER_CAPACITY);
     for (unsigned i = 0; i < DRIVER_CAPACITY; ++i) {
         const uint32_t row = STANDINGS + 4u * i;
-        write_word(memory, row, order[i].car);
-        write_word(memory, row + 2, order[i].progress);
+        xtr_write_be32(span(memory, row, 4), (uint32_t)order[i].car << 16 | order[i].progress);
         const uint32_t rank = read_long(memory, RANK_ADDRESSES + (uint32_t)(4 * signed_word(order[i].car)));
         write_word(memory, rank, (uint16_t)(i + 1u));
     }

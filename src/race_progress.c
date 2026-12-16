@@ -1,6 +1,7 @@
 #include "race_progress.h"
 #include "race_arena.h"
 #include "race_checkpoints.h"
+#include "race_ram.h"
 #include "race_results.h"
 #include "lap_record.h"
 
@@ -19,37 +20,29 @@ enum {
 
 static uint8_t *span(const XtrRaceProgress *r, uint32_t at, uint32_t size)
 {
-    return r->memory.memory(r->memory.context, at, size);
+    return xtr_ram_span(r->memory, at, size);
 }
 
 static uint8_t byte(const XtrRaceProgress *r, uint32_t at) { return *span(r, at, 1); }
 
 static uint16_t read16(const XtrRaceProgress *r, uint32_t at)
 {
-    const uint8_t *p = span(r, at, 2);
-    return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+    return xtr_read_be16(span(r, at, 2));
 }
 
 static uint32_t read32(const XtrRaceProgress *r, uint32_t at)
 {
-    const uint8_t *p = span(r, at, 4);
-    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    return xtr_read_be32(span(r, at, 4));
 }
 
 static void put16(const XtrRaceProgress *r, uint32_t at, uint16_t v)
 {
-    uint8_t *p = span(r, at, 2);
-    p[0] = (uint8_t)(v >> 8);
-    p[1] = (uint8_t)v;
+    xtr_write_be16(span(r, at, 2), v);
 }
 
 static void put32(const XtrRaceProgress *r, uint32_t at, uint32_t v)
 {
-    uint8_t *p = span(r, at, 4);
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
+    xtr_write_be32(span(r, at, 4), v);
 }
 
 static void notice(const XtrRaceProgress *r, uint32_t entry)
@@ -171,14 +164,19 @@ static void complete_lap(const XtrRaceProgress *r, uint32_t car, bool alone, uin
     put16(r, car + CAR_LAP_TIME, read16(r, car + CAR_FINISH) ? timer : 0);
 }
 
+static uint32_t gate_address(uint32_t gates, uint16_t index)
+{
+    return gates + 8u * extend((uint16_t)(index * 2u));
+}
+
 static XtrCheckpointGate gate(const XtrRaceProgress *r, uint32_t gates, uint16_t index)
 {
-    const uint32_t at = gates + 8u * extend((uint16_t)(index * 2u));
+    const uint8_t *p = span(r, gate_address(gates, index), 16);
     return (XtrCheckpointGate) {
-        {read16(r, at), read16(r, at + 2)},
-        {read16(r, at + 6), read16(r, at + 8)},
-        {read16(r, at + 0xa), read16(r, at + 0xc)},
-        read16(r, at + 0xe),
+        {xtr_read_be16(p), xtr_read_be16(p + 2)},
+        {xtr_read_be16(p + 6), xtr_read_be16(p + 8)},
+        {xtr_read_be16(p + 0xa), xtr_read_be16(p + 0xc)},
+        xtr_read_be16(p + 0xe),
     };
 }
 
@@ -213,10 +211,13 @@ static void update_car(const XtrRaceProgress *r, uint32_t car, uint16_t id, uint
             reversing = true;
         }
     }
-    const XtrCarProgress progress = xtr_car_progress(gate(r, gates, next).reference, place, next, count,
-        read16(r, car + CAR_LAP), read16(r, car + CAR_RANK), read16(r, car + CAR_FINISH) != 0, reversing);
+    const uint32_t reference = read32(r, gate_address(gates, next));
+    const XtrCoursePoint target = {(uint16_t)(reference >> 16), (uint16_t)reference};
+    const uint16_t place_rank = read16(r, car + CAR_RANK);
+    const XtrCarProgress progress = xtr_car_progress(target, place, next, count,
+        read16(r, car + CAR_LAP), place_rank, read16(r, car + CAR_FINISH) != 0, reversing);
     put32(r, 0x8e1f1au + (uint32_t)id * 4u, progress.distance);
-    const uint16_t rank = (uint16_t)(read16(r, car + CAR_RANK) - 1u);
+    const uint16_t rank = (uint16_t)(place_rank - 1u);
     put32(r, 0x8e1efau + 4u * extend(rank), (uint32_t)id << 16 | progress.word);
 }
 
