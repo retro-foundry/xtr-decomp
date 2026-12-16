@@ -1,4 +1,5 @@
 #include "race_audio.h"
+#include "pcm_mix.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,8 +40,30 @@ static void cue(XtrNativeStorage *storage, unsigned voice, uint32_t sample_at, u
     put_word(storage, descriptor + 8, 1); /* Period 1 traverses more than four bytes per output frame. */
 }
 
+static void check_pcm_span(void)
+{
+    const uint8_t source[] = {128, 13, 255, 0, 127};
+    const uint64_t increments[] = {1, UINT64_C(0x40000000), UINT64_C(0xffffffff), UINT64_C(0x140000000)};
+    for (unsigned i = 0; i < sizeof increments / sizeof *increments; ++i) {
+        for (size_t limit = 0; limit < 24; ++limit) {
+            int16_t mixed[48], expected[48];
+            for (unsigned j = 0; j < 48; ++j) mixed[j] = expected[j] = -16384;
+            uint64_t position = UINT64_C(0x1fffffff0), phase = position;
+            size_t count = 0;
+            while (count < limit && (position >> 32) < sizeof source) {
+                expected[2 * count + 1] += (int8_t)source[position >> 32] * 128;
+                position += increments[i];
+                ++count;
+            }
+            CHECK(xtr_pcm_mix_span(source, sizeof source, mixed + 1, limit, 128, increments[i], &phase) == count);
+            CHECK(phase == position && !memcmp(mixed, expected, sizeof mixed));
+        }
+    }
+}
+
 int main(void)
 {
+    check_pcm_span();
     XtrNativeStorage storage;
     CHECK(xtr_storage_create(&storage));
     XtrRaceAudio audio = {0};

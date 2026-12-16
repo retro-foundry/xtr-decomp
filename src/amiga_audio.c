@@ -11,7 +11,8 @@ enum { PACKET_FIELDS = 3, PACKET_SAMPLES = PACKET_FIELDS * XTR_RACE_PCM_SAMPLES,
 struct XtrAmigaAudio {
     struct MsgPort *port;
     struct AHIRequest *request[2];
-    int16_t packet[2][PACKET_SAMPLES], queue[AUDIO_QUEUE][PACKET_SAMPLES], music[XTR_RACE_PCM_SAMPLES];
+    int16_t buffers[AUDIO_QUEUE + 2][PACKET_SAMPLES], music[XTR_RACE_PCM_SAMPLES];
+    int16_t *packet[2], *queue[AUDIO_QUEUE];
     unsigned next, fields, head, queued;
     bool pending[2], opened;
     XtrAmigaAudioStats stats;
@@ -38,6 +39,8 @@ XtrAmigaAudio *xtr_amiga_audio_open(void)
 {
     XtrAmigaAudio *audio = calloc(1, sizeof *audio);
     if (!audio) return NULL;
+    for (unsigned i = 0; i < 2; ++i) audio->packet[i] = audio->buffers[i];
+    for (unsigned i = 0; i < AUDIO_QUEUE; ++i) audio->queue[i] = audio->buffers[2 + i];
     audio->port = CreateMsgPort();
     if (audio->port) {
         for (unsigned i = 0; i < 2; ++i) {
@@ -60,7 +63,7 @@ XtrAmigaAudio *xtr_amiga_audio_open(void)
     return audio;
 }
 
-static bool send_packet(XtrAmigaAudio *audio, const int16_t *data)
+static bool send_packet(XtrAmigaAudio *audio, int16_t **data)
 {
     const unsigned slot = audio->next, previous = slot ^ 1u;
     struct AHIRequest *request = audio->request[slot];
@@ -71,9 +74,14 @@ static bool send_packet(XtrAmigaAudio *audio, const int16_t *data)
     }
     const bool linked = audio->pending[previous] && !CheckIO((struct IORequest *)audio->request[previous]);
     if (audio->stats.submitted && !linked) ++audio->stats.underruns;
-    const unsigned bytes = sizeof audio->packet[slot];
-    if (data) memcpy(audio->packet[slot], data, bytes);
-    else memset(audio->packet[slot], 0, bytes);
+    const unsigned bytes = sizeof audio->buffers[0];
+    if (data) {
+        /* Return the completed request's buffer to the producer. AHI owns
+           the submitted buffer until this request completes again. */
+        int16_t *reusable = audio->packet[slot];
+        audio->packet[slot] = *data;
+        *data = reusable;
+    } else memset(audio->packet[slot], 0, bytes);
     request->ahir_Std.io_Command = CMD_WRITE;
     request->ahir_Std.io_Flags = 0;
     request->ahir_Std.io_Error = 0;
@@ -94,10 +102,38 @@ static bool send_packet(XtrAmigaAudio *audio, const int16_t *data)
 
 static void send_ready(XtrAmigaAudio *audio)
 {
-    while (audio->queued && send_packet(audio, audio->queue[audio->head])) {
+    while (audio->queued && send_packet(audio, &audio->queue[audio->head])) {
         audio->head = (audio->head + 1) % AUDIO_QUEUE;
         --audio->queued;
     }
+}
+
+static void add_music(int16_t *field, const int16_t *music)
+{
+#if defined(__GNUC__) && defined(__m68k__)
+    unsigned remaining = XTR_RACE_PCM_SAMPLES - 1;
+    int16_t sample;
+    __asm__ volatile (
+        "1:\n\t"
+        "move.w (%[music])+,%[sample]\n\t"
+        "add.w (%[field]),%[sample]\n\t"
+        "bvc.s 3f\n\t"
+        "bpl.s 2f\n\t"
+        "move.w #32767,%[sample]\n\t"
+        "bra.s 3f\n"
+        "2:\n\t"
+        "move.w #-32768,%[sample]\n"
+        "3:\n\t"
+        "move.w %[sample],(%[field])+\n\t"
+        "dbra %[remaining],1b"
+        : [field] "+&a" (field), [music] "+&a" (music), [remaining] "+&d" (remaining), [sample] "=&d" (sample)
+        : : "cc", "memory");
+#else
+    for (unsigned i = 0; i < XTR_RACE_PCM_SAMPLES; ++i) {
+        const int32_t value = (int32_t)field[i] + music[i];
+        field[i] = (int16_t)(value > INT16_MAX ? INT16_MAX : value < INT16_MIN ? INT16_MIN : value);
+    }
+#endif
 }
 
 void xtr_amiga_audio_field(XtrAmigaAudio *audio, XtrGame *game)
@@ -114,11 +150,14 @@ void xtr_amiga_audio_field(XtrAmigaAudio *audio, XtrGame *game)
     }
     const unsigned tail = (audio->head + audio->queued) % AUDIO_QUEUE;
     int16_t *field = audio->queue[tail] + audio->fields * XTR_RACE_PCM_SAMPLES;
-    xtr_game_mix_effects(game, field);
-    xtr_game_mix_music(game, audio->music);
-    for (unsigned i = 0; i < XTR_RACE_PCM_SAMPLES; ++i) {
-        const int32_t value = (int32_t)field[i] + audio->music[i];
-        field[i] = (int16_t)(value > INT16_MAX ? INT16_MAX : value < INT16_MIN ? INT16_MIN : value);
+    if (game->racing) {
+        xtr_game_mix_effects(game, field);
+        if (game->music.playing) {
+            xtr_game_mix_music(game, audio->music);
+            add_music(field, audio->music);
+        }
+    } else {
+        xtr_game_mix_music(game, field);
     }
     if (++audio->fields == PACKET_FIELDS) {
         audio->fields = 0;

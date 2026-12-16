@@ -1,4 +1,5 @@
 #include "tracker.h"
+#include "pcm_mix.h"
 
 #include <string.h>
 
@@ -344,10 +345,8 @@ void xtr_music_mix(XtrMusic *music, int16_t *pcm, size_t frames)
             const unsigned side = i == 1 || i == 2;
             const int gain = (int)v->volume * 2;
             uint64_t phase = v->phase;
-            for (size_t t = frame; t < limit; ++t) {
-                const int byte = (int8_t)sample[(uint32_t)(phase >> 32)];
-                pcm[2 * t + side] = (int16_t)(pcm[2 * t + side] + byte * gain);
-                phase += v->step;
+            for (size_t t = frame; t < limit;) {
+                t += xtr_pcm_mix_span(sample, length, pcm + 2 * t + side, limit - t, gain, v->step, &phase);
                 uint32_t index = (uint32_t)(phase >> 32);
                 if (index >= length) {
                     index -= length;

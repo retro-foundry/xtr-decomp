@@ -1,4 +1,5 @@
 #include "race_audio.h"
+#include "pcm_mix.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -231,10 +232,11 @@ void xtr_race_audio_mix(XtrRaceAudio *audio, const XtrNativeStorage *storage, bo
         const uint8_t *samples = voice->sample;
         const int gain = (int)voice->gain * 2;
         uint64_t phase = voice->phase;
-        for (unsigned frame = i == 1 || i == 2; frame < XTR_RACE_PCM_SAMPLES; frame += 2) {
-            const int byte = (int8_t)samples[(uint32_t)(phase >> 32)];
-            output[frame] = (int16_t)(output[frame] + byte * gain);
-            phase += step;
+        const unsigned side = i == 1 || i == 2;
+        const unsigned frames = XTR_RACE_PCM_SAMPLES / 2;
+        for (unsigned frame = 0; frame < frames;) {
+            frame += xtr_pcm_mix_span(samples, size, output + frame * 2 + side,
+                                      frames - frame, gain, step, &phase);
             uint32_t sample = (uint32_t)(phase >> 32);
             if (sample >= size) {
                 if (!loop) {
