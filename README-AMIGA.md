@@ -9,8 +9,12 @@ XTR-RTG WIDTH 800 HEIGHT 600
 XTR-RTG WIDTH 1024 HEIGHT 768 FPS 20 STATS
 ```
 
-The default is **640x480 at up to 25 displayed frames per second**. The race
-renderer draws the road, scenery and cars at the selected pixel resolution.
+When started without a specified width or height, XTR opens the AmigaOS
+screen-mode requester with **640x480** initially selected if available.
+Choose a supported RTG mode and select Play. The `WIDTH` and `HEIGHT`
+arguments bypass the requester for a fixed-resolution launch. The default
+presentation cap is 25 frames per second. The race renderer draws the road,
+scenery and cars at the selected pixel resolution.
 Menus scale to fit with the original aspect ratio. The game's clock targets
 50 ticks per second independently of the presentation cap. The Amiga build
 uses the original draw distance.

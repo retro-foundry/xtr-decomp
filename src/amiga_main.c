@@ -1,15 +1,19 @@
 #include "amiga_audio.h"
 #include "frame_memory.h"
 
+#include <clib/alib_protos.h>
 #include <cybergraphx/cybergraphics.h>
 #include <devices/inputevent.h>
 #include <devices/timer.h>
 #include <dos/dos.h>
+#include <dos/dosextens.h>
 #include <exec/memory.h>
 #include <graphics/displayinfo.h>
 #include <graphics/gfxbase.h>
 #include <intuition/intuition.h>
+#include <libraries/asl.h>
 #include <libraries/lowlevel.h>
+#include <proto/asl.h>
 #include <proto/cybergraphics.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
@@ -17,6 +21,7 @@
 #include <proto/intuition.h>
 #include <proto/lowlevel.h>
 #include <proto/timer.h>
+#include <utility/hooks.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -24,7 +29,7 @@
 unsigned int __stack_size = 256 * 1024;
 struct IntuitionBase *IntuitionBase;
 struct GfxBase *GfxBase;
-struct Library *CyberGfxBase, *LowLevelBase;
+struct Library *CyberGfxBase, *LowLevelBase, *AslBase;
 struct Device *TimerBase;
 
 enum {
@@ -44,6 +49,7 @@ typedef struct {
 typedef struct {
     struct Screen *screen;
     struct Window *window;
+    ULONG selected_mode;
     unsigned width, height;
     unsigned fit_width, fit_height, fit_x, fit_y;
     uint16_t menu_column[MAX_WIDTH];
@@ -157,14 +163,78 @@ static ULONG find_mode(unsigned width, unsigned height, unsigned *depth)
     return INVALID_ID;
 }
 
+static const char *open_display_libraries(void)
+{
+    if (!IntuitionBase) IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 39);
+    if (!GfxBase) GfxBase = (struct GfxBase *)OpenLibrary("graphics.library", 39);
+    if (!CyberGfxBase) CyberGfxBase = OpenLibrary("cybergraphics.library", 40);
+    if (!IntuitionBase || !GfxBase || !CyberGfxBase) return "XTR needs AmigaOS 3.x and a Picasso96 or CyberGraphX RTG driver";
+    return NULL;
+}
+
+static bool supported_rtg_mode(ULONG mode)
+{
+    if (mode == INVALID_ID || !IsCyberModeID(mode)) return false;
+    const ULONG width = GetCyberIDAttr(CYBRIDATTR_WIDTH, mode), height = GetCyberIDAttr(CYBRIDATTR_HEIGHT, mode);
+    const ULONG depth = GetCyberIDAttr(CYBRIDATTR_DEPTH, mode);
+    return width >= XTR_CHUNKY_WIDTH && width <= MAX_WIDTH && height >= XTR_CHUNKY_HEIGHT && height <= MAX_HEIGHT &&
+           (depth == 15 || depth == 16 || depth == 24 || depth == 32);
+}
+
+static ULONG filter_rtg_mode(struct Hook *hook, APTR requester, APTR mode_id)
+{
+    (void)hook;
+    (void)requester;
+    return supported_rtg_mode((ULONG)(uintptr_t)mode_id);
+}
+
+static const char *request_rtg_mode(RtgDisplay *display, LONG *width, LONG *height)
+{
+    display->selected_mode = INVALID_ID;
+    AslBase = OpenLibrary("asl.library", 38);
+    if (!AslBase) return "Unable to open the ASL screen-mode requester";
+    unsigned depth = 32;
+    const ULONG initial = find_mode(*width, *height, &depth);
+    struct Hook filter = {.h_Entry = (HOOKFUNC)HookEntry, .h_SubEntry = (HOOKFUNC)filter_rtg_mode};
+    struct TagItem tags[] = {
+        {ASLSM_TitleText, (ULONG)"XTR - Select RTG mode"}, {ASLSM_PositiveText, (ULONG)"Play"},
+        {ASLSM_FilterFunc, (ULONG)&filter}, {ASLSM_PropertyMask, 0},
+        {ASLSM_MinWidth, XTR_CHUNKY_WIDTH}, {ASLSM_MaxWidth, MAX_WIDTH},
+        {ASLSM_MinHeight, XTR_CHUNKY_HEIGHT}, {ASLSM_MaxHeight, MAX_HEIGHT},
+        {ASLSM_MinDepth, 15}, {ASLSM_MaxDepth, 32},
+        {initial != INVALID_ID ? ASLSM_InitialDisplayID : TAG_IGNORE, initial},
+        {ASLSM_InitialDisplayWidth, *width}, {ASLSM_InitialDisplayHeight, *height}, {ASLSM_InitialDisplayDepth, depth},
+        {ASLSM_InitialAutoScroll, FALSE}, {TAG_DONE, 0}
+    };
+    struct ScreenModeRequester *request = AllocAslRequest(ASL_ScreenModeRequest, tags);
+    const char *problem = NULL;
+    if (!request) problem = "Unable to allocate the ASL screen-mode requester";
+    else {
+        if (AslRequest(request, NULL)) {
+            const ULONG mode = request->sm_DisplayID;
+            if (supported_rtg_mode(mode)) {
+                display->selected_mode = mode;
+                *width = GetCyberIDAttr(CYBRIDATTR_WIDTH, mode);
+                *height = GetCyberIDAttr(CYBRIDATTR_HEIGHT, mode);
+            } else problem = "The selected RTG screen mode is unavailable";
+        } else if (IoErr()) problem = "Unable to display the RTG screen-mode requester";
+        FreeAslRequest(request);
+    }
+    CloseLibrary(AslBase);
+    AslBase = NULL;
+    return problem;
+}
+
 static const char *open_display(RtgDisplay *display, unsigned width, unsigned height)
 {
-    IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 39);
-    GfxBase = (struct GfxBase *)OpenLibrary("graphics.library", 39);
-    CyberGfxBase = OpenLibrary("cybergraphics.library", 40);
-    if (!IntuitionBase || !GfxBase || !CyberGfxBase) return "XTR needs AmigaOS 3.x and a Picasso96 or CyberGraphX RTG driver";
+    const char *problem = open_display_libraries();
+    if (problem) return problem;
     unsigned depth;
-    const ULONG mode = find_mode(width, height, &depth);
+    ULONG mode = display->selected_mode;
+    if (mode) {
+        if (!supported_rtg_mode(mode)) return "The selected RTG screen mode is unavailable";
+        depth = GetCyberIDAttr(CYBRIDATTR_DEPTH, mode);
+    } else mode = find_mode(width, height, &depth);
     if (mode == INVALID_ID) return "Enable a 15-bit or higher RTG mode at the requested resolution";
     struct TagItem screen_tags[] = {
         {SA_DisplayID, mode}, {SA_Width, width}, {SA_Height, height}, {SA_Depth, depth},
@@ -490,18 +560,22 @@ finish:
 int main(void)
 {
     LONG args[6] = {0};
-    struct RDArgs *parsed = ReadArgs("WIDTH/K/N,HEIGHT/K/N,FPS/K/N,NOSOUND/S,FRAMES/K/N,STATS/S", args, NULL);
-    if (!parsed) {
-        PrintFault(IoErr(), "XTR-RTG");
-        return RETURN_ERROR;
+    struct RDArgs *parsed = NULL;
+    if (((struct Process *)FindTask(NULL))->pr_CLI) {
+        parsed = ReadArgs("WIDTH/K/N,HEIGHT/K/N,FPS/K/N,NOSOUND/S,FRAMES/K/N,STATS/S", args, NULL);
+        if (!parsed) {
+            PrintFault(IoErr(), "XTR-RTG");
+            return RETURN_ERROR;
+        }
     }
-    const LONG width = args[0] ? *(LONG *)args[0] : 640;
-    const LONG height = args[1] ? *(LONG *)args[1] : 480;
+    LONG width = args[0] ? *(LONG *)args[0] : 640;
+    LONG height = args[1] ? *(LONG *)args[1] : 480;
+    const bool ask_mode = !args[0] && !args[1] && !args[4];
     const LONG fps = args[2] ? *(LONG *)args[2] : 25;
     const bool sound = !args[3];
     const LONG limit = args[4] ? *(LONG *)args[4] : 0;
     PlaybackStats stats, *measure = args[5] ? &stats : NULL;
-    FreeArgs(parsed);
+    if (parsed) FreeArgs(parsed);
     if (width < XTR_CHUNKY_WIDTH || width > MAX_WIDTH || height < XTR_CHUNKY_HEIGHT || height > MAX_HEIGHT ||
         fps < 1 || fps > FIELDS_PER_SECOND || limit < 0) {
         fputs("XTR-RTG needs WIDTH 320-1920, HEIGHT 256-1200, FPS 1-50 and nonnegative FRAMES\n", stderr);
@@ -513,7 +587,13 @@ int main(void)
     XtrGame *game = NULL;
     XtrAmigaAudio *audio = NULL;
     XtrGameError error = {0};
-    const char *problem = open_display(&display, width, height);
+    const char *problem = NULL;
+    if (ask_mode) {
+        problem = open_display_libraries();
+        if (!problem) problem = request_rtg_mode(&display, &width, &height);
+        if (problem || display.selected_mode == INVALID_ID) goto done;
+    }
+    problem = open_display(&display, width, height);
     if (problem) goto done;
     if (!open_clock(&clock)) {
         problem = "Unable to open timer.device";
