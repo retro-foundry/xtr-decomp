@@ -23,13 +23,15 @@ is intended for a modern accelerator or accelerated emulation.
 Use the compatible 68020 build on accelerators that expose a different CPU
 model.
 
-A full-height single-player view on a linear 32-bit RTG screen can draw
-directly into the framebuffer using a 2 MiB Fast RAM texture cache. If a
-further 2 MiB of Fast RAM is available, the renderer caches a second tile
+A full-height single-player view on a double-buffered linear 32-bit RTG
+screen can draw directly into the hidden bitmap using a 2 MiB Fast RAM
+texture cache. The completed frame is installed with `ChangeScreenBuffer`.
+If a further 2 MiB of Fast RAM is available, the renderer caches a second tile
 layout for steep texture scans. The 68060 build can use another 8 MiB of
 Fast RAM to join neighboring tiles and draw longer spans. The indexed
 renderer handles other screen modes and systems that lack room for the
-first cache.
+first cache. If screen buffering is unavailable, the renderer composes a
+complete frame in Fast RAM before uploading it to the visible screen.
 
 The resolution can be set up to 1920x1200, subject to the modes and performance
 of your RTG setup. Use `FPS` to cap how often the CPU draws a frame.

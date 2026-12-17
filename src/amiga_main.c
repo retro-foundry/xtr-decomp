@@ -7,11 +7,13 @@
 #include <dos/dos.h>
 #include <exec/memory.h>
 #include <graphics/displayinfo.h>
+#include <graphics/gfxbase.h>
 #include <intuition/intuition.h>
 #include <libraries/lowlevel.h>
 #include <proto/cybergraphics.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
+#include <proto/graphics.h>
 #include <proto/intuition.h>
 #include <proto/lowlevel.h>
 #include <proto/timer.h>
@@ -21,6 +23,7 @@
 
 unsigned int __stack_size = 256 * 1024;
 struct IntuitionBase *IntuitionBase;
+struct GfxBase *GfxBase;
 struct Library *CyberGfxBase, *LowLevelBase;
 struct Device *TimerBase;
 
@@ -28,6 +31,15 @@ enum {
     FIELD_US = 20000, FIELDS_PER_SECOND = 50, MAX_CATCH_UP = 10,
     MAX_WIDTH = 1920, MAX_HEIGHT = 1200, POINTER_BYTES = 6 * sizeof(UWORD)
 };
+
+enum { FLIP_SAFE = 1, FLIP_DISPLAYED = 2 };
+
+typedef struct {
+    struct ScreenBuffer *buffer;
+    const uint32_t *sky_surface;
+    unsigned sky_pitch;
+    uint32_t retained_sky[MAX_HEIGHT];
+} RtgPage;
 
 typedef struct {
     struct Screen *screen;
@@ -38,9 +50,9 @@ typedef struct {
     uint32_t *pixels, *menu;
     UWORD *pointer;
     bool scaled, linear_32, active;
-    const uint32_t *sky_surface;
-    unsigned sky_pitch;
-    uint32_t retained_sky[MAX_HEIGHT];
+    struct MsgPort *flip_replies;
+    RtgPage pages[2];
+    unsigned front, pending;
     XtrPixelFormat format;
 } RtgDisplay;
 
@@ -56,6 +68,75 @@ typedef struct {
     unsigned race_underruns, race_audio_dropped;
     ULONG elapsed_ms, tick_max_us, render_max_us, upload_max_us;
 } PlaybackStats;
+
+typedef enum { PRESENT_ERROR, PRESENT_DRAWN, PRESENT_SKIPPED } PresentResult;
+
+static void finish_flip(RtgDisplay *display, unsigned required)
+{
+    /* The safe reply releases the old bitmap for drawing. The display
+       reply permits another swap. Both belong to the submitted buffer. */
+    while (display->pending & required) {
+        WaitPort(display->flip_replies);
+        struct Message *message;
+        while ((message = GetMsg(display->flip_replies))) {
+            const struct DBufInfo *info = display->pages[display->front].buffer->sb_DBufInfo;
+            if (message == &info->dbi_SafeMessage) display->pending &= ~FLIP_SAFE;
+            if (message == &info->dbi_DispMessage) display->pending &= ~FLIP_DISPLAYED;
+        }
+    }
+}
+
+static void free_screen_buffers(RtgDisplay *display)
+{
+    for (unsigned i = 0; i < 2; ++i) {
+        struct ScreenBuffer *buffer = display->pages[i].buffer;
+        if (!buffer) continue;
+        buffer->sb_DBufInfo->dbi_SafeMessage.mn_ReplyPort = NULL;
+        buffer->sb_DBufInfo->dbi_DispMessage.mn_ReplyPort = NULL;
+        FreeScreenBuffer(display->screen, buffer);
+        display->pages[i].buffer = NULL;
+    }
+    if (display->flip_replies) DeleteMsgPort(display->flip_replies);
+    display->flip_replies = NULL;
+}
+
+static void open_screen_buffers(RtgDisplay *display, ULONG mode, ULONG format)
+{
+    struct DisplayInfo info = {0};
+    if (!GetDisplayInfoData(NULL, (UBYTE *)&info, sizeof info, DTAG_DISP, mode) ||
+        !(info.PropertyFlags & DIPF_IS_DBUFFER)) return;
+    display->flip_replies = CreateMsgPort();
+    if (!display->flip_replies) return;
+    display->pages[0].buffer = AllocScreenBuffer(display->screen, NULL, SB_SCREEN_BITMAP);
+    if (display->pages[0].buffer)
+        display->pages[1].buffer = AllocScreenBuffer(display->screen, NULL, SB_COPY_BITMAP);
+    if (!display->pages[1].buffer) {
+        free_screen_buffers(display);
+        return;
+    }
+    struct BitMap *back = display->pages[1].buffer->sb_BitMap;
+    if (!GetCyberMapAttr(back, CYBRMATTR_ISCYBERGFX) || GetCyberMapAttr(back, CYBRMATTR_PIXFMT) != format) {
+        free_screen_buffers(display);
+        return;
+    }
+    display->linear_32 &= GetCyberMapAttr(back, CYBRMATTR_ISLINEARMEM) != 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        struct DBufInfo *info = display->pages[i].buffer->sb_DBufInfo;
+        info->dbi_SafeMessage.mn_ReplyPort = display->flip_replies;
+        info->dbi_DispMessage.mn_ReplyPort = display->flip_replies;
+    }
+}
+
+static PresentResult show_frame(RtgDisplay *display)
+{
+    if (!display->flip_replies) return PRESENT_DRAWN;
+    const unsigned back = display->front ^ 1u;
+    finish_flip(display, FLIP_DISPLAYED);
+    if (!ChangeScreenBuffer(display->screen, display->pages[back].buffer)) return PRESENT_SKIPPED;
+    display->front = back;
+    display->pending = FLIP_SAFE | FLIP_DISPLAYED;
+    return PRESENT_DRAWN;
+}
 
 static ULONG find_mode(unsigned width, unsigned height, unsigned *depth)
 {
@@ -79,8 +160,9 @@ static ULONG find_mode(unsigned width, unsigned height, unsigned *depth)
 static const char *open_display(RtgDisplay *display, unsigned width, unsigned height)
 {
     IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 39);
+    GfxBase = (struct GfxBase *)OpenLibrary("graphics.library", 39);
     CyberGfxBase = OpenLibrary("cybergraphics.library", 40);
-    if (!IntuitionBase || !CyberGfxBase) return "XTR needs AmigaOS 3.x and a Picasso96 or CyberGraphX RTG driver";
+    if (!IntuitionBase || !GfxBase || !CyberGfxBase) return "XTR needs AmigaOS 3.x and a Picasso96 or CyberGraphX RTG driver";
     unsigned depth;
     const ULONG mode = find_mode(width, height, &depth);
     if (mode == INVALID_ID) return "Enable a 15-bit or higher RTG mode at the requested resolution";
@@ -114,6 +196,7 @@ static const char *open_display(RtgDisplay *display, unsigned width, unsigned he
         (format == PIXFMT_ARGB32 || format == PIXFMT_RGBA32 || format == PIXFMT_BGRA32);
     display->format = format == PIXFMT_RGBA32 ? XTR_PIXEL_RGBA :
                       format == PIXFMT_BGRA32 ? XTR_PIXEL_BGRA : XTR_PIXEL_ARGB;
+    open_screen_buffers(display, mode, format);
     display->fit_width = height * XTR_CHUNKY_WIDTH / XTR_CHUNKY_HEIGHT;
     if (display->fit_width > width) display->fit_width = width;
     display->fit_height = display->fit_width * XTR_CHUNKY_HEIGHT / XTR_CHUNKY_WIDTH;
@@ -126,12 +209,15 @@ static const char *open_display(RtgDisplay *display, unsigned width, unsigned he
 
 static void close_display(RtgDisplay *display)
 {
+    finish_flip(display, FLIP_SAFE | FLIP_DISPLAYED);
     xtr_frame_free(display->menu);
     xtr_frame_free(display->pixels);
     if (display->window) CloseWindow(display->window);
     if (display->pointer) FreeMem(display->pointer, POINTER_BYTES);
+    free_screen_buffers(display);
     if (display->screen) CloseScreen(display->screen);
     if (CyberGfxBase) CloseLibrary(CyberGfxBase);
+    if (GfxBase) CloseLibrary((struct Library *)GfxBase);
     if (IntuitionBase) CloseLibrary((struct Library *)IntuitionBase);
 }
 
@@ -160,14 +246,16 @@ static void record_max(ULONG *peak, uint64_t elapsed)
     if (elapsed > *peak) *peak = elapsed <= UINT32_MAX ? (ULONG)elapsed : UINT32_MAX;
 }
 
-static bool present(RtgDisplay *display, XtrGame *game, FieldClock *clock, PlaybackStats *stats)
+static PresentResult present(RtgDisplay *display, XtrGame *game, FieldClock *clock, PlaybackStats *stats)
 {
     const unsigned width = xtr_game_frame_width(game), height = xtr_game_frame_height(game);
     const uint64_t started = stats ? clock_us(clock) : 0;
+    finish_flip(display, FLIP_SAFE);
+    RtgPage *page = display->flip_replies ? &display->pages[display->front ^ 1u] : NULL;
     if (game->racing && game->renderer.canvas.pixels && width == display->width && height == display->height) {
         display->scaled = false;
-        if (display->linear_32) {
-            struct BitMap *bitmap = display->screen->RastPort.BitMap;
+        if (page && display->linear_32) {
+            struct BitMap *bitmap = page->buffer->sb_BitMap;
             uint32_t *base = NULL;
             ULONG stride = 0;
             struct TagItem tags[] = {
@@ -180,13 +268,13 @@ static bool present(RtgDisplay *display, XtrGame *game, FieldClock *clock, Playb
                 XtrRtgResult result = XTR_RTG_INDEXED;
                 if (direct) {
                     /* Any indexed draw or screen activation invalidates retained rows. */
-                    if (display->sky_surface != base || display->sky_pitch != pitch)
-                        memset(display->retained_sky, 0, height * sizeof display->retained_sky[0]);
+                    if (page->sky_surface != base || page->sky_pitch != pitch)
+                        memset(page->retained_sky, 0, height * sizeof page->retained_sky[0]);
                     result = xtr_game_present_rgb(game, base, pitch, (size_t)pitch * height,
                                                   (uint8_t *)display->pixels, (size_t)width * height * sizeof *base,
-                                                  display->format, display->active ? display->retained_sky : NULL);
-                    display->sky_surface = result == XTR_RTG_DRAWN && display->active ? base : NULL;
-                    display->sky_pitch = pitch;
+                                                  display->format, display->active ? page->retained_sky : NULL);
+                    page->sky_surface = result == XTR_RTG_DRAWN && display->active ? base : NULL;
+                    page->sky_pitch = pitch;
                     if (result == XTR_RTG_INDEXED) {
                         const bool drawn = xtr_game_prepare_motion(game, XTR_RACE_BLEND_ONE) &&
                             xtr_game_compose_format(game, base, pitch, (size_t)pitch * height, display->format);
@@ -196,28 +284,34 @@ static bool present(RtgDisplay *display, XtrGame *game, FieldClock *clock, Playb
                 UnLockBitMap(lock);
                 if (result != XTR_RTG_INDEXED) {
                     if (stats) record_max(&stats->render_max_us, clock_us(clock) - started);
-                    return result == XTR_RTG_DRAWN;
+                    return result == XTR_RTG_DRAWN ? show_frame(display) : PRESENT_ERROR;
                 }
             }
         }
         if (!xtr_game_prepare_motion(game, XTR_RACE_BLEND_ONE) ||
-            !xtr_game_compose_frame(game, display->pixels, (size_t)width * height)) return false;
+            !xtr_game_compose_frame(game, display->pixels, (size_t)width * height)) return PRESENT_ERROR;
     } else {
         const bool scale = width != display->width || height != display->height;
         if (width != XTR_CHUNKY_WIDTH || height != XTR_CHUNKY_HEIGHT ||
-            !xtr_game_compose(game, scale ? display->menu : display->pixels)) return false;
+            !xtr_game_compose(game, scale ? display->menu : display->pixels)) return PRESENT_ERROR;
         if (scale) scale_menu(display);
         display->scaled = scale;
     }
-    display->sky_surface = NULL;
+    struct RastPort back_port, *target = display->window->RPort;
+    if (page) {
+        page->sky_surface = NULL;
+        InitRastPort(&back_port);
+        back_port.BitMap = page->buffer->sb_BitMap;
+        target = &back_port;
+    }
     const uint64_t upload = stats ? clock_us(clock) : 0;
     const ULONG written = WritePixelArray(display->pixels, 0, 0, display->width * sizeof *display->pixels,
-                                         display->window->RPort, 0, 0, display->width, display->height, RECTFMT_ARGB);
+                                         target, 0, 0, display->width, display->height, RECTFMT_ARGB);
     if (stats) {
         record_max(&stats->render_max_us, upload - started);
         record_max(&stats->upload_max_us, clock_us(clock) - upload);
     }
-    return written == (ULONG)display->width * display->height;
+    return written == (ULONG)display->width * display->height ? show_frame(display) : PRESENT_ERROR;
 }
 
 static uint64_t clock_value(ULONG *hz)
@@ -280,11 +374,11 @@ static bool read_input(RtgDisplay *display, XtrInputFrame *input)
         ReplyMsg(&message->ExecMessage);
         if (type == IDCMP_INACTIVEWINDOW) {
             display->active = false;
-            display->sky_surface = NULL;
+            display->pages[0].sky_surface = display->pages[1].sky_surface = NULL;
             memset(input, 0, sizeof *input);
         } else if (type == IDCMP_ACTIVEWINDOW) {
             display->active = true;
-            display->sky_surface = NULL;
+            display->pages[0].sky_surface = display->pages[1].sky_surface = NULL;
         } else if (display->active && type == IDCMP_RAWKEY) {
             const unsigned raw = code & 0x7f;
             const bool down = !(code & 0x80);
@@ -374,9 +468,13 @@ static const char *play(XtrGame *game, RtgDisplay *display, FieldClock *clock, X
                 if (stats) ++stats->skipped_frames;
                 continue;
             }
-            if (!present(display, game, clock, stats && game->racing ? stats : NULL))
-                return "Unable to present the RTG frame";
+            const PresentResult result = present(display, game, clock, stats && game->racing ? stats : NULL);
+            if (result == PRESENT_ERROR) return "Unable to present the RTG frame";
             next_present = draw_start + present_interval;
+            if (result == PRESENT_SKIPPED) {
+                if (stats) ++stats->skipped_frames;
+                continue;
+            }
             if (game->racing) race_displayed = true;
             if (stats && game->racing) ++stats->race_frames;
         }
@@ -442,6 +540,7 @@ int main(void)
     stats = (PlaybackStats){0};
     problem = play(game, &display, &clock, audio, fps, limit, measure);
     if (measure) {
+        printf("RTG screen buffers %u\n", display.flip_replies ? 2u : 1u);
         printf("Fast RAM flags for staging $%lx, indexed canvas $%lx, race storage $%lx\n",
                TypeOfMem(display.pixels), TypeOfMem(game->renderer.wide_pixels), TypeOfMem(game->storage.race));
         const XtrAmigaAudioStats sound_stats = xtr_amiga_audio_stats(audio);
