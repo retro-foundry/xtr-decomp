@@ -9,6 +9,9 @@
 #include "race_ui_step.h"
 
 #include <string.h>
+#ifdef __amigaos__
+#include "amiga_link.h"
+#endif
 
 enum { DISPLAY_OWNER = 0x8dce9a, DISPLAY_TOKEN = 0xdff000 };
 
@@ -131,8 +134,16 @@ XtrEffectFault xtr_race_session_start(XtrCallbackState *f, const XtrRaceSession 
     if (!xtr_race_update_hud(f, m)) return (XtrEffectFault){"invalid XTR race HUD roster", XTR_UI_HUD};
 
     f->a[6] = DISPLAY_TOKEN;
-    if (xtr_ram_read16(m, 0x8e1414))
+    if (xtr_ram_read16(m, 0x8e1414)) {
+#ifdef __amigaos__
+        if (!xtr_amiga_link_race_begin(m)) {
+            xtr_ram_write16(m, xtr_ram_read32(m, 0x8e1f60) + 0x60, 1);
+            return xtr_race_session_finish(f, s);
+        }
+#else
         return (XtrEffectFault){"original XTR serial link is not supported", 0x91c3ee};
+#endif
+    }
     f->a[0] = xtr_ram_read32(m, 0x8e140a);
     f->d[0] = (f->d[0] & 0xffffff00u) | xtr_ram_read8(m, 0x920300);
     f->d[1] = xtr_ram_read32(m, 0x90fa1a);
@@ -176,6 +187,9 @@ XtrEffectFault xtr_race_session_finish(XtrCallbackState *f, const XtrRaceSession
 {
     const XtrEffectMemory m = s->display.memory;
     f->a[6] = DISPLAY_TOKEN;
+#ifdef __amigaos__
+    if (xtr_ram_read16(m, 0x8e1414)) xtr_amiga_link_race_end(m);
+#endif
     set_display(f, m, false);
     s->stop_sound(m.context);
     unsigned deferred;

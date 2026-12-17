@@ -253,5 +253,6 @@ a button on it while the game tab is focused.
 Two-player Death Match is replay-tested through arena selection,
 driving, the three kill displays, quitting to scores, and starting
 another match.
-The original Amiga serial Link-Up is hidden from the main menu. Local
-split-screen does not use it.
+The Amiga RTG build supports the original serial Link-Up menu. The menu is
+hidden on desktop and web builds, which support local split-screen. See
+[README-AMIGA.md](README-AMIGA.md) for the Amiga connection procedure.

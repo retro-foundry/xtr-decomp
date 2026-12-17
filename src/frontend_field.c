@@ -15,6 +15,9 @@ enum {
 bool xtr_frontend_field_boundary(uint32_t pc, bool racing, uint32_t race_start_stop)
 {
     /* These callbacks originally waited in place while VBlank updated their controls. */
+#ifdef __amigaos__
+    if (pc == 0x86e7a4 || pc == 0x86e81a || pc == 0x86e916 || pc == 0x86e890 || pc == 0x86e8a0) return true;
+#endif
     return pc == XTR_FRONTEND_SHUTDOWN || pc == XTR_MENU_DISPATCH_ENTRY || xtr_driver_menu_yield(pc) ||
            pc == XTR_COURSE_PREVIEW_WAIT || xtr_menu_panel_waiting(pc) || pc == XTR_MENU_RACE_ERROR_WAIT ||
            (racing && pc == race_start_stop);

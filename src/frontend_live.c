@@ -6,6 +6,12 @@
 #include "menu_ram.h"
 #include "native_menu_race.h"
 #include "setup_options.h"
+#include "track_picker.h"
+
+#ifdef __amigaos__
+#include "amiga_link.h"
+#include <string.h>
+#endif
 
 enum {
     RESET_MENU_INPUT = 0x86c674, MENU_DISPLAY_BOUNDARY = 0x86c65a, MENU_ADJUSTMENT = 0x876a76,
@@ -180,6 +186,15 @@ void xtr_frontend_live_redraw(XtrFrontendLive *h)
     const XtrFrontMenuFault fault = xtr_front_menu_rows(&h->draw);
     require_text(h, fault.text);
     require_art(h, fault.art);
+#ifdef __amigaos__
+    const uint32_t menu = xtr_menu_read32(h->draw.memory, 0x876a72);
+    if (h->link_notice && (menu == 0x876b10 || (menu == MAIN_MENU && !strcmp(h->link_notice, "LINK FAILED")))) {
+        const char *message = h->link_notice;
+        unsigned col = (32 - strlen(message)) / 2;
+        for (unsigned i = 0; message[i]; ++i)
+            xtr_frontend_art_glyph(h->draw.art, message[i], col + i, 17, 4);
+    }
+#endif
 }
 
 static void modal_call(void *ctx, uint32_t entry) { call(ctx, entry); }
@@ -266,6 +281,9 @@ void xtr_frontend_live_bind(XtrFrontendLive *h)
 
 void xtr_frontend_live_close(XtrFrontendLive *h)
 {
+#ifdef __amigaos__
+    xtr_amiga_link_close();
+#endif
     xtr_menu_theme_release(&h->theme);
     xtr_asset_file_destroy(&h->theme_file);
 }
@@ -306,10 +324,14 @@ void xtr_frontend_live_boot(XtrFrontendLive *h)
     const XtrBootFault fault = xtr_frontend_boot(h->draw.frame, &host);
     if (fault.reason) h->fatal(h->draw.memory.context, fault.reason, fault.address);
     require_file(h, fault.file, fault.path, fault.address);
-    // $876a80 row 2 was the Amiga serial link. WebRTC and local split-screen
-    // use the ordinary player-count menu instead.
+#ifdef __amigaos__
+    xtr_menu_write8(h->draw.memory, 0x876f06, 1);
+    if (xtr_menu_read16(h->draw.memory, XTR_DRIVER_SETTINGS + 0x4c) > 5)
+        xtr_menu_write16(h->draw.memory, XTR_DRIVER_SETTINGS + 0x4c, 2);
+#else
     xtr_hide_menu_option(h->draw.memory, MAIN_MENU, MAIN_LINK_UP_ROW);
     xtr_frontend_art_hide_button(h->draw.art, MAIN_LINK_UP_ROW);
+#endif
 }
 
 void xtr_frontend_live_compose(XtrFrontendLive *h, uint32_t screen[XTR_MENU_PIXELS])
@@ -319,10 +341,10 @@ void xtr_frontend_live_compose(XtrFrontendLive *h, uint32_t screen[XTR_MENU_PIXE
         const XtrMenuMemory m = h->draw.memory;
         const uint16_t first = xtr_menu_read16(m, 0x877aea);
         grid.count = xtr_menu_read16(m, 0x877aec);
-        if (first % 2 || grid.count > XTR_DRIVER_PADS || first / 2u + grid.count > XTR_DRIVER_COUNT)
+        if (grid.count > XTR_DRIVER_PADS || first + grid.count > XTR_DRIVER_COUNT)
             h->fatal(h->draw.memory.context, "invalid original driver selection table", 0x877aea);
         for (unsigned i = 0; i < XTR_DRIVER_PADS && i < grid.count; ++i) {
-            const uint32_t address = 0x877af4 + first + 2 * i;
+            const uint32_t address = 0x877af4 + 2 * (first + i);
             const unsigned driver = xtr_menu_read16(m, address);
             if (driver >= XTR_DRIVER_COUNT) h->fatal(h->draw.memory.context, "invalid original driver index", address);
             grid.players[i].driver = driver;
@@ -333,12 +355,208 @@ void xtr_frontend_live_compose(XtrFrontendLive *h, uint32_t screen[XTR_MENU_PIXE
 }
 
 
+#ifdef __amigaos__
+static void link_disconnected(XtrFrontendLive *h)
+{
+    XtrMenuMemory m = h->draw.memory;
+    xtr_amiga_link_close();
+    xtr_menu_write8(m, XTR_DRIVER_LINK_ROLE, 0);
+    xtr_menu_write8(m, XTR_DRIVER_LINK_ROLE + 1, 0);
+    xtr_menu_write8(m, XTR_DRIVER_LINK, 0);
+    xtr_menu_write8(m, 0x876f06, 1);
+}
+
+static void link_failed(XtrFrontendLive *h)
+{
+    link_disconnected(h);
+    xtr_menu_write8(h->draw.memory, XTR_DRIVER_LINK_FAILED, 0xff);
+    h->link_notice = "LINK FAILED";
+}
+
+static void link_result(XtrFrontendLive *h, bool ok)
+{
+    if (!ok) link_failed(h);
+    h->draw.frame->d[0] = ok ? 0 : UINT32_MAX;
+    xtr_callback_test(h->draw.frame, 16, h->draw.frame->d[0]);
+}
+
+static void link_connect(XtrFrontendLive *h, unsigned role, unsigned mode)
+{
+    XtrMenuMemory m = h->draw.memory;
+    link_disconnected(h);
+    const bool ok = xtr_amiga_link_connect(xtr_menu_read16(m, XTR_DRIVER_SETTINGS + 0x4c), role, mode, h->dial_number);
+    if (ok) {
+        xtr_menu_write8(m, XTR_DRIVER_LINK_ROLE, role);
+        xtr_menu_write8(m, XTR_DRIVER_LINK_ROLE + 1, mode);
+        xtr_menu_write8(m, XTR_DRIVER_LINK, 0xff);
+        xtr_menu_write8(m, 0x876f06, 0);
+    }
+    h->link_notice = ok ? "CONNECTED" : "FAILED TO CONNECT";
+    xtr_frontend_art_clear_text(h->draw.art);
+    xtr_frontend_live_redraw(h);
+}
+
+static void dial_prompt(XtrFrontendLive *h)
+{
+    xtr_frontend_art_clear_text(h->draw.art);
+    const char *lines[] = {"ENTER TELEPHONE NUMBER", h->dial_number, "RETURN TO DIAL, ESC TO CANCEL"};
+    for (unsigned row = 0; row < 3; ++row) {
+        unsigned col = (32 - strlen(lines[row])) / 2;
+        for (unsigned i = 0; lines[row][i]; ++i)
+            xtr_frontend_art_glyph(h->draw.art, lines[row][i], col + i, 9 + row * 2, 4);
+    }
+}
+
+static bool link_menu_step(XtrFrontendLive *h, uint32_t entry)
+{
+    XtrCallbackState *f = h->draw.frame;
+    XtrMenuMemory m = h->draw.memory;
+    const int16_t adjustment = (int16_t)xtr_menu_read16(m, MENU_ADJUSTMENT);
+    switch (entry) {
+    case 0x86e62a:
+        h->link_notice = xtr_menu_read8(m, XTR_DRIVER_LINK) ? "CONNECTED" : NULL;
+        open_menu_on_confirm(h, 0x876b10);
+        break;
+    case 0x86e798: case 0x86e80e: case 0x86e90a:
+        if (adjustment) break;
+        h->link_notice = "ATTEMPTING CONNECTION";
+        xtr_frontend_art_clear_text(h->draw.art);
+        xtr_frontend_live_redraw(h);
+        f->pc = entry + 12;
+        return true;
+    case 0x86e7a4: case 0x86e81a: case 0x86e916:
+        link_connect(h, entry != 0x86e7a4, entry == 0x86e916 ? 2 : 0);
+        break;
+    case 0x86e884:
+        if (adjustment) break;
+        memset(h->dial_number, 0, sizeof h->dial_number);
+        dial_prompt(h);
+        f->pc = 0x86e890;
+        return true;
+    case 0x86e890: {
+        const unsigned key = h->input->pressed_key;
+        const unsigned size = strlen(h->dial_number);
+        if (key == 0x45) {
+            xtr_frontend_art_clear_text(h->draw.art);
+            break;
+        }
+        if (key == 0x44 && size) {
+            h->link_notice = "ATTEMPTING CONNECTION";
+            xtr_frontend_art_clear_text(h->draw.art);
+            xtr_frontend_live_redraw(h);
+            f->pc = 0x86e8a0;
+            return true;
+        }
+        if (key >= 1 && key <= 10 && size < sizeof h->dial_number - 1)
+            h->dial_number[size] = key == 10 ? '0' : '0' + key;
+        else if (key == 0x41 && size) h->dial_number[size - 1] = 0;
+        dial_prompt(h);
+        return true;
+    }
+    case 0x86e8a0: link_connect(h, 0, 1); break;
+    case 0x86e980: {
+        int baud = (int)xtr_menu_read16(m, XTR_DRIVER_SETTINGS + 0x4c) + adjustment;
+        if (baud < 0) baud = 0;
+        if (baud > 5) baud = 5;
+        if (!xtr_menu_read8(m, XTR_DRIVER_LINK))
+            xtr_menu_write16(m, XTR_DRIVER_SETTINGS + 0x4c, baud);
+        break;
+    }
+    case 0x86ea18:
+        f->a[0] = 0x876f15 + 7u * xtr_menu_read16(m, XTR_DRIVER_SETTINGS + 0x4c);
+        break;
+    case 0x86e9b0: case 0x876142:
+        if (entry == 0x876142 || !adjustment) {
+            link_disconnected(h);
+            h->link_notice = NULL;
+            xtr_frontend_art_clear_text(h->draw.art);
+        }
+        break;
+    case 0x86ea00: open_menu_on_confirm(h, MAIN_MENU); break;
+    case 0x873fc6:
+        if (!xtr_amiga_link_settings(m)) {
+            link_failed(h);
+            break;
+        }
+        if (xtr_menu_read8(m, XTR_DRIVER_LINK_ROLE)) xtr_seed_course_picker(m);
+        f->pc = XTR_COMPETITION_BEGIN_SCRIPT;
+        return true;
+    case 0x87403e:
+        if (!xtr_menu_read8(m, XTR_DRIVER_LINK_ROLE)) {
+            f->pc = XTR_COMPETITION_COURSE_PICKER;
+            return true;
+        }
+        call(h, 0x86e142);
+        f->a[1] = xtr_competition_advance(m);
+        f->a[0] = xtr_menu_read32(m, f->a[7]);
+        f->a[7] += 4;
+        break;
+    case 0x86e12c: {
+        uint8_t empty[32] = {0};
+        uint32_t course = xtr_menu_read32(m, XTR_PREVIEW_COURSE);
+        link_result(h, xtr_amiga_link_send(course ? m.span(m.context, course, 32) : empty, 32));
+        break;
+    }
+    case 0x86e142: {
+        uint8_t name[32];
+        bool ok = xtr_amiga_link_receive(name, sizeof name);
+        if (ok && name[0] && memchr(name, 0, sizeof name)) {
+            const uint32_t course = xtr_menu_read32(m, 0x878552);
+            memcpy(m.span(m.context, course, 32), name, 32);
+            xtr_menu_write32(m, XTR_PREVIEW_COURSE, course);
+        } else if (ok && !name[0]) xtr_menu_write8(m, XTR_DRIVER_LINK_FAILED, 0xff);
+        else ok = false;
+        link_result(h, ok);
+        break;
+    }
+    case 0x86e082: case 0x86e0aa: {
+        uint8_t data[24];
+        const unsigned home = xtr_menu_read16(m, XTR_DRIVER_SETTINGS + 0xa);
+        const unsigned away = xtr_menu_read16(m, XTR_DRIVER_SETTINGS + 0xc);
+        /* The original protocol transmits only four selected driver words.
+         * Two RTG peers also exchange the remaining slots for larger games. */
+        const unsigned selections = home + away > 4 ? 16 : 8;
+        bool ok;
+        if (entry == 0x86e082) {
+            memcpy(data, m.span(m.context, XTR_DRIVER_TAKEN, 8), 8);
+            memcpy(data + 8, m.span(m.context, XTR_DRIVER_SELECTED, selections), selections);
+            ok = xtr_amiga_link_send(data, 8 + selections);
+        } else {
+            ok = xtr_amiga_link_receive(data, 8 + selections);
+            if (ok) {
+                memcpy(m.span(m.context, XTR_DRIVER_TAKEN, 8), data, 8);
+                memcpy(m.span(m.context, XTR_DRIVER_SELECTED, selections), data + 8, selections);
+                if (xtr_menu_read8(m, XTR_DRIVER_LINK_ROLE)) {
+                    unsigned driver = 0;
+                    for (unsigned i = home; i < home + away; ++i) {
+                        while (driver < 8 && data[driver]) ++driver;
+                        if (driver >= 8) { ok = false; break; }
+                        xtr_menu_write16(m, XTR_DRIVER_SELECTED + 2 * i, driver++);
+                    }
+                }
+            }
+        }
+        link_result(h, ok);
+        break;
+    }
+    case 0x86d6fe: case 0x86d8c4: /* The bundled CD assets are locally available. */
+        break;
+    default: return false;
+    }
+    pop(h, true);
+    return true;
+}
+#endif
+
 bool xtr_frontend_live_step(XtrFrontendLive *h)
 {
     XtrCallbackState *f = h->draw.frame;
     const XtrMenuMemory m = h->draw.memory;
     XtrFrontendArt *art = h->draw.art;
     const uint32_t entry = f->pc;
+#ifdef __amigaos__
+    if (link_menu_step(h, entry)) return true;
+#endif
     switch (entry) {
     case 0x86e272: open_main_menu(h); break;
     case 0x86f5b2: open_title(h); break;
@@ -658,6 +876,9 @@ bool xtr_frontend_live_step(XtrFrontendLive *h)
         call(h, RESET_MENU_INPUT);
         break;
     case 0x86d96a:
+#ifdef __amigaos__
+        link_disconnected(h);
+#endif
         xtr_default_preferences(m, entropy, h);
         if (h->always_autosave) xtr_setup_enable_autosave(m);
         f->a[0] = XTR_BOOT_PREFERENCES;

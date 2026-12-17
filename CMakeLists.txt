@@ -62,7 +62,7 @@ target_include_directories(xtr_menu_rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/sr
 target_link_libraries(xtr_menu_rules PRIVATE xtr_storage)
 
 if(XTR_WITH_AMIGA_RTG)
-  add_executable(xtr_amiga src/amiga_main.c src/amiga_audio.c src/amiga_paula.c src/game_runtime.c
+  add_executable(xtr_amiga src/amiga_main.c src/amiga_audio.c src/amiga_paula.c src/amiga_link.c src/game_runtime.c
       src/game_report.c src/frontend_live.c src/race_live.c)
   target_link_libraries(xtr_amiga PRIVATE xtr_menu_rules xtr_race_rules xtr_storage)
   set_target_properties(xtr_amiga PROPERTIES OUTPUT_NAME "XTR-RTG" SUFFIX "")

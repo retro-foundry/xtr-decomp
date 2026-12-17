@@ -28,6 +28,10 @@ typedef struct {
     XtrAssetFile theme_file;
     XtrMenuTheme theme;
     bool saved, always_autosave;
+#ifdef __amigaos__
+    const char *link_notice;
+    char dial_number[25];
+#endif
 } XtrFrontendLive;
 
 void xtr_frontend_live_bind(XtrFrontendLive *);

@@ -49,6 +49,35 @@ channels through AmigaOS `audio.device`. If the channels are unavailable,
 XTR tries 32 kHz stereo through AHI unit 0. Pass `NOSOUND` to launch with
 sound disabled. Settings and lap times go in `save` beside the executable.
 
+## Serial Link-Up
+
+Connect two Amigas using a null-modem serial cable. The game opens unit 0 of
+`serial.device` with 8 data bits, no parity, one stop bit and no hardware or
+software flow control. Select **Link-Up** on both machines and set the same
+baud rate. 19200 is a good starting rate. Select **Null Modem Slave** on one
+machine, then **Null Modem Master** on the other. The Hang Up option becomes
+available once the connection is established.
+
+Exit to the main menu on both machines and select Start Game. Each machine
+chooses its local player count. The master selects the game type and course,
+and the slave receives those settings. Each machine selects its own drivers
+and confirms the course preview. Each has its own RTG mode and local controls.
+After finishing a race, both can confirm the results and continue playing.
+Choose Hang Up in Link-Up to release the serial port.
+
+The Dial and Answer options use Hayes-compatible modems attached to the
+same serial port. For Dial, enter the telephone number and press Return.
+The bundled RTG builds are the tested peers. Dial and Answer have been tested
+against a simulated Hayes modem. Compatibility with the original Amiga
+executable and physical modems has not been verified.
+
+For two WinUAE instances on the same PC, select the inter-process serial
+port in I/O Ports on both. Enable Direct and serial status, and disable
+hardware CTS/RTS. In a saved WinUAE configuration these settings are
+`win32.serial_port=INTERNAL_SERIAL`, `serial_direct=true`,
+`serial_status=true` and `serial_hardware_ctsrts=false`. Use independent
+Amiga disk images and save directories for the two instances.
+
 ## Build
 
 Use CMake, Ninja and `m68k-amigaos-gcc` with clib2, AmigaOS NDK and

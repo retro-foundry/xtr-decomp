@@ -12,6 +12,9 @@
 #include "race_session.h"
 #include "race_startup.h"
 #include "race_ui_step.h"
+#ifdef __amigaos__
+#include "amiga_link.h"
+#endif
 
 enum {
     RACE_CLEAR_KEYS = 0x8dd8b6, RACE_NOTICE_SET = 0x91ca64, RACE_NOTICE_CLEAR = 0x91cad0,
@@ -255,6 +258,12 @@ bool xtr_race_live_step(XtrRaceLive *r)
         return gameplay(r);
     }
     switch (entry) {
+#ifdef __amigaos__
+    case 0x91bd68: case 0x91be8e:
+        xtr_amiga_link_race_controls(effects(r), f->d[6], entry == 0x91be8e);
+        return_to_caller(r, true);
+        return true;
+#endif
     case XTR_RACE_RUNSEG_ENTER: case XTR_RACE_RUNSEG_RETURN: {
         const XtrRaceProgramFault error = entry == XTR_RACE_RUNSEG_ENTER ?
             xtr_race_program_start(&r->program) : xtr_race_program_return(&r->program);
