@@ -4,6 +4,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -41,3 +43,35 @@ jobs:
           name: XTR-RTG-${{ matrix.cpu }}
           path: build/amiga/package/XTR-RTG-${{ matrix.cpu }}.zip
           if-no-files-found: error
+
+  publish-amiga:
+    if: github.event_name == 'release'
+    needs: amiga-rtg
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: XTR-RTG-*
+          path: release-assets
+          merge-multiple: true
+      - name: Attach Amiga packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          for cpu in 68020 68060; do
+            name="XTR-RTG-${cpu}.zip"
+            file="release-assets/$name"
+            test -s "$file"
+            hash="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            existing=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets |
+              jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest // "unknown"')
+            if [ -z "$existing" ]; then
+              gh release upload "$RELEASE_TAG" "$file" --repo "$GITHUB_REPOSITORY"
+            elif [ "$existing" != "$hash" ]; then
+              echo "Release already contains a different $name" >&2
+              exit 1
+            fi
+          done
